@@ -27,6 +27,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent
 MANAGED_START = "# >>> locira-mcp >>>"
 MANAGED_END = "# <<< locira-mcp <<<"
+HOOK_SUPPORTED_AGENTS = ("claude-code", "gemini-cli")
+HEADLESS_EXECUTOR_BINS = {
+    "claude-code": "claude",
+    "codex": "codex",
+    "gemini-cli": "gemini",
+    "opencode": "opencode",
+    "hermes": "hermes",
+    "antigravity": "agy",
+}
 
 
 def default_bin_path() -> str:
@@ -144,6 +153,95 @@ def is_locira_installed(agent: dict[str, Any]) -> bool:
     except Exception:
         return False
     return False
+
+
+def hook_config_path(agent_id: str, home: Path) -> Path | None:
+    if agent_id == "claude-code":
+        return home / ".claude" / "settings.json"
+    if agent_id == "gemini-cli":
+        return home / ".gemini" / "settings.json"
+    return None
+
+
+def _is_locira_hook_entry(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    hooks_list = entry.get("hooks")
+    if isinstance(hooks_list, list):
+        for h in hooks_list:
+            if isinstance(h, dict):
+                cmd = str(h.get("command") or "").lower()
+                if "locira" in cmd and "poke prompt" in cmd:
+                    return True
+    cmd = str(entry.get("command") or "").lower()
+    return ("locira" in cmd) and ("poke prompt" in cmd)
+
+
+def is_hook_installed(agent_id: str, home: Path) -> bool:
+    path = hook_config_path(agent_id, home)
+    if path is None or not path.exists():
+        return False
+    try:
+        data = load_json_dict(path)
+        hooks = data.get("hooks")
+        if not isinstance(hooks, dict):
+            return False
+        ss = hooks.get("SessionStart")
+        if not isinstance(ss, list):
+            return False
+        return any(_is_locira_hook_entry(e) for e in ss)
+    except Exception:
+        return False
+
+
+def apply_session_hook(
+    agent_id: str,
+    bin_path: str,
+    home: Path,
+    uninstall: bool = False,
+    dry_run: bool = False,
+) -> tuple[str, str]:
+    path = hook_config_path(agent_id, home)
+    if path is None:
+        return ("skipped", "hooks not supported for this agent")
+    if uninstall and not path.exists():
+        return ("skipped", "settings absent")
+
+    data = load_json_dict(path) if path.exists() else {}
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+        if not uninstall:
+            data["hooks"] = hooks
+    ss = hooks.get("SessionStart")
+    if not isinstance(ss, list):
+        ss = []
+
+    kept = [e for e in ss if not _is_locira_hook_entry(e)]
+    hook_cmd = f'"{bin_path}" poke prompt --quiet'
+    if uninstall:
+        if len(kept) == len(ss):
+            return ("skipped", "hook not present")
+        hooks["SessionStart"] = kept
+        action_lbl = "hook-removed"
+    else:
+        entry = {"hooks": [{"type": "command", "command": hook_cmd}]}
+        if len(kept) != len(ss):
+            # Refresh command in place cleanly
+            hooks["SessionStart"] = kept + [entry]
+            action_lbl = "hook-updated"
+        else:
+            hooks["SessionStart"] = kept + [entry]
+            action_lbl = "hook-installed"
+        data["hooks"] = hooks
+
+    if dry_run:
+        return (f"dry-run:{action_lbl}", str(path))
+
+    bak = backup_file(path)
+    write_atomic(path, json.dumps(data, indent=2) + "\n")
+    msg = str(path) + (f" (backup: {bak.name})" if bak else "")
+    return (action_lbl, msg)
 
 
 def backup_file(path: Path) -> Path | None:
@@ -380,6 +478,7 @@ def main() -> int:
     parser.add_argument("--detected", action="store_true", help="Automatically target all detected agents on this machine")
     parser.add_argument("--all", action="store_true", help="Target all 10 supported agents")
     parser.add_argument("--uninstall", action="store_true", help="Remove Locira MCP entries cleanly")
+    parser.add_argument("--hooks", action="store_true", help="Also install/remove SessionStart Attention Poke hooks where supported")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without writing files")
     parser.add_argument("--bin", default=None, help="Path to locira binary")
     parser.add_argument("--home", default=None, help="Override $HOME directory (for isolated testing)")
@@ -423,6 +522,9 @@ def main() -> int:
     for ag in targets:
         status, detail = apply_agent(ag, bin_path, args.uninstall, args.dry_run)
         print(f"  [{status:<17}] {ag['name']:<20} -> {detail}")
+        if args.hooks and ag["id"] in HOOK_SUPPORTED_AGENTS:
+            h_status, h_detail = apply_session_hook(ag["id"], bin_path, home, args.uninstall, args.dry_run)
+            print(f"  [{h_status:<17}] {ag['name']:<20} (SessionStart hook) -> {h_detail}")
 
     return 0
 

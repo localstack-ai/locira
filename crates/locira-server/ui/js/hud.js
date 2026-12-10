@@ -262,6 +262,19 @@
           $("firingStatus").textContent = "Ready (" + ms + " ms)";
         }
       }, Math.round(1500 * delayMult));
+    } else if (ev.type === "attention_poke") {
+      if (state.data && Array.isArray(state.data.items)) {
+        var pfcIds = state.data.items
+          .filter(function (it) { return it.brain_region === "pfc"; })
+          .slice(0, 6)
+          .map(function (it) { return it.id; });
+        if (pfcIds.length && state.brain.fireNodes) {
+          state.brain.fireNodes(pfcIds, "#facc15");
+        }
+      }
+      if ($("firingStatus")) {
+        $("firingStatus").textContent = "Attention Poke: " + (ev.title || "").slice(0, 42);
+      }
     } else if (ev.type === "consolidation_migrate" || ev.type === "memory_created" || ev.type === "memory_quarantined") {
       loadBrain(state.filters.priv);
     }

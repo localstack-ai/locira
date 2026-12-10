@@ -13,7 +13,9 @@ Locira replaces raw codebase crawling with a **Two-Tier Brain Topology**: an alw
 - **7 Parallel CPU Specialist Interns:** `permanent`, `visual`, `archivist` (`FTS5` BM25), `associator` (`int8` + 1-bit binary shortlist), `connector` (graph walk), `historian` (timeline & deadlines), and `auditor` (trust, warnings, `file_anchors`).
 - **3D Living Brain Visualizer & Tuner:** Embedded zero-build Three.js WebGL2 + WebXR VR anatomical brain with Fresnel sulci/gyri shaders, GLSL white-matter synaptic firing pulses, live cross-process telemetry, and real-time Intern/Mastery sliders.
 - **All-Media Local CPU Pipeline:** Images (`MobileCLIP`/visual projection + `64-bit dHash` + thumbnails), documents (secret-scrubbed chunking), audio, and video metadata.
-- **Universal Interfaces:** Single Rust binary (`locira`) providing CLI (`--json`), stdio + HTTP MCP server (10 tools), and HTTP/WebSocket API.
+- **Ferro-Inspired Attention Layer ("Pokes") & Autonomous Dispatch:** Deterministic `urgency × importance × recency` alerts for deadlines, stalled projects, 2/3 probationary lessons, stale file anchors, and unresolved SIM bugs — delivered via MCP piggyback, `locira://attention/pending`, `SessionStart` hooks, 3D Prefrontal Cortex pulses, desktop alerts, and opt-in headless CLI/webhook executors across all 10 agents.
+- **Self-Improvement Memory (SIM):** Groups edits/fixes under persistent root-cause problems with pre-verification predictions (`predicted` vs `fixed`/`missed`), `(model_id, provider, domain)` provenance, and Sleep-time duplicate alias merging (`locira sleep`).
+- **Universal Interfaces & Interactive Setup GUI:** Single Rust binary (`locira`) providing CLI (`--json`), stdio + HTTP MCP server (16 tools + 2 resources), HTTP/WebSocket API, plus a 4-tab browser Setup & Install GUI (`./scripts/setup-locira.sh`).
 
 ---
 
@@ -93,22 +95,26 @@ locira recall "modifying frontend adapters" --json
 locira ui
 ```
 
-### 3. One-Command Setup, Always-On Viewer & Auto-Install Into Agents
-Run the guided setup wizard or pick the individual scripts:
+### 3. Interactive Setup GUI, Always-On Viewer & Auto-Install Into Agents
+Run the browser Setup & Control Center (or `--cli` in SSH/headless shells):
 
 ```bash
-# Interactive setup wizard (autostart viewer + choose agents + start UI & Lab)
+# Interactive 4-tab Web Setup & Install GUI (http://127.0.0.1:8789)
+# Pick agents, install MCP + SessionStart hooks, configure models & Attention pokes, manage services
 ./scripts/setup-locira.sh
+./scripts/setup-locira.sh --cli   # Terminal wizard fallback
 
 # Or install into AI agents directly (10 supported: Claude Code/Desktop, Cursor,
 # Windsurf, Codex CLI, Gemini CLI, Antigravity, OpenCode, VS Code, Hermes)
 ./scripts/install-agents.sh --list
-./scripts/install-agents.sh --detected
-./scripts/install-agents.sh --agents claude-code,cursor,codex,antigravity
+./scripts/install-agents.sh --detected --hooks
+./scripts/install-agents.sh --agents claude-code,cursor,codex,antigravity --hooks
 
-# Always-on background 3D Brain Viewer (auto-scans ports 8777..8797, writes ~/.locira/ui-runtime.json)
-./scripts/install-autostart.sh --enable
-./scripts/start-locira.sh --background --with-lab   # Also starts HTML Learning Lab (:8788..8808)
+# Manage Attention pokes, SIM problem histories & health diagnostics
+locira poke list
+locira poke dispatch --dry-run
+locira sim list
+locira doctor
 ```
 
 Each installed agent launches `locira mcp --auto-init`: inside any code project (`.git`, `Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`), Locira automatically creates/uses `<project>/.locira/` for project memory while sharing `~/.locira/permanent/` across everything; outside any project folder, it saves safely to Permanent Memory only.
@@ -131,6 +137,7 @@ python3 tests/eval_small_model_learning.py --mode live \
 ## Documentation & Workspace Crates
 
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Complete walkthrough of Dual-Brain storage, Mastery Gate math, 3D Brain controls, MCP tools, and Switchyard evaluation.
+- **[Attention, SIM & Setup GUI Spec](./docs/SPEC_ATTENTION_SIM_SETUP.md)** — Specification for Ferro-style Attention pokes, 4-channel agent dispatch, Self-Improvement Memory (SIM), and Setup GUI.
 - **[Engineering Specification (`SPEC.md`)](./SPEC.md)** — Full `v3.0-detailed` schema, CPU concurrency budgets, GLSL shaders, and Hosted API traits.
 
 | Crate | Purpose |
@@ -140,5 +147,5 @@ python3 tests/eval_small_model_learning.py --mode live \
 | `locira-infer-onnx` | Local CPU inference provider & model manifest manager (`~/.locira/models/`) |
 | `locira-media` | Two-phase image thumbnails/`dHash`, audio/video registration, secret-scrubbed document chunking |
 | `locira-server` | `axum` HTTP/WS server, embedded 3D Living Brain WebGL2/WebXR UI, cross-process telemetry bridge, HTTP MCP |
-| `locira-mcp` | Stdio MCP server exposing 10 universal memory & Mastery Gate tools |
+| `locira-mcp` | Stdio MCP server exposing 16 memory, Mastery Gate, Attention & SIM tools + 2 resources |
 | `locira-cli` | Single native `locira` binary & `locira bench` suite |

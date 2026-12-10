@@ -204,4 +204,71 @@ CREATE TABLE IF NOT EXISTS settings (
     value_json  TEXT NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS attention_items (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedupe_key           TEXT NOT NULL UNIQUE,
+    kind                 TEXT NOT NULL,
+    brain_region         TEXT NOT NULL DEFAULT 'pfc',
+    title                TEXT NOT NULL,
+    body                 TEXT NOT NULL,
+    project_uid          TEXT,
+    project_root         TEXT,
+    source_store         TEXT,
+    source_item_id       INTEGER,
+    due_at               INTEGER,
+    score                REAL NOT NULL DEFAULT 0.5,
+    status               TEXT NOT NULL DEFAULT 'open',
+    autonomy             TEXT,
+    last_poked_at        INTEGER,
+    snoozed_until        INTEGER,
+    attempt_count        INTEGER NOT NULL DEFAULT 0,
+    last_dispatch_result TEXT,
+    created_at           INTEGER NOT NULL,
+    updated_at           INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attention_status ON attention_items(status, score DESC);
+CREATE INDEX IF NOT EXISTS idx_attention_due    ON attention_items(due_at);
+
+CREATE TABLE IF NOT EXISTS sim_problems (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    code             TEXT NOT NULL UNIQUE,
+    root_cause       TEXT NOT NULL,
+    normalized_cause TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'open',
+    opened_session   TEXT,
+    opened_project   TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sim_problems_norm ON sim_problems(normalized_cause);
+CREATE INDEX IF NOT EXISTS idx_sim_problems_stat ON sim_problems(status);
+
+CREATE TABLE IF NOT EXISTS sim_attempts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    problem_id      INTEGER NOT NULL REFERENCES sim_problems(id) ON DELETE CASCADE,
+    lesson_id       INTEGER,
+    session_id      TEXT,
+    model_id        TEXT,
+    provider        TEXT,
+    domain          TEXT,
+    project_uid     TEXT,
+    what            TEXT NOT NULL,
+    rationale       TEXT NOT NULL,
+    files_json      TEXT NOT NULL DEFAULT '[]',
+    predicted_json  TEXT NOT NULL DEFAULT '[]',
+    fixed_json      TEXT NOT NULL DEFAULT '[]',
+    missed_json     TEXT NOT NULL DEFAULT '[]',
+    passed          INTEGER NOT NULL DEFAULT 0,
+    total           INTEGER NOT NULL DEFAULT 0,
+    accepted        INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sim_attempts_prob ON sim_attempts(problem_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS sim_aliases (
+    alias_code           TEXT PRIMARY KEY,
+    canonical_problem_id INTEGER NOT NULL REFERENCES sim_problems(id) ON DELETE CASCADE,
+    merged_at            INTEGER NOT NULL
+);
 "#;

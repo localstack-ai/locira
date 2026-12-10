@@ -713,6 +713,8 @@ impl LeadResearcher {
             cross_project_refs,
             delta_omitted_ids,
             intern_trace,
+            attention_pokes: Vec::new(),
+            sim_context: Vec::new(),
         })
     }
 }

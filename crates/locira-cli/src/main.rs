@@ -2,10 +2,12 @@ mod ferro_import;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use locira_core::attention::{build_poke_prompt, dispatch_poke};
 use locira_core::types::{
-    BrainRegion, EdgeRel, EvidenceRequest, ItemKind, LessonScope, LessonStage, Modality, Origin,
-    Outcome, RecallDepth, RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity,
-    StoreTarget, TelemetryEvent,
+    AttentionStatus, AutonomyLevel, BrainRegion, EdgeRel, EvidenceRequest, ItemKind, LessonScope,
+    LessonStage, Modality, OpenSimProblemRequest, Origin, Outcome, RecallDepth, RecallRequest,
+    RecordLessonRequest, RecordSimAttemptRequest, RememberRequest, Sensitivity, StoreTarget,
+    TelemetryEvent, VerifySimAttemptRequest,
 };
 use locira_core::{HttpTelemetrySink, InferenceProvider, LeadResearcher, TelemetrySink};
 use locira_infer_onnx::CpuInferenceProvider;
@@ -146,6 +148,110 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Manage Locira Attention Layer ("Pokes") and autonomous agent dispatch
+    Poke {
+        #[command(subcommand)]
+        action: PokeCmd,
+    },
+    /// Manage Self-Improvement Memory (SIM) root-cause problems, attempts, and predictions
+    Sim {
+        #[command(subcommand)]
+        action: SimCmd,
+    },
+    /// Inspect Locira installation health, runtime ports, stores, models, and attention status
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum PokeCmd {
+    List {
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        no_scan: bool,
+    },
+    Scan,
+    Prompt {
+        #[arg(long)]
+        quiet: bool,
+    },
+    Resolve {
+        id: i64,
+        #[arg(long)]
+        done: bool,
+        #[arg(long)]
+        snooze: Option<f64>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Dispatch {
+        #[arg(long)]
+        id: Option<i64>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SimCmd {
+    Open {
+        #[arg(long)]
+        root_cause: String,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        permanent: bool,
+    },
+    Attempt {
+        #[arg(long)]
+        problem_id: i64,
+        #[arg(long)]
+        what: String,
+        #[arg(long)]
+        rationale: String,
+        #[arg(long = "predicted")]
+        predicted: Vec<String>,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long)]
+        model_id: Option<String>,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        lesson_id: Option<i64>,
+        #[arg(long)]
+        permanent: bool,
+    },
+    Verify {
+        #[arg(long)]
+        attempt_id: i64,
+        #[arg(long = "fixed")]
+        fixed: Vec<String>,
+        #[arg(long = "missed")]
+        missed: Vec<String>,
+        #[arg(long, default_value_t = 0)]
+        passed: i64,
+        #[arg(long, default_value_t = 0)]
+        total: i64,
+        #[arg(long)]
+        accepted: bool,
+        #[arg(long)]
+        permanent: bool,
+    },
+    List {
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+    },
+    Merge {
+        #[arg(long)]
+        permanent: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -208,18 +314,34 @@ enum PackCmd {
     },
 }
 
+fn find_project_root_in(cwd: &Path, user_home: Option<&Path>, locira_home: Option<&Path>) -> Option<PathBuf> {
+    let canon_home = user_home.map(|h| h.canonicalize().unwrap_or_else(|_| h.to_path_buf()));
+    let canon_lhome = locira_home.map(|h| h.canonicalize().unwrap_or_else(|_| h.to_path_buf()));
+    let canon_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let mut cur = canon_cwd.as_path();
+    loop {
+        if canon_home.as_deref() == Some(cur) || cur.parent().is_none() {
+            return None;
+        }
+        let dot = cur.join(".locira");
+        if dot.exists() && !dot.join("permanent").exists() {
+            let canon_dot = dot.canonicalize().unwrap_or_else(|_| dot.clone());
+            if canon_lhome.as_deref() != Some(canon_dot.as_path()) {
+                return Some(cur.to_path_buf());
+            }
+        }
+        cur = cur.parent()?;
+    }
+}
+
 fn find_project_root(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return Some(p.to_path_buf());
     }
     let cwd = std::env::current_dir().ok()?;
-    let mut cur = cwd.as_path();
-    loop {
-        if cur.join(".locira").exists() {
-            return Some(cur.to_path_buf());
-        }
-        cur = cur.parent()?;
-    }
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let locira_home = DualBrainStore::default_locira_home();
+    find_project_root_in(&cwd, user_home.as_deref(), Some(&locira_home))
 }
 
 /// Walk upward from `cwd` looking for project root markers while stopping before `$HOME` or `/`.
@@ -841,6 +963,295 @@ async fn main() -> Result<()> {
                 println!("Brain regions: {:?}", rep.by_region);
             }
         }
+        Commands::Poke { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                PokeCmd::List { status, no_scan } => {
+                    if !no_scan {
+                        let _ = store.scan_attention_pokes();
+                    }
+                    let pokes = if matches!(status.as_deref(), None | Some("due")) {
+                        store.pending_attention_pokes(50, false, false)?
+                    } else {
+                        store.list_attention_pokes(status.as_deref(), 50)?
+                    };
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&pokes)?);
+                    } else if pokes.is_empty() {
+                        println!("No due attention pokes.");
+                    } else {
+                        for p in pokes {
+                            println!(
+                                "#{} [{:?} | score={:.2} | {:?}] {}",
+                                p.id, p.kind, p.score, p.status, p.title
+                            );
+                        }
+                    }
+                }
+                PokeCmd::Scan => {
+                    let upserted = store.scan_attention_pokes()?;
+                    let due = store.pending_attention_pokes(20, false, false)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "scanned_upserted": upserted, "due": due }))?);
+                    } else {
+                        println!("Scanned attention sources: upserted={upserted}, due={}", due.len());
+                    }
+                }
+                PokeCmd::Prompt { quiet } => {
+                    let _ = store.scan_attention_pokes();
+                    let due = store.pending_attention_pokes(3, true, false)?;
+                    if !due.is_empty() {
+                        let att_cfg = store.config.read().attention.clone();
+                        let auto = AutonomyLevel::from_str(&att_cfg.default_autonomy);
+                        for p in &due {
+                            println!("{}", build_poke_prompt(p, auto));
+                        }
+                    } else if !quiet {
+                        println!("No due Locira attention pokes.");
+                    }
+                }
+                PokeCmd::Resolve {
+                    id,
+                    done: _,
+                    snooze,
+                    note,
+                } => {
+                    let st = if snooze.is_some() {
+                        AttentionStatus::Snoozed
+                    } else {
+                        AttentionStatus::Done
+                    };
+                    let item = store.resolve_attention_poke(id, st, snooze, note.as_deref())?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&item)?);
+                    } else {
+                        println!("Poke #{} -> {:?}", item.id, item.status);
+                    }
+                }
+                PokeCmd::Dispatch { id, dry_run } => {
+                    let _ = store.scan_attention_pokes();
+                    let att_cfg = store.config.read().attention.clone();
+                    let target = if let Some(pid) = id {
+                        store
+                            .list_attention_pokes(Some("all"), 200)?
+                            .into_iter()
+                            .find(|p| p.id == pid)
+                    } else {
+                        store
+                            .pending_attention_pokes(1, false, false)?
+                            .into_iter()
+                            .next()
+                    };
+                    let Some(item) = target else {
+                        anyhow::bail!("No matching due attention poke found.");
+                    };
+                    if !dry_run && !store.mark_attention_in_flight(item.id)? {
+                        anyhow::bail!("Poke #{} is already in_flight or reached max_attempts", item.id);
+                    }
+                    let res = dispatch_poke(&item, &att_cfg, dry_run).await;
+                    if !dry_run {
+                        let _ = store.finish_attention_dispatch(item.id, &res);
+                    }
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!(
+                            "Dispatch poke #{} (executor={}, autonomy={}, dry_run={}, launched={}): {}",
+                            res.poke_id,
+                            res.executor,
+                            res.autonomy.as_str(),
+                            res.dry_run,
+                            res.launched,
+                            res.command_preview
+                        );
+                    }
+                }
+            }
+        }
+        Commands::Sim { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                SimCmd::Open {
+                    root_cause,
+                    session,
+                    permanent,
+                } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let rec = store.open_sim_problem(
+                        target,
+                        OpenSimProblemRequest {
+                            root_cause,
+                            opened_session: session,
+                            opened_project: None,
+                        },
+                    )?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&rec)?);
+                    } else {
+                        println!("SIM {} (#{}) [{}]: {}", rec.problem.code, rec.problem.id, rec.problem.status.as_str(), rec.problem.root_cause);
+                    }
+                }
+                SimCmd::Attempt {
+                    problem_id,
+                    what,
+                    rationale,
+                    predicted,
+                    files,
+                    model_id,
+                    provider,
+                    domain,
+                    session,
+                    lesson_id,
+                    permanent,
+                } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let att = store.record_sim_attempt(
+                        target,
+                        RecordSimAttemptRequest {
+                            problem_id,
+                            lesson_id,
+                            session_id: session,
+                            model_id,
+                            provider,
+                            domain,
+                            what,
+                            rationale,
+                            files,
+                            predicted,
+                        },
+                    )?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&att)?);
+                    } else {
+                        println!("SIM attempt #{} recorded under problem #{}", att.id, att.problem_id);
+                    }
+                }
+                SimCmd::Verify {
+                    attempt_id,
+                    fixed,
+                    missed,
+                    passed,
+                    total,
+                    accepted,
+                    permanent,
+                } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let (att, st) = store.verify_sim_attempt(
+                        target,
+                        VerifySimAttemptRequest {
+                            attempt_id,
+                            fixed,
+                            missed,
+                            passed,
+                            total,
+                            accepted,
+                        },
+                    )?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "attempt": att, "problem_status": st.as_str() }))?);
+                    } else {
+                        println!(
+                            "SIM attempt #{} verified ({}/{} passed, accepted={}, problem_status={})",
+                            att.id, att.passed, att.total, att.accepted, st.as_str()
+                        );
+                    }
+                }
+                SimCmd::List { query, status } => {
+                    let list = store.list_sim_problems(None, query.as_deref(), status.as_deref(), 50)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else if list.is_empty() {
+                        println!("No matching SIM problems.");
+                    } else {
+                        for r in list {
+                            println!(
+                                "{} (#{}) [{}] ({} attempts): {}",
+                                r.problem.code,
+                                r.problem.id,
+                                r.problem.status.as_str(),
+                                r.attempts.len(),
+                                r.problem.root_cause
+                            );
+                        }
+                    }
+                }
+                SimCmd::Merge { permanent } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let rep = store.merge_duplicate_sim_problems(target)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("Merged {} duplicate SIM problems.", rep.duplicates_merged);
+                    }
+                }
+            }
+        }
+        Commands::Doctor => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let stats = store.viewer_stats()?;
+            let cfg = store.config.read().clone();
+            let ui_rt: Option<serde_json::Value> = std::fs::read_to_string(home.join("ui-runtime.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok());
+            let _ = store.scan_attention_pokes();
+            let due_pokes = store.pending_attention_pokes(10, false, false).unwrap_or_default();
+            let open_sim = store.list_sim_problems(None, None, Some("open"), 20).unwrap_or_default();
+
+            let doc = json!({
+                "ok": true,
+                "version": env!("CARGO_PKG_VERSION"),
+                "locira_home": home.display().to_string(),
+                "config_path": home.join("config.toml").display().to_string(),
+                "project_root": root.as_ref().map(|p| p.display().to_string()),
+                "stats": stats,
+                "sleep": {
+                    "provider": cfg.sleep.provider,
+                    "model": cfg.sleep.model,
+                    "api_base": cfg.sleep.effective_api_base(),
+                    "api_key_set": cfg.sleep.resolve_api_key().is_some(),
+                },
+                "attention": {
+                    "enabled": cfg.attention.enabled,
+                    "default_autonomy": cfg.attention.default_autonomy,
+                    "executor": cfg.attention.executor,
+                    "due_pokes_count": due_pokes.len(),
+                },
+                "sim": {
+                    "open_problems_count": open_sim.len(),
+                },
+                "ui_runtime": ui_rt,
+            });
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&doc)?);
+            } else {
+                println!("Locira Doctor v{}", env!("CARGO_PKG_VERSION"));
+                println!("  Home:      {}", home.display());
+                println!("  Project:   {}", root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(Permanent Brain only)".into()));
+                println!("  Memories:  {} items, {} links", stats.items, stats.links);
+                println!("  Sleep LLM: {} / {}", cfg.sleep.provider, cfg.sleep.model);
+                println!("  Attention: enabled={}, autonomy={}, executor={}, due_pokes={}", cfg.attention.enabled, cfg.attention.default_autonomy, cfg.attention.executor, due_pokes.len());
+                println!("  Open SIM:  {} problems", open_sim.len());
+            }
+        }
     }
 
     Ok(())
@@ -1000,6 +1411,14 @@ mod tests {
         std::fs::create_dir_all(&loose_dir).unwrap();
         assert_eq!(find_auto_project_root(&loose_dir, &fake_home), None);
         assert_eq!(find_auto_project_root(&fake_home, &fake_home), None);
+
+        // Even when $HOME/.locira exists, find_project_root_in must skip $HOME and return None!
+        let home_locira = fake_home.join(".locira");
+        std::fs::create_dir_all(&home_locira).unwrap();
+        assert_eq!(
+            find_project_root_in(&loose_dir, Some(&fake_home), Some(&home_locira)),
+            None
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

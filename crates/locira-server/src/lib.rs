@@ -7,9 +7,13 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use locira_core::attention::dispatch_poke;
 use locira_core::config::SleepSection;
 use locira_core::sleep_llm::{fetch_provider_models, test_sleep_model};
-use locira_core::types::{RecallDepth, RecallRequest, TelemetryEvent};
+use locira_core::types::{
+    AttentionStatus, OpenSimProblemRequest, RecallDepth, RecallRequest, RecordSimAttemptRequest,
+    StoreTarget, TelemetryEvent, VerifySimAttemptRequest,
+};
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
 use locira_store_sqlite::DualBrainStore;
@@ -67,6 +71,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/sleep/test", post(post_sleep_test))
         .route("/v1/sleep/models", post(post_sleep_models))
         .route("/v1/recall", post(post_recall))
+        .route("/v1/attention/pokes", get(get_attention_pokes))
+        .route("/v1/attention/scan", post(post_attention_scan))
+        .route("/v1/attention/pokes/{id}/resolve", post(post_attention_resolve))
+        .route("/v1/attention/dispatch", post(post_attention_dispatch))
+        .route("/v1/sim/problems", get(get_sim_problems))
+        .route("/v1/sim/open", post(post_sim_open))
+        .route("/v1/sim/attempt", post(post_sim_attempt))
+        .route("/v1/sim/verify", post(post_sim_verify))
         .route("/v1/telemetry/event", post(post_telemetry_event))
         .route("/v1/recall/stream", get(ws_recall_stream))
         .route("/v1/mcp", post(post_mcp))
@@ -78,7 +90,7 @@ pub fn build_router(state: AppState) -> Router {
 
 pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
     let locira_home = state.store.locira_home.clone();
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let mut listener = None;
     let mut last_err = None;
     for offset in 0..=20u16 {
@@ -127,6 +139,48 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
     }
     println!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     tracing::info!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
+
+    // Background Attention Layer Ticker: scans time-bound items / stalled projects / unresolved SIM,
+    // pulses connected 3D Brain UIs, and dispatches autonomous executors if opted-in.
+    let ticker_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let att_cfg = ticker_state.store.config.read().attention.clone();
+            let sleep_s = att_cfg.tick_secs.clamp(30, 86400);
+            tokio::time::sleep(std::time::Duration::from_secs(sleep_s)).await;
+
+            if !att_cfg.enabled {
+                continue;
+            }
+            let _ = ticker_state.store.scan_attention_pokes();
+            let should_auto = att_cfg.executor != "none" && att_cfg.default_autonomy != "notify";
+            if let Ok(due) = ticker_state.store.pending_attention_pokes(3, true, !should_auto) {
+                for item in due {
+                    let eff_autonomy = item
+                        .autonomy
+                        .map(|a| a.as_str().to_string())
+                        .unwrap_or_else(|| att_cfg.default_autonomy.clone());
+                    ticker_state
+                        .telemetry_sink
+                        .emit(TelemetryEvent::AttentionPoke {
+                            poke_id: item.id,
+                            kind: item.kind.as_str().to_string(),
+                            title: item.title.clone(),
+                            score: item.score,
+                            autonomy: eff_autonomy,
+                        })
+                        .await;
+                    if should_auto {
+                        if let Ok(true) = ticker_state.store.mark_attention_in_flight(item.id) {
+                            let res = dispatch_poke(&item, &att_cfg, false).await;
+                            let _ = ticker_state.store.finish_attention_dispatch(item.id, &res);
+                        }
+                    }
+                }
+            }
+        }
+    });
+
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -444,6 +498,257 @@ async fn post_telemetry_event(
     Json(json!({ "ok": true }))
 }
 
+#[derive(Deserialize)]
+struct PokesQuery {
+    scan: Option<String>,
+    status: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn get_attention_pokes(
+    State(st): State<AppState>,
+    Query(q): Query<PokesQuery>,
+) -> impl IntoResponse {
+    if q.scan.as_deref() == Some("1") || q.scan.as_deref() == Some("true") {
+        let _ = st.store.scan_attention_pokes();
+    }
+    let lim = q.limit.unwrap_or(50).clamp(1, 200);
+    let res = if q.status.is_none() || q.status.as_deref() == Some("due") {
+        st.store.pending_attention_pokes(lim, false, false)
+    } else {
+        st.store.list_attention_pokes(q.status.as_deref(), lim)
+    };
+    match res {
+        Ok(items) => Json(json!({ "pokes": items })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn post_attention_scan(State(st): State<AppState>) -> impl IntoResponse {
+    match st.store.scan_attention_pokes() {
+        Ok(n) => {
+            let due = st.store.pending_attention_pokes(12, false, false).unwrap_or_default();
+            Json(json!({ "scanned_upserted": n, "due": due })).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResolvePokeBody {
+    status: String,
+    snooze_hours: Option<f64>,
+    note: Option<String>,
+}
+
+async fn post_attention_resolve(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<ResolvePokeBody>,
+) -> impl IntoResponse {
+    match st.store.resolve_attention_poke(
+        id,
+        AttentionStatus::from_str(&body.status),
+        body.snooze_hours,
+        body.note.as_deref(),
+    ) {
+        Ok(item) => Json(json!(item)).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct DispatchPokeBody {
+    id: Option<i64>,
+    dry_run: Option<bool>,
+}
+
+async fn post_attention_dispatch(
+    State(st): State<AppState>,
+    Json(body): Json<DispatchPokeBody>,
+) -> impl IntoResponse {
+    let dry_run = body.dry_run.unwrap_or(false);
+    let _ = st.store.scan_attention_pokes();
+    let cfg = st.store.config.read().attention.clone();
+
+    let target = if let Some(pid) = body.id {
+        st.store
+            .list_attention_pokes(Some("all"), 200)
+            .ok()
+            .and_then(|v| v.into_iter().find(|p| p.id == pid))
+    } else {
+        st.store
+            .pending_attention_pokes(1, false, false)
+            .ok()
+            .and_then(|mut v| if v.is_empty() { None } else { Some(v.remove(0)) })
+    };
+
+    let Some(item) = target else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "No matching due attention poke found." })),
+        )
+            .into_response();
+    };
+
+    if !dry_run {
+        match st.store.mark_attention_in_flight(item.id) {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({ "error": "Poke already in flight or reached max_attempts." })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+            }
+        }
+    }
+
+    let res = dispatch_poke(&item, &cfg, dry_run).await;
+    if !dry_run {
+        let _ = st.store.finish_attention_dispatch(item.id, &res);
+    }
+    Json(json!(res)).into_response()
+}
+
+#[derive(Deserialize)]
+struct SimListQuery {
+    query: Option<String>,
+    status: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn get_sim_problems(
+    State(st): State<AppState>,
+    Query(q): Query<SimListQuery>,
+) -> impl IntoResponse {
+    match st.store.list_sim_problems(
+        None,
+        q.query.as_deref(),
+        q.status.as_deref(),
+        q.limit.unwrap_or(50).clamp(1, 200),
+    ) {
+        Ok(list) => Json(json!({ "problems": list })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HttpSimOpenBody {
+    root_cause: String,
+    opened_session: Option<String>,
+    store: Option<String>,
+}
+
+async fn post_sim_open(
+    State(st): State<AppState>,
+    Json(body): Json<HttpSimOpenBody>,
+) -> impl IntoResponse {
+    let target = if body.store.as_deref() == Some("permanent") || st.store.project_db.is_none() {
+        StoreTarget::Permanent
+    } else {
+        StoreTarget::Project
+    };
+    match st.store.open_sim_problem(
+        target,
+        OpenSimProblemRequest {
+            root_cause: body.root_cause,
+            opened_session: body.opened_session,
+            opened_project: None,
+        },
+    ) {
+        Ok(rec) => Json(json!(rec)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HttpSimAttemptBody {
+    problem_id: i64,
+    lesson_id: Option<i64>,
+    session_id: Option<String>,
+    model_id: Option<String>,
+    provider: Option<String>,
+    domain: Option<String>,
+    what: String,
+    rationale: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    predicted: Vec<String>,
+    store: Option<String>,
+}
+
+async fn post_sim_attempt(
+    State(st): State<AppState>,
+    Json(body): Json<HttpSimAttemptBody>,
+) -> impl IntoResponse {
+    let target = if body.store.as_deref() == Some("permanent") || st.store.project_db.is_none() {
+        StoreTarget::Permanent
+    } else {
+        StoreTarget::Project
+    };
+    match st.store.record_sim_attempt(
+        target,
+        RecordSimAttemptRequest {
+            problem_id: body.problem_id,
+            lesson_id: body.lesson_id,
+            session_id: body.session_id,
+            model_id: body.model_id,
+            provider: body.provider,
+            domain: body.domain,
+            what: body.what,
+            rationale: body.rationale,
+            files: body.files,
+            predicted: body.predicted,
+        },
+    ) {
+        Ok(att) => Json(json!(att)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HttpSimVerifyBody {
+    attempt_id: i64,
+    #[serde(default)]
+    fixed: Vec<String>,
+    #[serde(default)]
+    missed: Vec<String>,
+    passed: i64,
+    total: i64,
+    accepted: bool,
+    store: Option<String>,
+}
+
+async fn post_sim_verify(
+    State(st): State<AppState>,
+    Json(body): Json<HttpSimVerifyBody>,
+) -> impl IntoResponse {
+    let target = if body.store.as_deref() == Some("permanent") || st.store.project_db.is_none() {
+        StoreTarget::Permanent
+    } else {
+        StoreTarget::Project
+    };
+    match st.store.verify_sim_attempt(
+        target,
+        VerifySimAttemptRequest {
+            attempt_id: body.attempt_id,
+            fixed: body.fixed,
+            missed: body.missed,
+            passed: body.passed,
+            total: body.total,
+            accepted: body.accepted,
+        },
+    ) {
+        Ok((att, p_status)) => Json(json!({ "attempt": att, "problem_status": p_status.as_str() })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
 async fn ws_recall_stream(
     State(st): State<AppState>,
     ws: WebSocketUpgrade,
@@ -494,7 +799,7 @@ mod tests {
         );
 
         let app = build_router(AppState {
-            store,
+            store: store.clone(),
             researcher,
             telemetry_tx: tx,
             telemetry_sink: tel,
@@ -635,6 +940,7 @@ mod tests {
 
         // POST /v1/sleep/test works cleanly for cpu_default override
         let test_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -651,6 +957,89 @@ mod tests {
             .unwrap();
         let test_json: Value = serde_json::from_slice(&test_bytes).unwrap();
         assert_eq!(test_json["ok"], json!(true));
+
+        // SIM + Attention HTTP endpoints
+        let sim_open = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sim/open")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"root_cause":"Test root cause","opened_session":"s1"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sim_open.status(), StatusCode::OK);
+
+        let sim_list = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/sim/problems")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sim_list.status(), StatusCode::OK);
+
+        // Remember a due deadline and check /v1/attention/pokes + dry-run dispatch
+        let _ = store.remember(
+            &locira_core::types::RememberRequest {
+                kind: locira_core::types::ItemKind::Comet,
+                modality: locira_core::types::Modality::Text,
+                origin: locira_core::types::Origin::UserExplicit,
+                title: "Deadline tomorrow".into(),
+                content: "Check dry-run dispatch".into(),
+                permanent: false,
+                topic_path: None,
+                project_uid: None,
+                agent_id: None,
+                branch: None,
+                pinned: true,
+                ephemeral: true,
+                event_time: Some(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64
+                        + 1800,
+                ),
+                expires_at: None,
+                sensitivity: locira_core::types::Sensitivity::Normal,
+                file_anchors: vec![],
+                region_override: None,
+                metadata_json: None,
+            },
+            None,
+            None,
+        );
+        let pokes_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/attention/pokes?scan=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pokes_res.status(), StatusCode::OK);
+
+        let disp_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/attention/dispatch")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"dry_run":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disp_res.status(), StatusCode::OK);
 
         let _ = std::fs::remove_dir_all(&base);
     }

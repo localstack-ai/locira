@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locira — Interactive Setup &amp; Agent Installer</title>
+  <style>
+    :root {
+      --bg: #050814;
+      --panel: rgba(13, 21, 38, 0.86);
+      --panel-2: rgba(20, 31, 56, 0.72);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --violet: #a855f7;
+      --gold: #facc15;
+      --emerald: #34d399;
+      --crimson: #f43f5e;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(920px 520px at 10% -8%, rgba(56, 189, 248, 0.15), transparent 60%),
+        radial-gradient(840px 540px at 92% 4%, rgba(168, 85, 247, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      padding: 22px 24px 48px;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+    }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 18px 22px; margin-bottom: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .orb {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      box-shadow: 0 0 18px var(--cyan);
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+      border-radius: 999px; font-size: 11px; font-weight: 600;
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.05);
+    }
+    .badge.ok { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.14); color: #6ee7b7; }
+    .badge.warn { border-color: rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.14); color: #fde047; }
+    .badge.fail { border-color: rgba(244, 63, 94, 0.50); background: rgba(244, 63, 94, 0.15); color: #fda4af; }
+    .badge.info { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.14); color: #7dd3fc; }
+
+    .tabs {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04);
+      color: var(--muted); border-radius: 12px; padding: 10px 16px;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); border-color: rgba(56, 189, 248, 0.45); }
+    .tab-btn.active {
+      color: #fff; border-color: var(--cyan);
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.4), rgba(6, 182, 212, 0.25));
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.2);
+    }
+
+    .card { padding: 20px 22px; margin-bottom: 16px; }
+    .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .card-title { margin: 0; font-size: 15px; font-weight: 700; }
+
+    .btn {
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.07);
+      color: var(--text); border-radius: 10px; padding: 8px 14px;
+      font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.12); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #06b6d4); border: 0; color: #fff;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.24);
+    }
+    .btn-danger {
+      border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.12); color: #fda4af;
+    }
+    .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 8px; }
+
+    .agents-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px;
+    }
+    .agent-card {
+      padding: 13px 15px; border-radius: 12px; background: var(--panel-2);
+      border: 1px solid rgba(255, 255, 255, 0.09); display: flex; gap: 12px; align-items: flex-start;
+      cursor: pointer; transition: border-color 0.14s ease;
+    }
+    .agent-card:hover { border-color: rgba(56, 189, 248, 0.5); }
+    .agent-card input[type="checkbox"] { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--cyan); cursor: pointer; }
+    .agent-name { font-size: 13.5px; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .agent-path { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 4px; font-family: ui-monospace, monospace; }
+
+    .form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+    }
+    .field input, .field select {
+      background: rgba(15, 23, 42, 0.88); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 13px; outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--cyan); }
+    .inline-row { display: flex; gap: 8px; align-items: center; }
+    .inline-row input { flex: 1; min-width: 0; }
+    .check-row {
+      display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;
+    }
+    .check-row input { width: 16px; height: 16px; accent-color: var(--cyan); }
+
+    .actions-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .services-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px;
+    }
+    .svc-box {
+      padding: 15px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .log-box {
+      margin-top: 14px; padding: 12px 14px; border-radius: 12px;
+      background: rgba(5, 10, 22, 0.88); border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+      white-space: pre-wrap; max-height: 260px; overflow-y: auto; color: #cbd5e1;
+    }
+    .status-line { font-size: 12.5px; color: var(--muted); }
+    .status-line.ok { color: #6ee7b7; font-weight: 600; }
+    .status-line.err { color: #fda4af; font-weight: 600; }
+    .hidden { display: none !important; }
+    #tipBox {
+      position: fixed; z-index: 95; pointer-events: none; max-width: 320px;
+      padding: 10px 13px; border-radius: 12px; border: 1px solid rgba(56, 189, 248, 0.4);
+      background: rgba(8, 14, 28, 0.96); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      font-size: 12px; line-height: 1.45;
+    }
+    #tipBox .tt { color: var(--cyan); font-weight: 700; margin-bottom: 3px; }
+    #tipBox .tb { color: #cbd5e1; font-size: 11.5px; }
+    [data-tip] { cursor: help; }
+    button[data-tip] { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="glass">
+      <div class="brand">
+        <div class="orb"></div>
+        <div>
+          <h1>Locira Setup &amp; Control Center</h1>
+          <div class="sub" id="subPath">Detecting installation state…</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <span id="hdrBinBadge" class="badge info">Binary…</span>
+        <span id="hdrUiBadge" class="badge">3D UI…</span>
+        <span id="hdrStatus" class="status-line">Ready</span>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="tabAgents" data-tip="1. Agents & Hooks|Choose which AI coding agents use Locira memory per-project (--auto-init) and install SessionStart poke hooks.">1. Agents &amp; Hooks</button>
+      <button type="button" class="tab-btn" data-tab="tabModels" data-tip="2. Sleep & Learning Models|Pick your LLM provider (Switchyard, Ollama, OpenAI, Anthropic, Gemini, OpenRouter, or built-in CPU) and test live.">2. Sleep &amp; Learning Models</button>
+      <button type="button" class="tab-btn" data-tab="tabAttention" data-tip="3. Attention & Pokes|Configure Ferro-style urgency pokes, quiet hours, autonomy tier (notify/propose/auto_act), and which agent executes autonomous wakes.">3. Attention &amp; Autonomous Pokes</button>
+      <button type="button" class="tab-btn" data-tab="tabServices" data-tip="4. Services & Health|Manage background autostart, launch 3D Living Brain UI or Learning Lab, import Ferro memories, and run locira doctor.">4. Services &amp; Health</button>
+    </div>
+
+    <!-- TAB 1: AGENTS -->
+    <section id="tabAgents" class="glass card tab-pane">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Select AI Coding Agents &amp; IDEs</h2>
+          <div class="sub">Checked agents get Locira MCP (`locira mcp --auto-init`), auto-isolating each repo into `&lt;project&gt;/.locira/` while sharing `~/.locira/permanent/`.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnSelDetected" class="btn btn-sm">Select Detected</button>
+          <button type="button" id="btnSelAll" class="btn btn-sm">Select All</button>
+          <button type="button" id="btnSelNone" class="btn btn-sm">Clear</button>
+        </div>
+      </div>
+
+      <div id="agentsGrid" class="agents-grid"></div>
+
+      <div class="actions-bar">
+        <label class="check-row" data-tip="SessionStart Poke Hooks|Installs lightweight `locira poke prompt --quiet` SessionStart hooks in Claude Code and Gemini CLI so urgent pokes appear automatically when a session opens.">
+          <input type="checkbox" id="chkInstallHooks" checked />
+          <span>Also install <code>SessionStart</code> Attention Poke hooks (Claude Code &amp; Gemini CLI)</span>
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnUninstallAgents" class="btn btn-danger">Uninstall Selected</button>
+          <button type="button" id="btnInstallAgents" class="btn btn-primary">Install into Selected Agents</button>
+        </div>
+      </div>
+      <div id="agentsLog" class="log-box hidden"></div>
+    </section>
+
+    <!-- TAB 2: MODELS -->
+    <section id="tabModels" class="glass card tab-pane hidden">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Sleep Consolidation &amp; Learning Model</h2>
+          <div class="sub">Configured globally in <code>~/.locira/config.toml</code>. Works offline with <code>cpu_default</code> or connects to Switchyard, Ollama, OpenAI, Anthropic, Gemini, or OpenRouter.</div>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label data-tip="Provider API|Select the model API format used during Sleep Consolidation and diagnostics.">Provider</label>
+          <select id="mProvider">
+            <option value="switchyard">Switchyard (OpenAI-Compatible)</option>
+            <option value="openai_compatible">Local / Ollama / vLLM / llama.cpp</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="cpu_default">CPU Default (Offline, Zero LLM)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-tip="Model ID|Model name sent to the provider (e.g., qwen4 on Switchyard). Click Fetch to query available models.">Model Name</label>
+          <div class="inline-row">
+            <input id="mModel" type="text" list="mModelList" placeholder="qwen4" />
+            <datalist id="mModelList"></datalist>
+            <button type="button" id="btnFetchM" class="btn btn-sm">Fetch</button>
+          </div>
+        </div>
+        <div class="field">
+          <label data-tip="API Base URL|Base URL for your inference server (e.g., http://127.0.0.1:8899/v1).">API Base URL</label>
+          <input id="mApiBase" type="text" />
+        </div>
+        <div class="field">
+          <label data-tip="API Key|Leave blank to keep existing saved key or auto-detect OPENAI_API_KEY/ANTHROPIC_API_KEY. Supports env:VAR_NAME.">API Key (<span id="mKeyHint">optional</span>)</label>
+          <div class="inline-row">
+            <input id="mApiKey" type="password" placeholder="Optional or env:VAR" autocomplete="off" />
+            <button type="button" id="btnClearKey" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="field">
+          <label data-tip="Max Items Per Sleep|Limits how many memories are consolidated per Sleep run.">Max Items / Sleep Run</label>
+          <input id="mMaxItems" type="number" min="1" max="200" value="24" />
+        </div>
+      </div>
+
+      <div class="actions-bar">
+        <span id="mStatus" class="status-line">Ready</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnTestModel" class="btn">Test Connection</button>
+          <button type="button" id="btnSaveModel" class="btn btn-primary">Save Model Settings</button>
+        </div>
+      </div>
+      <div id="modelsLog" class="log-box hidden"></div>
+    </section>
+
+    <!-- TAB 3: ATTENTION & AUTONOMOUS POKES -->
+    <section id="tabAttention" class="glass card tab-pane hidden">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Ferro Attention Layer ("Pokes") &amp; Autonomous Executor</h2>
+          <div class="sub">Pokes overdue deadlines, stalled projects, 2/3 probationary lessons, stale files, and unresolved SIM bugs across all agents.</div>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label data-tip="Default Autonomy Tier|notify = surface alerts only (safest default); propose = run headless agent read-only to save a suggested plan; auto_act = let executor fix in project with cooldown + max-attempt locks.">Default Autonomy Tier</label>
+          <select id="aAutonomy">
+            <option value="notify">notify — Alert only (MCP + 3D Brain + Desktop)</option>
+            <option value="propose">propose — Read-only agent investigates &amp; proposes plan</option>
+            <option value="auto_act">auto_act — Autonomous agent acts &amp; resolves poke</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-tip="Autonomous Executor|Which headless CLI or HTTP webhook Locira wakes up when autonomy is propose or auto_act. Passive MCP pokes still reach ALL 10 installed agents automatically.">Autonomous Executor Adapter</label>
+          <select id="aExecutor">
+            <option value="none">none (MCP &amp; SessionStart Hooks only)</option>
+            <option value="claude-code">Claude Code CLI (claude -p)</option>
+            <option value="codex">Codex CLI (codex exec)</option>
+            <option value="gemini-cli">Gemini CLI (gemini -p)</option>
+            <option value="opencode">OpenCode CLI (opencode run)</option>
+            <option value="hermes">Hermes Agent (hermes run)</option>
+            <option value="antigravity">Antigravity (agy / local webhook)</option>
+            <option value="webhook">HTTP Webhook (POST JSON)</option>
+            <option value="custom">Custom Shell Command</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-tip="Quiet Hours|Local hours (24h clock) when non-urgent pokes are held back. Truly overdue/due-today items still bypass quiet hours.">Quiet Hours Start / End (24h)</label>
+          <div class="inline-row">
+            <input id="aQuietStart" type="number" min="0" max="23" value="22" title="Start hour" />
+            <span style="color:var(--muted);">to</span>
+            <input id="aQuietEnd" type="number" min="0" max="23" value="8" title="End hour" />
+          </div>
+        </div>
+        <div class="field">
+          <label data-tip="Cadence Cooldown|Minimum hours before the same dedupe_key pokes again.">Cadence Cooldown (Hours)</label>
+          <input id="aCadence" type="number" min="0.5" max="168" step="0.5" value="20" />
+        </div>
+        <div class="field">
+          <label data-tip="Urgency Threshold|Minimum urgency × importance × recency score (0.0–1.0) needed to trigger a poke.">Score Threshold (0.0–1.0)</label>
+          <input id="aThreshold" type="number" min="0.05" max="0.99" step="0.05" value="0.35" />
+        </div>
+        <div class="field">
+          <label data-tip="Ticker Interval|How often background locira ui scans for due pokes (seconds, minimum 30).">Background Tick (Seconds)</label>
+          <input id="aTickSecs" type="number" min="30" max="86400" value="300" />
+        </div>
+        <div class="field">
+          <label data-tip="Webhook URL|Used when Executor is 'webhook' or 'antigravity'. Receives JSON payload with poke_id, prompt, and project_root.">Webhook URL (if Webhook / AGY)</label>
+          <input id="aWebhook" type="text" placeholder="http://127.0.0.1:..." />
+        </div>
+        <div class="field">
+          <label data-tip="Custom Command|Used when Executor is 'custom'. Receives $LOCIRA_POKE_PROMPT, $LOCIRA_POKE_ID, and $LOCIRA_POKE_JSON.">Custom Shell Command (if Custom)</label>
+          <input id="aExecCmd" type="text" placeholder="Optional custom shell command" />
+        </div>
+      </div>
+
+      <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;">
+        <label class="check-row"><input type="checkbox" id="aEnabled" checked /><span>Enable Attention Layer &amp; Background Scan</span></label>
+        <label class="check-row"><input type="checkbox" id="aDesktop" checked /><span>Send Desktop Alerts (<code>notify-send</code>)</span></label>
+      </div>
+
+      <div class="actions-bar">
+        <span id="aStatus" class="status-line">Ready</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnTestAttention" class="btn">Dry-Run Poke Test</button>
+          <button type="button" id="btnSaveAttention" class="btn btn-primary">Save Attention Settings</button>
+        </div>
+      </div>
+      <div id="attentionLog" class="log-box hidden"></div>
+    </section>
+
+    <!-- TAB 4: SERVICES & HEALTH -->
+    <section id="tabServices" class="glass card tab-pane hidden">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Background Services, Migration &amp; Health Check</h2>
+          <div class="sub">Start the always-on 3D Living Brain UI (`:8777..8797`), launch the Small-Model Learning Lab (`:8788+`), import Ferro memories, or run <code>locira doctor</code>.</div>
+        </div>
+      </div>
+
+      <div class="services-grid">
+        <div class="svc-box">
+          <div class="agent-name">Always-On Autostart <span id="svcAutoBadge" class="badge">Checking…</span></div>
+          <div class="status-line">Starts the Locira 3D Brain Viewer &amp; Attention Ticker automatically at login.</div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btnAutoEnable" class="btn btn-sm btn-primary">Enable Autostart</button>
+            <button type="button" id="btnAutoDisable" class="btn btn-sm btn-danger">Disable</button>
+          </div>
+        </div>
+
+        <div class="svc-box">
+          <div class="agent-name">3D Living Brain Viewer <span id="svcUiBadge" class="badge">Checking…</span></div>
+          <div id="svcUiUrl" class="status-line">Not running</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btnUiStart" class="btn btn-sm btn-primary">Start 3D Brain UI</button>
+            <button type="button" id="btnUiStop" class="btn btn-sm btn-danger">Stop UI</button>
+            <a id="lnkUiOpen" href="#" target="_blank" rel="noopener" class="btn btn-sm hidden" style="text-decoration:none;">Open ↗</a>
+          </div>
+        </div>
+
+        <div class="svc-box">
+          <div class="agent-name">Small-Model Learning Lab <span id="svcLabBadge" class="badge">Checking…</span></div>
+          <div id="svcLabUrl" class="status-line">Starts on `:8788..8808` with auto-launched 3D Test Brain sandbox.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btnLabStart" class="btn btn-sm btn-primary">Start Learning Lab</button>
+            <a id="lnkLabOpen" href="#" target="_blank" rel="noopener" class="btn btn-sm hidden" style="text-decoration:none;">Open Lab ↗</a>
+          </div>
+        </div>
+
+        <div class="svc-box">
+          <div class="agent-name">Import Ferro Memories <span id="svcFerroBadge" class="badge">Checking…</span></div>
+          <input id="fFerroUrl" type="text" value="http://127.0.0.1:8766" style="background:rgba(15,23,42,0.88);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;" />
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btnImportFerro" class="btn btn-sm">Import from Ferro</button>
+            <button type="button" id="btnDoctor" class="btn btn-sm btn-primary">Run Doctor Check</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="servicesLog" class="log-box hidden"></div>
+    </section>
+  </div>
+
+  <div id="tipBox" class="hidden"></div>
+
+  <script>
+    (function () {
+      "use strict";
+      var $ = function (id) { return document.getElementById(id); };
+      var PRESETS = {
+        switchyard:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
+        openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" },
+        openai:            { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+        anthropic:         { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest" },
+        gemini:            { base: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+        openrouter:        { base: "https://openrouter.ai/api/v1", model: "qwen/qwen-2.5-7b-instruct" },
+        cpu_default:       { base: "", model: "cpu_default" }
+      };
+      var latestStatus = null;
+      var clearKeyNextSave = false;
+
+      // Tooltips
+      (function initTips() {
+        var box = $("tipBox"), cur = null;
+        function place(x, y) {
+          var pad = 12, w = box.offsetWidth || 260, h = box.offsetHeight || 70;
+          box.style.left = Math.max(pad, Math.min(window.innerWidth - w - pad, x + 14)) + "px";
+          box.style.top = Math.max(pad, (y + 16 + h > window.innerHeight - pad) ? (y - h - 12) : (y + 16)) + "px";
+        }
+        document.addEventListener("pointerover", function (e) {
+          var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+          if (!el) { if (cur) { cur = null; box.classList.add("hidden"); } return; }
+          cur = el;
+          var parts = (el.getAttribute("data-tip") || "").split("|");
+          box.innerHTML = '<div class="tt"></div>' + (parts.length > 1 ? '<div class="tb"></div>' : '');
+          box.querySelector(".tt").textContent = parts[0] || "";
+          if (parts.length > 1) box.querySelector(".tb").textContent = parts.slice(1).join("|");
+          box.classList.remove("hidden");
+          place(e.clientX, e.clientY);
+        });
+        document.addEventListener("pointermove", function (e) { if (cur) place(e.clientX, e.clientY); });
+        document.addEventListener("pointerout", function (e) {
+          if (cur && (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest("[data-tip]"))) {
+            cur = null; box.classList.add("hidden");
+          }
+        });
+      })();
+
+      // Tabs
+      var tabBtns = document.querySelectorAll(".tab-btn");
+      for (var i = 0; i < tabBtns.length; i++) {
+        (function (btn) {
+          btn.onclick = function () {
+            for (var j = 0; j < tabBtns.length; j++) tabBtns[j].classList.remove("active");
+            btn.classList.add("active");
+            var panes = document.querySelectorAll(".tab-pane");
+            for (var k = 0; k < panes.length; k++) panes[k].classList.add("hidden");
+            $(btn.getAttribute("data-tab")).classList.remove("hidden");
+          };
+        })(tabBtns[i]);
+      }
+
+      function setHdr(msg, cls) {
+        var el = $("hdrStatus");
+        el.textContent = msg;
+        el.className = "status-line" + (cls ? (" " + cls) : "");
+      }
+
+      function apiPost(path, payload) {
+        return fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload || {})
+        }).then(function (r) {
+          return r.json().then(function (d) {
+            if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+            return d;
+          });
+        });
+      }
+
+      function renderAgents(agents) {
+        var grid = $("agentsGrid");
+        grid.innerHTML = "";
+        (agents || []).forEach(function (ag) {
+          var lbl = document.createElement("label");
+          lbl.className = "agent-card";
+          var badges = "";
+          if (ag.detected) badges += '<span class="badge info">Detected</span>';
+          if (ag.installed) badges += '<span class="badge ok">Installed</span>';
+          if (ag.supports_hook) badges += ag.hook_installed ? '<span class="badge ok">Hook ✓</span>' : '<span class="badge warn">Hook Ready</span>';
+          if (ag.supports_headless && ag.cli_found) badges += '<span class="badge ok">Autonomous CLI</span>';
+
+          var checked = ag.installed || ag.detected;
+          lbl.innerHTML =
+            '<input type="checkbox" class="ag-chk" value="' + ag.id + '"' + (checked ? " checked" : "") + ' />' +
+            '<div><div class="agent-name">' + ag.name + " " + badges + '</div>' +
+            '<div class="agent-path">' + ag.config + '</div></div>';
+          grid.appendChild(lbl);
+        });
+      }
+
+      function applyStatus(st) {
+        latestStatus = st;
+        $("subPath").textContent = "Home: " + st.locira_home + " · Config: " + st.locira_home + "/config.toml";
+        $("hdrBinBadge").className = "badge " + (st.bin_exists ? "ok" : "fail");
+        $("hdrBinBadge").textContent = st.bin_exists ? "Binary Ready ✓" : "Binary Missing";
+
+        var uiRt = st.ui_runtime || {};
+        $("hdrUiBadge").className = "badge " + (uiRt.running ? "ok" : "warn");
+        $("hdrUiBadge").textContent = uiRt.running ? ("3D UI: " + uiRt.url) : "3D UI Stopped";
+
+        renderAgents(st.agents);
+
+        var sl = st.sleep || {};
+        $("mProvider").value = sl.provider || "cpu_default";
+        $("mModel").value = sl.model || "cpu_default";
+        $("mApiBase").value = sl.api_base || "";
+        $("mMaxItems").value = sl.max_items_per_run || 24;
+        $("mKeyHint").textContent = sl.api_key_set ? ("saved ✓ " + (sl.api_key_hint || "")) : "optional";
+
+        var at = st.attention || {};
+        $("aEnabled").checked = at.enabled !== false;
+        $("aDesktop").checked = at.desktop_notify !== false;
+        $("aAutonomy").value = at.default_autonomy || "notify";
+        $("aExecutor").value = at.executor || "none";
+        $("aExecCmd").value = at.executor_cmd || "";
+        $("aWebhook").value = at.webhook_url || "";
+        $("aQuietStart").value = at.quiet_start != null ? at.quiet_start : 22;
+        $("aQuietEnd").value = at.quiet_end != null ? at.quiet_end : 8;
+        $("aCadence").value = at.cadence_hours != null ? at.cadence_hours : 20;
+        $("aThreshold").value = at.threshold != null ? at.threshold : 0.35;
+        $("aTickSecs").value = at.tick_secs != null ? at.tick_secs : 300;
+
+        var auto = st.autostart || {};
+        $("svcAutoBadge").className = "badge " + (auto.enabled ? "ok" : "warn");
+        $("svcAutoBadge").textContent = auto.enabled ? "Enabled ✓" : "Disabled";
+
+        $("svcUiBadge").className = "badge " + (uiRt.running ? "ok" : "warn");
+        $("svcUiBadge").textContent = uiRt.running ? "Running ✓" : "Stopped";
+        $("svcUiUrl").textContent = uiRt.running ? ("Listening at " + uiRt.url) : "Not running";
+        if (uiRt.running && uiRt.url) {
+          $("lnkUiOpen").href = uiRt.url;
+          $("lnkUiOpen").classList.remove("hidden");
+        } else {
+          $("lnkUiOpen").classList.add("hidden");
+        }
+
+        var labRt = st.lab_runtime || {};
+        $("svcLabBadge").className = "badge " + (labRt.running ? "ok" : "");
+        $("svcLabBadge").textContent = labRt.running ? "Running ✓" : "Idle";
+        if (labRt.running && labRt.url) {
+          $("lnkLabOpen").href = labRt.url;
+          $("lnkLabOpen").classList.remove("hidden");
+        } else {
+          $("lnkLabOpen").classList.add("hidden");
+        }
+
+        $("svcFerroBadge").className = "badge " + (st.ferro_detected ? "info" : "");
+        $("svcFerroBadge").textContent = st.ferro_detected ? "~/.ferro/memory.db Found" : "Optional";
+      }
+
+      function refreshStatus() {
+        return fetch("/api/status").then(function (r) { return r.json(); }).then(applyStatus);
+      }
+
+      function selectedAgentIds() {
+        var out = [], chks = document.querySelectorAll(".ag-chk");
+        for (var i = 0; i < chks.length; i++) if (chks[i].checked) out.push(chks[i].value);
+        return out;
+      }
+
+      $("btnSelDetected").onclick = function () {
+        if (!latestStatus) return;
+        var map = {};
+        latestStatus.agents.forEach(function (a) { map[a.id] = !!a.detected; });
+        document.querySelectorAll(".ag-chk").forEach(function (c) { c.checked = !!map[c.value]; });
+      };
+      $("btnSelAll").onclick = function () {
+        document.querySelectorAll(".ag-chk").forEach(function (c) { c.checked = true; });
+      };
+      $("btnSelNone").onclick = function () {
+        document.querySelectorAll(".ag-chk").forEach(function (c) { c.checked = false; });
+      };
+
+      function applyAgentsAction(uninstall) {
+        var ids = selectedAgentIds();
+        setHdr((uninstall ? "Uninstalling " : "Installing into ") + ids.length + " agents…");
+        apiPost("/api/agents/apply", {
+          agent_ids: ids,
+          uninstall: uninstall,
+          install_hooks: $("chkInstallHooks").checked
+        }).then(function (res) {
+          applyStatus(res.status);
+          var log = $("agentsLog");
+          log.classList.remove("hidden");
+          log.textContent = (res.results || []).map(function (r) {
+            var line = "[" + r.status + "] " + (r.name || r.id) + " -> " + r.detail;
+            if (r.hook_status) line += "\n    [" + r.hook_status + "] SessionStart hook -> " + r.hook_detail;
+            return line;
+          }).join("\n");
+          setHdr("Agent changes applied ✓", "ok");
+        }).catch(function (e) { setHdr("Error: " + e.message, "err"); });
+      }
+      $("btnInstallAgents").onclick = function () { applyAgentsAction(false); };
+      $("btnUninstallAgents").onclick = function () { applyAgentsAction(true); };
+
+      $("mProvider").onchange = function () {
+        var p = PRESETS[$("mProvider").value] || PRESETS.cpu_default;
+        $("mApiBase").value = p.base;
+        $("mModel").value = p.model;
+      };
+
+      $("btnClearKey").onclick = function () {
+        $("mApiKey").value = "";
+        clearKeyNextSave = true;
+        $("mStatus").textContent = "Key cleared (click Save Model Settings to apply).";
+      };
+
+      $("btnFetchM").onclick = function () {
+        $("mStatus").textContent = "Fetching models…";
+        apiPost("/api/models/fetch", {
+          provider: $("mProvider").value,
+          api_base: $("mApiBase").value.trim(),
+          api_key: $("mApiKey").value.trim()
+        }).then(function (res) {
+          var dl = $("mModelList"); dl.innerHTML = "";
+          (res.models || []).forEach(function (m) {
+            var opt = document.createElement("option"); opt.value = m; dl.appendChild(opt);
+          });
+          $("mStatus").textContent = res.ok
+            ? ("Fetched " + (res.models || []).length + " live models.")
+            : ("Fallback list loaded (" + (res.error || "unreachable") + ")");
+        }).catch(function (e) { $("mStatus").textContent = "Fetch error: " + e.message; });
+      };
+
+      $("btnTestModel").onclick = function () {
+        $("mStatus").textContent = "Testing model connection…";
+        apiPost("/api/models/test", {
+          provider: $("mProvider").value,
+          model: $("mModel").value.trim(),
+          api_base: $("mApiBase").value.trim(),
+          api_key: $("mApiKey").value.trim()
+        }).then(function (res) {
+          var box = $("modelsLog"); box.classList.remove("hidden");
+          box.textContent = JSON.stringify(res, null, 2);
+          $("mStatus").textContent = res.ok
+            ? ("Connected ✓ (" + res.latency_ms + " ms)")
+            : ("Failed: " + (res.error || "error"));
+        }).catch(function (e) { $("mStatus").textContent = "Test error: " + e.message; });
+      };
+
+      $("btnSaveModel").onclick = function () {
+        apiPost("/api/models/save", {
+          provider: $("mProvider").value,
+          model: $("mModel").value.trim() || "cpu_default",
+          api_base: $("mApiBase").value.trim(),
+          api_key: $("mApiKey").value.trim(),
+          clear_key: clearKeyNextSave,
+          max_items_per_run: Number($("mMaxItems").value) || 24
+        }).then(function (res) {
+          clearKeyNextSave = false;
+          $("mApiKey").value = "";
+          applyStatus(res.status);
+          $("mStatus").textContent = "Saved globally to config.toml ✓";
+          setHdr("Model settings saved ✓", "ok");
+        }).catch(function (e) { $("mStatus").textContent = "Save failed: " + e.message; });
+      };
+
+      $("btnSaveAttention").onclick = function () {
+        apiPost("/api/attention/save", {
+          enabled: $("aEnabled").checked,
+          desktop_notify: $("aDesktop").checked,
+          default_autonomy: $("aAutonomy").value,
+          executor: $("aExecutor").value,
+          executor_cmd: $("aExecCmd").value.trim(),
+          webhook_url: $("aWebhook").value.trim(),
+          quiet_start: Number($("aQuietStart").value),
+          quiet_end: Number($("aQuietEnd").value),
+          cadence_hours: Number($("aCadence").value) || 20,
+          threshold: Number($("aThreshold").value) || 0.35,
+          tick_secs: Number($("aTickSecs").value) || 300
+        }).then(function (res) {
+          applyStatus(res.status);
+          $("aStatus").textContent = "Saved Attention settings ✓";
+          setHdr("Attention settings saved ✓", "ok");
+        }).catch(function (e) { $("aStatus").textContent = "Save failed: " + e.message; });
+      };
+
+      $("btnTestAttention").onclick = function () {
+        $("aStatus").textContent = "Running isolated Dry-Run Poke dispatch preview…";
+        apiPost("/api/attention/test", {
+          default_autonomy: $("aAutonomy").value,
+          executor: $("aExecutor").value,
+          executor_cmd: $("aExecCmd").value.trim(),
+          webhook_url: $("aWebhook").value.trim()
+        }).then(function (res) {
+          var box = $("attentionLog"); box.classList.remove("hidden");
+          box.textContent = JSON.stringify(res, null, 2);
+          $("aStatus").textContent = res.ok
+            ? ("Dry-Run Preview Ready (" + res.preview.executor + " / " + res.preview.autonomy + ")")
+            : ("Preview failed: " + res.error);
+        }).catch(function (e) { $("aStatus").textContent = "Preview failed: " + e.message; });
+      };
+
+      function runService(path, payload, label) {
+        setHdr(label + "…");
+        apiPost(path, payload).then(function (res) {
+          if (res.status) applyStatus(res.status);
+          var box = $("servicesLog"); box.classList.remove("hidden");
+          box.textContent = JSON.stringify(res.doctor || res.report || res.output || res, null, 2);
+          setHdr(res.ok ? (label + " ✓") : (label + " failed"), res.ok ? "ok" : "err");
+        }).catch(function (e) { setHdr("Error: " + e.message, "err"); });
+      }
+
+      $("btnAutoEnable").onclick = function () { runService("/api/services/autostart", { action: "enable" }, "Enabling autostart"); };
+      $("btnAutoDisable").onclick = function () { runService("/api/services/autostart", { action: "disable" }, "Disabling autostart"); };
+      $("btnUiStart").onclick = function () { runService("/api/services/ui", { action: "start" }, "Starting 3D Brain UI"); };
+      $("btnUiStop").onclick = function () { runService("/api/services/ui", { action: "stop" }, "Stopping UI services"); };
+      $("btnLabStart").onclick = function () { runService("/api/services/lab", {}, "Starting Learning Lab"); };
+      $("btnImportFerro").onclick = function () { runService("/api/services/import-ferro", { url: $("fFerroUrl").value.trim(), permanent: true, auto_split: true }, "Importing Ferro memories"); };
+      $("btnDoctor").onclick = function () { runService("/api/services/doctor", {}, "Running Locira Doctor"); };
+
+      refreshStatus().catch(function (e) { setHdr("Status load error: " + e.message, "err"); });
+    })();
+  </script>
+</body>
+</html>

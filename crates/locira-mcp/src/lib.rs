@@ -1,7 +1,9 @@
 use anyhow::Result;
 use locira_core::types::{
-    EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality, Origin, Outcome, RecallDepth,
-    RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity, StoreTarget, TelemetryEvent,
+    AttentionStatus, EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality,
+    OpenSimProblemRequest, Origin, Outcome, RecallDepth, RecallRequest, RecordLessonRequest,
+    RecordSimAttemptRequest, RememberRequest, Sensitivity, StoreTarget, TelemetryEvent,
+    VerifySimAttemptRequest,
 };
 use locira_core::{LeadResearcher, StorageBackend, TelemetrySink};
 use locira_store_sqlite::{export_ctxpack, DualBrainStore};
@@ -186,6 +188,95 @@ pub fn mcp_tool_definitions() -> Value {
                     },
                     "required": ["out_path"]
                 }
+            },
+            {
+                "name": "locira_pokes_list",
+                "description": "List due or open Attention Layer pokes (deadlines, reminders, stalled projects, unresolved SIM problems, probationary 2/3 lessons).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "scan": { "type": "boolean" },
+                        "status": { "type": "string", "enum": ["open", "snoozed", "done", "all"] },
+                        "limit": { "type": "integer" }
+                    }
+                }
+            },
+            {
+                "name": "locira_poke_resolve",
+                "description": "Mark an attention poke done, snooze it for N hours, or reopen it.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "status": { "type": "string", "enum": ["done", "snoozed", "open"] },
+                        "snooze_hours": { "type": "number" },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["id", "status"]
+                }
+            },
+            {
+                "name": "locira_sim_open",
+                "description": "Open or reuse a Self-Improvement Memory (SIM) root-cause problem entry.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "root_cause": { "type": "string" },
+                        "opened_session": { "type": "string" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["root_cause"]
+                }
+            },
+            {
+                "name": "locira_sim_attempt",
+                "description": "Log a candidate edit/playbook attempt with rationale, model provenance, and pre-verification predictions under a SIM problem.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "problem_id": { "type": "integer" },
+                        "what": { "type": "string" },
+                        "rationale": { "type": "string" },
+                        "predicted": { "type": "array", "items": { "type": "string" } },
+                        "files": { "type": "array", "items": { "type": "string" } },
+                        "model_id": { "type": "string" },
+                        "provider": { "type": "string" },
+                        "domain": { "type": "string" },
+                        "session_id": { "type": "string" },
+                        "lesson_id": { "type": "integer" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["problem_id", "what", "rationale"]
+                }
+            },
+            {
+                "name": "locira_sim_verify",
+                "description": "Record observed verification results (fixed/missed tasks, pass counts) for a SIM attempt. Missed predictions stay tracked and surface as attention pokes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "attempt_id": { "type": "integer" },
+                        "fixed": { "type": "array", "items": { "type": "string" } },
+                        "missed": { "type": "array", "items": { "type": "string" } },
+                        "passed": { "type": "integer" },
+                        "total": { "type": "integer" },
+                        "accepted": { "type": "boolean" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["attempt_id", "passed", "total", "accepted"]
+                }
+            },
+            {
+                "name": "locira_sim_list",
+                "description": "List Self-Improvement Memory (SIM) problems, attempt histories, unresolved predictions, and model provenance.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string" },
+                        "status": { "type": "string", "enum": ["open", "resolved", "all"] },
+                        "limit": { "type": "integer" }
+                    }
+                }
             }
         ]
     })
@@ -205,10 +296,59 @@ pub async fn handle_mcp_request(
     let result = match req.method.as_str() {
         "initialize" => Ok(json!({
             "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
+            "capabilities": { "tools": {}, "resources": {} },
             "serverInfo": { "name": "locira", "version": "0.1.0" }
         })),
         "tools/list" => Ok(mcp_tool_definitions()),
+        "resources/list" => Ok(json!({
+            "resources": [
+                {
+                    "uri": "locira://attention/pending",
+                    "name": "Locira Pending Attention Pokes",
+                    "description": "Currently due deadlines, stalled projects, unresolved SIM predictions, and 2/3 probationary lessons.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uri": "locira://sim/problems",
+                    "name": "Locira Open SIM Problems",
+                    "description": "Self-Improvement Memory root causes, attempt histories, model provenance, and unresolved predictions.",
+                    "mimeType": "application/json"
+                }
+            ]
+        })),
+        "resources/read" => {
+            let uri = req.params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+            match uri {
+                "locira://attention/pending" => {
+                    let _ = store.scan_attention_pokes();
+                    store
+                        .pending_attention_pokes(12, true, false)
+                        .and_then(|pokes| {
+                            Ok(json!({
+                                "contents": [{
+                                    "uri": uri,
+                                    "mimeType": "application/json",
+                                    "text": serde_json::to_string_pretty(&pokes)?
+                                }]
+                            }))
+                        })
+                }
+                "locira://sim/problems" => {
+                    store
+                        .list_sim_problems(None, None, Some("open"), 20)
+                        .and_then(|probs| {
+                            Ok(json!({
+                                "contents": [{
+                                    "uri": uri,
+                                    "mimeType": "application/json",
+                                    "text": serde_json::to_string_pretty(&probs)?
+                                }]
+                            }))
+                        })
+                }
+                _ => Err(anyhow::anyhow!("Unknown MCP resource URI: {uri}")),
+            }
+        }
         "tools/call" => {
             let name = req.params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = req
@@ -257,7 +397,7 @@ async fn call_tool(
                 RecallDepth::Fast
             };
             let req = RecallRequest {
-                query,
+                query: query.clone(),
                 image_path: args
                     .get("image_path")
                     .and_then(|v| v.as_str())
@@ -284,7 +424,11 @@ async fn call_tool(
                 include_history: false,
                 source_label: Some("mcp".into()),
             };
-            let brief = researcher.recall(&req).await?;
+            let mut brief = researcher.recall(&req).await?;
+            brief.attention_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();
+            brief.sim_context = store
+                .list_sim_problems(None, Some(&query), None, 4)
+                .unwrap_or_default();
             serde_json::to_value(brief)?
         }
         "locira_remember" => {
@@ -360,7 +504,11 @@ async fn call_tool(
                     title,
                 })
                 .await;
-            json!({ "id": id, "uid": uid, "brain_region": region.as_str(), "store": target })
+            if kind == ItemKind::Comet || args.get("event_time").is_some() || args.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let _ = store.scan_attention_pokes();
+            }
+            let due_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();
+            json!({ "id": id, "uid": uid, "brain_region": region.as_str(), "store": target, "attention_pokes": due_pokes })
         }
         "locira_record_lesson" => {
             let title = args
@@ -590,6 +738,110 @@ async fn call_tool(
             let rep = export_ctxpack(&store, Path::new(out_path), topic, grad_only)?;
             serde_json::to_value(rep)?
         }
+        "locira_pokes_list" => {
+            if args.get("scan").and_then(|v| v.as_bool()).unwrap_or(true) {
+                let _ = store.scan_attention_pokes();
+            }
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let status = args.get("status").and_then(|v| v.as_str());
+            let items = if matches!(status, None | Some("open")) {
+                store.pending_attention_pokes(limit, true, false)?
+            } else {
+                store.list_attention_pokes(status, limit)?
+            };
+            serde_json::to_value(items)?
+        }
+        "locira_poke_resolve" => {
+            let id = args.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let st_s = args.get("status").and_then(|v| v.as_str()).unwrap_or("done");
+            let snooze_h = args.get("snooze_hours").and_then(|v| v.as_f64());
+            let note = args.get("note").and_then(|v| v.as_str());
+            let updated = store.resolve_attention_poke(id, AttentionStatus::from_str(st_s), snooze_h, note)?;
+            serde_json::to_value(updated)?
+        }
+        "locira_sim_open" => {
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let rec = store.open_sim_problem(
+                target,
+                OpenSimProblemRequest {
+                    root_cause: args.get("root_cause").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    opened_session: args.get("opened_session").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    opened_project: None,
+                },
+            )?;
+            serde_json::to_value(rec)?
+        }
+        "locira_sim_attempt" => {
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let str_vec = |k: &str| -> Vec<String> {
+                args.get(k)
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default()
+            };
+            let att = store.record_sim_attempt(
+                target,
+                RecordSimAttemptRequest {
+                    problem_id: args.get("problem_id").and_then(|v| v.as_i64()).unwrap_or(0),
+                    lesson_id: args.get("lesson_id").and_then(|v| v.as_i64()),
+                    session_id: args.get("session_id").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    model_id: args.get("model_id").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    provider: args.get("provider").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    domain: args.get("domain").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    what: args.get("what").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    rationale: args.get("rationale").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    files: str_vec("files"),
+                    predicted: str_vec("predicted"),
+                },
+            )?;
+            serde_json::to_value(att)?
+        }
+        "locira_sim_verify" => {
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let str_vec = |k: &str| -> Vec<String> {
+                args.get(k)
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default()
+            };
+            let (att, st) = store.verify_sim_attempt(
+                target,
+                VerifySimAttemptRequest {
+                    attempt_id: args.get("attempt_id").and_then(|v| v.as_i64()).unwrap_or(0),
+                    fixed: str_vec("fixed"),
+                    missed: str_vec("missed"),
+                    passed: args.get("passed").and_then(|v| v.as_i64()).unwrap_or(0),
+                    total: args.get("total").and_then(|v| v.as_i64()).unwrap_or(0),
+                    accepted: args.get("accepted").and_then(|v| v.as_bool()).unwrap_or(false),
+                },
+            )?;
+            json!({ "attempt": att, "problem_status": st.as_str() })
+        }
+        "locira_sim_list" => {
+            let query = args.get("query").and_then(|v| v.as_str());
+            let status = args.get("status").and_then(|v| v.as_str());
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let list = store.list_sim_problems(None, query, status, limit)?;
+            serde_json::to_value(list)?
+        }
         _ => anyhow::bail!("Unknown MCP tool: {name}"),
     };
 
@@ -666,7 +918,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 16);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);
@@ -725,6 +977,97 @@ mod tests {
                 assert_eq!(tr["graduated_to_permanent"], true);
             }
         }
+
+        // Verify SIM open -> attempt -> verify -> unresolved poke -> MCP resources/read -> poke resolve
+        let sim_open_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(10)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_sim_open",
+                    "arguments": { "root_cause": "Missing test verification gate", "opened_session": "s1" }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let sim_rec: Value = serde_json::from_str(
+            sim_open_resp.result.unwrap()["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        let prob_id = sim_rec["problem"]["id"].as_i64().unwrap();
+
+        let sim_att_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(11)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_sim_attempt",
+                    "arguments": {
+                        "problem_id": prob_id,
+                        "what": "Added unit gate",
+                        "rationale": "Prevent false pass",
+                        "predicted": ["case1", "case2"],
+                        "model_id": "qwen4"
+                    }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let sim_att: Value = serde_json::from_str(
+            sim_att_resp.result.unwrap()["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        let att_id = sim_att["id"].as_i64().unwrap();
+
+        let _ = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(12)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_sim_verify",
+                    "arguments": {
+                        "attempt_id": att_id,
+                        "fixed": ["case1"],
+                        "missed": ["case2"],
+                        "passed": 1,
+                        "total": 2,
+                        "accepted": true
+                    }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+
+        let res_read = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(13)),
+                method: "resources/read".into(),
+                params: json!({ "uri": "locira://attention/pending" }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let res_txt = res_read.result.unwrap()["contents"][0]["text"].as_str().unwrap().to_string();
+        assert!(res_txt.contains("unresolved_sim"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

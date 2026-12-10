@@ -220,6 +220,37 @@ pub struct AttentionSection {
     pub quiet_hours: TimeWindow,
     pub cadence_hours: f64,
     pub threshold: f64,
+    pub enabled: bool,
+    pub default_autonomy: String,
+    pub executor: String,
+    pub executor_cmd: String,
+    pub webhook_url: String,
+    pub tick_secs: u64,
+    pub max_attempts: u32,
+    pub desktop_notify: bool,
+}
+
+impl AttentionSection {
+    pub const ALLOWED_AUTONOMY: [&'static str; 3] = ["notify", "propose", "auto_act"];
+    pub const ALLOWED_EXECUTORS: [&'static str; 9] = [
+        "none",
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "opencode",
+        "hermes",
+        "antigravity",
+        "webhook",
+        "custom",
+    ];
+
+    pub fn is_valid_autonomy(v: &str) -> bool {
+        Self::ALLOWED_AUTONOMY.contains(&v)
+    }
+
+    pub fn is_valid_executor(v: &str) -> bool {
+        Self::ALLOWED_EXECUTORS.contains(&v)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,10 +391,18 @@ impl Default for AttentionSection {
         Self {
             quiet_hours: TimeWindow {
                 start_hour: 22,
-                end_hour: 7,
+                end_hour: 8,
             },
-            cadence_hours: 24.0,
-            threshold: 0.65,
+            cadence_hours: 20.0,
+            threshold: 0.35,
+            enabled: true,
+            default_autonomy: "notify".into(),
+            executor: "none".into(),
+            executor_cmd: String::new(),
+            webhook_url: String::new(),
+            tick_secs: 300,
+            max_attempts: 2,
+            desktop_notify: true,
         }
     }
 }
@@ -465,6 +504,38 @@ impl LociraConfig {
         m.insert(
             "attention.threshold".into(),
             serde_json::json!(self.attention.threshold),
+        );
+        m.insert(
+            "attention.enabled".into(),
+            serde_json::json!(self.attention.enabled),
+        );
+        m.insert(
+            "attention.default_autonomy".into(),
+            serde_json::json!(self.attention.default_autonomy),
+        );
+        m.insert(
+            "attention.executor".into(),
+            serde_json::json!(self.attention.executor),
+        );
+        m.insert(
+            "attention.executor_cmd".into(),
+            serde_json::json!(self.attention.executor_cmd),
+        );
+        m.insert(
+            "attention.webhook_url".into(),
+            serde_json::json!(self.attention.webhook_url),
+        );
+        m.insert(
+            "attention.tick_secs".into(),
+            serde_json::json!(self.attention.tick_secs),
+        );
+        m.insert(
+            "attention.max_attempts".into(),
+            serde_json::json!(self.attention.max_attempts),
+        );
+        m.insert(
+            "attention.desktop_notify".into(),
+            serde_json::json!(self.attention.desktop_notify),
         );
         m.insert(
             "projects.stall_days".into(),
@@ -627,7 +698,53 @@ impl LociraConfig {
                 }
                 "attention.threshold" => {
                     if let Some(n) = v.as_f64() {
-                        self.attention.threshold = n;
+                        self.attention.threshold = n.clamp(0.0, 1.0);
+                    }
+                }
+                "attention.enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.attention.enabled = b;
+                    }
+                }
+                "attention.default_autonomy" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if AttentionSection::is_valid_autonomy(&norm) {
+                            self.attention.default_autonomy = norm;
+                        }
+                    }
+                }
+                "attention.executor" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if AttentionSection::is_valid_executor(&norm) {
+                            self.attention.executor = norm;
+                        }
+                    }
+                }
+                "attention.executor_cmd" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.executor_cmd = s.trim().to_string();
+                    }
+                }
+                "attention.webhook_url" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.webhook_url = s.trim().to_string();
+                    }
+                }
+                "attention.tick_secs" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.tick_secs = n.clamp(30, 86400);
+                    }
+                }
+                "attention.max_attempts" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.max_attempts = (n as u32).clamp(1, 20);
+                    }
+                }
+                "attention.desktop_notify" => {
+                    if let Some(b) = v.as_bool() {
+                        self.attention.desktop_notify = b;
                     }
                 }
                 "projects.stall_days" => {

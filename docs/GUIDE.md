@@ -147,11 +147,11 @@ When launched with `--auto-init`:
 
 - `./scripts/install-autostart.sh --enable`: Installs `~/.config/systemd/user/locira-ui.service` + `~/.config/autostart/locira-ui.desktop` (zero `sudo`). On startup, `locira ui` scans ports `8777..=8797` for the first free port and writes its active URL & telemetry endpoint to `~/.locira/ui-runtime.json`, which CLI/MCP commands read automatically.
 - `./scripts/start-locira.sh --background --with-lab`: Starts both the 3D Living Brain UI and the HTML Learning Lab (`8788..=8808`). Use `--status` or `--stop` to check or stop cleanly.
-- `./scripts/setup-locira.sh`: Interactive one-command setup wizard.
+- `./scripts/setup-locira.sh`: Interactive 4-tab Web Setup & Install GUI (`http://127.0.0.1:8789`, or `--cli` for headless terminal setup) for selecting agents, installing `SessionStart` poke hooks, configuring Sleep models & Attention executors, importing Ferro memories, and running `locira doctor`.
 
-Locira exposes 10 tools (`^[A-Za-z0-9_-]{1,64}$`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
-- `locira_recall` — Query Permanent + Project brains and return a Research Brief.
-- `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`).
+Locira exposes 16 tools (`^[A-Za-z0-9_-]{1,64}$`) and 2 MCP resources (`locira://attention/pending`, `locira://sim/problems`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
+- `locira_recall` — Query Permanent + Project brains and return a Research Brief (including due `attention_pokes` and matching `sim_context`).
+- `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`) and trigger Attention scan on deadlines.
 - `locira_record_lesson` — Save a procedural lesson (`candidate` 1/3).
 - `locira_report_outcome` — Report `success` / `failure` / `partial` to advance Mastery Gate or quarantine.
 - `locira_supersede` — Replace an outdated memory while preserving bi-temporal history.
@@ -160,6 +160,22 @@ Locira exposes 10 tools (`^[A-Za-z0-9_-]{1,64}$`) over **stdio** or **Streamable
 - `locira_register_project` — Register a project summary in Permanent Brain.
 - `locira_explain` — Return full Intern traces and score breakdowns.
 - `locira_pack_export` — Export memories & graduated playbooks to `.ctxpack`.
+- `locira_pokes_list` / `locira_poke_resolve` — Inspect and resolve/snooze Attention Layer pokes cross-agent.
+- `locira_sim_open` / `locira_sim_attempt` / `locira_sim_verify` / `locira_sim_list` — Track root-cause SIM problems, pre-verification predictions, and model/domain provenance.
+
+### Attention Layer ("Pokes") & Multi-Agent Autonomous Dispatch
+
+See [SPEC_ATTENTION_SIM_SETUP.md](./SPEC_ATTENTION_SIM_SETUP.md) for the complete architecture. Quick CLI commands:
+```bash
+locira poke scan
+locira poke list
+locira poke dispatch --dry-run
+locira poke resolve <id> --done
+locira sim open --root-cause "Premature completion check" --session s1
+locira sim attempt --problem-id 1 --what "Added test verification" --rationale "Verify pass" --predicted task_a --predicted task_b --model-id qwen4
+locira sim verify --attempt-id 1 --fixed task_a --missed task_b --passed 1 --total 2 --accepted
+locira doctor
+```
 
 ---
 

@@ -465,6 +465,15 @@ pub enum StoreTarget {
     Project,
 }
 
+impl StoreTarget {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Permanent => "permanent",
+            Self::Project => "project",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StoreKind {
     Permanent,
@@ -858,6 +867,269 @@ pub struct ResearchBrief {
     pub cross_project_refs: Vec<ProjectEntry>,
     pub delta_omitted_ids: Vec<i64>,
     pub intern_trace: Vec<InternTrace>,
+    #[serde(default)]
+    pub attention_pokes: Vec<AttentionItem>,
+    #[serde(default)]
+    pub sim_context: Vec<SimProblemRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    Deadline,
+    Reminder,
+    Birthday,
+    ProjectStall,
+    UnresolvedSim,
+    ProbationaryLesson,
+    StaleAnchor,
+}
+
+impl AttentionKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Deadline => "deadline",
+            Self::Reminder => "reminder",
+            Self::Birthday => "birthday",
+            Self::ProjectStall => "project_stall",
+            Self::UnresolvedSim => "unresolved_sim",
+            Self::ProbationaryLesson => "probationary_lesson",
+            Self::StaleAnchor => "stale_anchor",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "deadline" => Self::Deadline,
+            "birthday" => Self::Birthday,
+            "project_stall" => Self::ProjectStall,
+            "unresolved_sim" => Self::UnresolvedSim,
+            "probationary_lesson" => Self::ProbationaryLesson,
+            "stale_anchor" => Self::StaleAnchor,
+            _ => Self::Reminder,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionStatus {
+    Open,
+    InFlight,
+    Snoozed,
+    Done,
+}
+
+impl AttentionStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::InFlight => "in_flight",
+            Self::Snoozed => "snoozed",
+            Self::Done => "done",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "in_flight" => Self::InFlight,
+            "snoozed" => Self::Snoozed,
+            "done" => Self::Done,
+            _ => Self::Open,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyLevel {
+    Notify,
+    Propose,
+    AutoAct,
+}
+
+impl AutonomyLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Notify => "notify",
+            Self::Propose => "propose",
+            Self::AutoAct => "auto_act",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "propose" => Self::Propose,
+            "auto_act" => Self::AutoAct,
+            _ => Self::Notify,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionItem {
+    pub id: i64,
+    pub dedupe_key: String,
+    pub kind: AttentionKind,
+    pub brain_region: BrainRegion,
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_store: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_item_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<i64>,
+    pub score: f64,
+    pub status: AttentionStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy: Option<AutonomyLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_poked_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<i64>,
+    pub attempt_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_dispatch_result: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionDispatchResult {
+    pub poke_id: i64,
+    pub executor: String,
+    pub autonomy: AutonomyLevel,
+    pub dry_run: bool,
+    pub launched: bool,
+    pub command_preview: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimProblemStatus {
+    Open,
+    Resolved,
+    Superseded,
+}
+
+impl SimProblemStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Resolved => "resolved",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "resolved" => Self::Resolved,
+            "superseded" => Self::Superseded,
+            _ => Self::Open,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimProblem {
+    pub id: i64,
+    pub code: String,
+    pub root_cause: String,
+    pub normalized_cause: String,
+    pub status: SimProblemStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_project: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimAttempt {
+    pub id: i64,
+    pub problem_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lesson_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_uid: Option<String>,
+    pub what: String,
+    pub rationale: String,
+    pub files: Vec<String>,
+    pub predicted: Vec<String>,
+    pub fixed: Vec<String>,
+    pub missed: Vec<String>,
+    pub passed: i64,
+    pub total: i64,
+    pub accepted: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimProblemRecord {
+    pub store: StoreTarget,
+    pub problem: SimProblem,
+    pub attempts: Vec<SimAttempt>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenSimProblemRequest {
+    pub root_cause: String,
+    pub opened_session: Option<String>,
+    pub opened_project: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordSimAttemptRequest {
+    pub problem_id: i64,
+    pub lesson_id: Option<i64>,
+    pub session_id: Option<String>,
+    pub model_id: Option<String>,
+    pub provider: Option<String>,
+    pub domain: Option<String>,
+    pub what: String,
+    pub rationale: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub predicted: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifySimAttemptRequest {
+    pub attempt_id: i64,
+    #[serde(default)]
+    pub fixed: Vec<String>,
+    #[serde(default)]
+    pub missed: Vec<String>,
+    pub passed: i64,
+    pub total: i64,
+    pub accepted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimMergeReport {
+    pub duplicates_merged: usize,
+    pub aliases_recorded: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -915,6 +1187,13 @@ pub enum TelemetryEvent {
     MemoryQuarantined {
         item_id: i64,
         reason: String,
+    },
+    AttentionPoke {
+        poke_id: i64,
+        kind: String,
+        title: String,
+        score: f64,
+        autonomy: String,
     },
 }
 

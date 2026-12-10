@@ -7,6 +7,7 @@ use crate::pool::SqliteDb;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::Utc;
+use locira_core::attention;
 use locira_core::config::LociraConfig;
 use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
 use locira_core::region::{assign_brain_region, classify_content_kind_and_region};
@@ -14,11 +15,13 @@ use locira_core::scrubber::scrub_secrets;
 use locira_core::sleep_llm::{consolidate_batch, SleepItemInput};
 use locira_core::traits::StorageBackend;
 use locira_core::types::{
+    AttentionDispatchResult, AttentionItem, AttentionKind, AttentionStatus, AutonomyLevel,
     BrainRegion, CandidateHit, CompressionLevel, EdgeRel, EvidenceRequest, FileAnchor, Freshness,
     GraphHit, HydratedItem, InternId, ItemKind, LessonRecord, LessonScope, LessonStage,
-    MasteryTransition, MediaAsset, Modality, Origin, Outcome, ProjectEntry, QuantizedVec384,
-    QuantizedVec512, RecordLessonRequest, RememberRequest, Sensitivity, SleepReport, StoreKind,
-    StoreTarget,
+    MasteryTransition, MediaAsset, Modality, OpenSimProblemRequest, Origin, Outcome, ProjectEntry,
+    QuantizedVec384, QuantizedVec512, RecordLessonRequest, RecordSimAttemptRequest,
+    RememberRequest, Sensitivity, SimAttempt, SimMergeReport, SimProblem, SimProblemRecord,
+    SimProblemStatus, SleepReport, StoreKind, StoreTarget, VerifySimAttemptRequest,
 };
 use locira_core::vector::{
     bytes_to_i8_vec, cosine_i8, hamming_similarity_bits, i8_slice_to_bytes, quantize_i8_to_bits,
@@ -163,6 +166,12 @@ impl DualBrainStore {
                     && global_cfg.sleep.is_llm_enabled()
                 {
                     cfg.sleep = global_cfg.sleep.clone();
+                }
+                if cfg.attention.executor == "none"
+                    && (global_cfg.attention.executor != "none"
+                        || global_cfg.attention.default_autonomy != "notify")
+                {
+                    cfg.attention = global_cfg.attention.clone();
                 }
 
                 let p_db = Arc::new(SqliteDb::open(
@@ -1409,6 +1418,16 @@ impl DualBrainStore {
             }
         }
 
+        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
+            vec![StoreTarget::Project, StoreTarget::Permanent]
+        } else {
+            vec![StoreTarget::Permanent]
+        };
+        for t in targets {
+            let _ = self.merge_duplicate_sim_problems(t);
+        }
+        let _ = self.scan_attention_pokes();
+
         Ok((report, replay_nodes, replay_edges))
     }
 
@@ -1763,6 +1782,16 @@ impl DualBrainStore {
                 }
             }
         }
+
+        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
+            vec![StoreTarget::Project, StoreTarget::Permanent]
+        } else {
+            vec![StoreTarget::Permanent]
+        };
+        for t in targets {
+            let _ = self.merge_duplicate_sim_problems(t);
+        }
+        let _ = self.scan_attention_pokes();
 
         Ok((report, replay_nodes, replay_edges))
     }
@@ -2466,15 +2495,21 @@ impl DualBrainStore {
 
     pub fn patch_settings(&self, patch: &HashMap<String, Value>) -> Result<HashMap<String, Value>> {
         let touches_sleep = patch.keys().any(|k| k.starts_with("sleep."));
+        let touches_attention = patch.keys().any(|k| k.starts_with("attention."));
         let map = {
             let mut cfg = self.config.write();
             cfg.apply_settings_patch(patch);
             if let Some(ref pd) = self.project_dir {
                 cfg.save_atomic(&pd.join("config.toml"))?;
-                if touches_sleep {
+                if touches_sleep || touches_attention {
                     let global_path = self.locira_home.join("config.toml");
                     let mut g_cfg = LociraConfig::load_or_default(&global_path)?;
-                    g_cfg.sleep = cfg.sleep.clone();
+                    if touches_sleep {
+                        g_cfg.sleep = cfg.sleep.clone();
+                    }
+                    if touches_attention {
+                        g_cfg.attention = cfg.attention.clone();
+                    }
                     g_cfg.save_atomic(&global_path)?;
                 }
             } else {
@@ -2483,6 +2518,1050 @@ impl DualBrainStore {
             cfg.to_settings_map()
         };
         Ok(map)
+    }
+
+    // ==================== Attention Layer ("Pokes") ====================
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_attention_item(
+        &self,
+        dedupe_key: &str,
+        kind: AttentionKind,
+        brain_region: BrainRegion,
+        title: &str,
+        body: &str,
+        project_uid: Option<&str>,
+        project_root: Option<&str>,
+        source_store: Option<&str>,
+        source_item_id: Option<i64>,
+        due_at: Option<i64>,
+        score: f64,
+        reopen: bool,
+    ) -> Result<i64> {
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            let existing: Option<(i64, String, Option<i64>)> = conn
+                .query_row(
+                    "SELECT id, status, snoozed_until FROM attention_items WHERE dedupe_key = ?1",
+                    params![dedupe_key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+
+            if let Some((id, status, snoozed_until)) = existing {
+                let keep_status = if reopen {
+                    "open"
+                } else if status == "done" {
+                    "done"
+                } else if status == "snoozed" && snoozed_until.is_some_and(|u| u > now) {
+                    "snoozed"
+                } else if status == "in_flight" {
+                    "in_flight"
+                } else {
+                    "open"
+                };
+                conn.execute(
+                    "UPDATE attention_items
+                     SET kind=?1, brain_region=?2, title=?3, body=?4, project_uid=?5, project_root=?6,
+                         source_store=?7, source_item_id=?8, due_at=?9, score=?10, status=?11, updated_at=?12
+                     WHERE id=?13",
+                    params![
+                        kind.as_str(),
+                        brain_region.as_str(),
+                        title,
+                        body,
+                        project_uid,
+                        project_root,
+                        source_store,
+                        source_item_id,
+                        due_at,
+                        score.clamp(0.0, 1.0),
+                        keep_status,
+                        now,
+                        id
+                    ],
+                )?;
+                Ok(id)
+            } else {
+                conn.execute(
+                    "INSERT INTO attention_items (
+                        dedupe_key, kind, brain_region, title, body, project_uid, project_root,
+                        source_store, source_item_id, due_at, score, status, created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'open', ?12, ?12)",
+                    params![
+                        dedupe_key,
+                        kind.as_str(),
+                        brain_region.as_str(),
+                        title,
+                        body,
+                        project_uid,
+                        project_root,
+                        source_store,
+                        source_item_id,
+                        due_at,
+                        score.clamp(0.0, 1.0),
+                        now
+                    ],
+                )?;
+                Ok(conn.last_insert_rowid())
+            }
+        })
+    }
+
+    pub fn scan_attention_pokes(&self) -> Result<usize> {
+        let now = Utc::now().timestamp();
+        let stall_days = self.config.read().project.stall_days.max(1.0);
+        let proj_root_str = self
+            .project_dir
+            .as_ref()
+            .and_then(|d| d.parent())
+            .map(|p| p.display().to_string());
+        let mut upserted = 0usize;
+
+        let mut stores = vec![(StoreTarget::Permanent, self.permanent_db.clone())];
+        if let Some(ref p_db) = self.project_db {
+            stores.insert(0, (StoreTarget::Project, p_db.clone()));
+        }
+
+        for (target, db) in &stores {
+            let store_lbl = target.as_str();
+            let this_proj_root = if *target == StoreTarget::Project {
+                proj_root_str.as_deref()
+            } else {
+                None
+            };
+
+            // 1. Time-bound / comet / reminder items
+            type TimeRow = (
+                i64,
+                String,
+                String,
+                Option<String>,
+                i64,
+                Option<i64>,
+                f64,
+                i64,
+                i64,
+                Option<String>,
+            );
+            let time_rows: Vec<TimeRow> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid
+                     FROM items
+                     WHERE deleted_at IS NULL AND quarantined = 0 AND valid_until IS NULL
+                       AND (kind = 'comet' OR event_time IS NOT NULL OR ephemeral = 1)
+                     LIMIT 200",
+                )?;
+                let mut out: Vec<TimeRow> = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                            r.get(9)?,
+                        ))
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+
+                // Also scan recent reminders / rules / notes for explicit date/reminder text
+                let mut stmt2 = conn.prepare(
+                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid
+                     FROM items
+                     WHERE deleted_at IS NULL AND quarantined = 0 AND valid_until IS NULL
+                       AND kind != 'comet' AND event_time IS NULL
+                     ORDER BY updated_at DESC LIMIT 120",
+                )?;
+                for row in stmt2
+                    .query_map([], |r| {
+                        Ok::<TimeRow, rusqlite::Error>((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                            r.get(9)?,
+                        ))
+                    })?
+                    .filter_map(|r| r.ok())
+                {
+                    let combined = format!("{} {}", row.2, row.3.as_deref().unwrap_or(""));
+                    if attention::is_time_bound(&combined) || attention::is_explicit_reminder(&combined) {
+                        out.push(row);
+                    }
+                }
+                Ok(out)
+            })?;
+
+            for (item_id, _k, title, content_opt, pinned_i, event_time, sal, last_acc, created_at, p_uid) in time_rows {
+                let text_all = format!("{title} {}", content_opt.as_deref().unwrap_or(""));
+                let is_bday = attention::is_birthday(&text_all);
+                let is_rem = attention::is_explicit_reminder(&text_all);
+                let due_at = event_time.or_else(|| attention::parse_due_date(&text_all, created_at));
+                if due_at.is_none() && !is_rem && !is_bday {
+                    continue;
+                }
+                let u = if due_at.is_some() {
+                    attention::urgency(due_at, now, is_bday)
+                } else {
+                    0.55
+                };
+                let imp = attention::importance(pinned_i != 0, is_rem || is_bday, sal);
+                let rec = attention::recency(last_acc, created_at, now);
+                let score = attention::score_poke(u, imp, rec);
+                let kind = if is_bday {
+                    AttentionKind::Birthday
+                } else if due_at.is_some() {
+                    AttentionKind::Deadline
+                } else {
+                    AttentionKind::Reminder
+                };
+                let key = format!("{}:{}:{}", kind.as_str(), store_lbl, item_id);
+                let body = content_opt.unwrap_or_else(|| title.clone());
+                self.upsert_attention_item(
+                    &key,
+                    kind,
+                    BrainRegion::Pfc,
+                    &title,
+                    &body,
+                    p_uid.as_deref(),
+                    this_proj_root,
+                    Some(store_lbl),
+                    Some(item_id),
+                    due_at,
+                    score,
+                    false,
+                )?;
+                upserted += 1;
+            }
+
+            // 2. Probationary 2/3 lessons ready for final graduation
+            let prob_rows: Vec<(i64, String, String, i64, i64, Option<String>)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT i.id, i.title, l.trigger_pattern, i.last_accessed, i.created_at, i.project_uid
+                     FROM lessons l
+                     JOIN items i ON i.id = l.item_id
+                     WHERE i.deleted_at IS NULL AND i.quarantined = 0 AND l.stage = 'probationary'
+                     LIMIT 50",
+                )?;
+                Ok(stmt
+                    .query_map([], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect())
+            })?;
+            for (item_id, title, trigger, last_acc, created_at, p_uid) in prob_rows {
+                let rec = attention::recency(last_acc, created_at, now);
+                let score = attention::score_poke(0.55, 0.72, rec);
+                let key = format!("probationary_lesson:{store_lbl}:{item_id}");
+                self.upsert_attention_item(
+                    &key,
+                    AttentionKind::ProbationaryLesson,
+                    BrainRegion::Hippocampus,
+                    &format!("Almost graduated (2/3): {title}"),
+                    &format!("One more verified session win on trigger '{trigger}' graduates this lesson to Permanent Basal Ganglia."),
+                    p_uid.as_deref(),
+                    this_proj_root,
+                    Some(store_lbl),
+                    Some(item_id),
+                    None,
+                    score,
+                    false,
+                )?;
+                upserted += 1;
+            }
+
+            // 3. Stale anchored files
+            let stale_rows: Vec<(i64, String, String, Option<String>, i64)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT i.id, i.title, a.file_path, i.project_uid, a.last_checked_at
+                     FROM file_anchors a
+                     JOIN items i ON i.id = a.item_id
+                     WHERE i.deleted_at IS NULL AND a.status = 'stale'
+                     LIMIT 50",
+                )?;
+                Ok(stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                    .filter_map(|r| r.ok())
+                    .collect())
+            })?;
+            for (item_id, title, fpath, p_uid, checked_at) in stale_rows {
+                let rec = attention::recency(checked_at, checked_at, now);
+                let score = attention::score_poke(0.70, 0.75, rec);
+                let key = format!("stale_anchor:{store_lbl}:{item_id}");
+                self.upsert_attention_item(
+                    &key,
+                    AttentionKind::StaleAnchor,
+                    BrainRegion::Neocortex,
+                    &format!("Source file changed for memory: {title}"),
+                    &format!("Anchored file '{fpath}' changed SHA-256 on disk. Re-verify or update memory #{item_id}."),
+                    p_uid.as_deref(),
+                    this_proj_root,
+                    Some(store_lbl),
+                    Some(item_id),
+                    None,
+                    score,
+                    false,
+                )?;
+                upserted += 1;
+            }
+
+            // 4. Open SIM problems with missed predictions
+            let sim_rows: Vec<(i64, String, String, String, i64)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT p.id, p.code, p.root_cause, a.missed_json, p.updated_at
+                     FROM sim_problems p
+                     JOIN sim_attempts a ON a.problem_id = p.id
+                     WHERE p.status = 'open' AND a.missed_json != '[]' AND a.missed_json != ''
+                     ORDER BY a.created_at DESC
+                     LIMIT 50",
+                )?;
+                Ok(stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                    .filter_map(|r| r.ok())
+                    .collect())
+            })?;
+            for (prob_id, code, root_cause, missed_json, upd) in sim_rows {
+                let missed: Vec<String> = serde_json::from_str(&missed_json).unwrap_or_default();
+                if missed.is_empty() {
+                    continue;
+                }
+                let rec = attention::recency(upd, upd, now);
+                let score = attention::score_poke(0.75, 0.85, rec);
+                let key = format!("unresolved_sim:{store_lbl}:{prob_id}");
+                self.upsert_attention_item(
+                    &key,
+                    AttentionKind::UnresolvedSim,
+                    BrainRegion::Hippocampus,
+                    &format!("Unresolved SIM {code}: {root_cause}"),
+                    &format!("Previous fix missed expected targets: {}", missed.join(", ")),
+                    self.project_uid.as_deref(),
+                    this_proj_root,
+                    Some(store_lbl),
+                    Some(prob_id),
+                    None,
+                    score,
+                    false,
+                )?;
+                upserted += 1;
+            }
+        }
+
+        // 5. Stalled registered projects (in Permanent DB)
+        let stalled_projects: Vec<(String, String, String, i64)> = self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT uid, name, root_path, last_active FROM projects ORDER BY last_active ASC LIMIT 100",
+            )?;
+            Ok(stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .filter_map(|r| r.ok())
+                .collect())
+        })?;
+        let stall_cutoff = now - (stall_days * 86400.0) as i64;
+        for (uid, name, root_path, last_active) in stalled_projects {
+            if last_active < stall_cutoff {
+                let days_idle = ((now - last_active) as f64 / 86400.0).round() as i64;
+                let u = ((days_idle as f64) / (stall_days * 2.0)).clamp(0.45, 0.9);
+                let score = attention::score_poke(u, 0.65, 0.4);
+                let key = format!("project_stall:permanent:{uid}");
+                self.upsert_attention_item(
+                    &key,
+                    AttentionKind::ProjectStall,
+                    BrainRegion::Pfc,
+                    &format!("Stalled project: {name} ({days_idle}d idle)"),
+                    &format!("Project '{name}' at {root_path} has had no recorded activity for {days_idle} days."),
+                    Some(&uid),
+                    Some(&root_path),
+                    Some("permanent"),
+                    None,
+                    None,
+                    score,
+                    false,
+                )?;
+                upserted += 1;
+            }
+        }
+
+        Ok(upserted)
+    }
+
+    fn row_to_attention_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<AttentionItem> {
+        Ok(AttentionItem {
+            id: r.get(0)?,
+            dedupe_key: r.get(1)?,
+            kind: AttentionKind::from_str(&r.get::<_, String>(2)?),
+            brain_region: BrainRegion::from_str(&r.get::<_, String>(3)?).unwrap_or(BrainRegion::Pfc),
+            title: r.get(4)?,
+            body: r.get(5)?,
+            project_uid: r.get(6)?,
+            project_root: r.get(7)?,
+            source_store: r.get(8)?,
+            source_item_id: r.get(9)?,
+            due_at: r.get(10)?,
+            score: r.get(11)?,
+            status: AttentionStatus::from_str(&r.get::<_, String>(12)?),
+            autonomy: r
+                .get::<_, Option<String>>(13)?
+                .map(|s| AutonomyLevel::from_str(&s)),
+            last_poked_at: r.get(14)?,
+            snoozed_until: r.get(15)?,
+            attempt_count: r.get::<_, i64>(16)?.max(0) as u32,
+            last_dispatch_result: r.get(17)?,
+            created_at: r.get(18)?,
+            updated_at: r.get(19)?,
+        })
+    }
+
+    pub fn list_attention_pokes(
+        &self,
+        status_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AttentionItem>> {
+        self.permanent_db.read(|conn| {
+            let mut rows = Vec::new();
+            let base_sql = "SELECT id, dedupe_key, kind, brain_region, title, body, project_uid, project_root,
+                                   source_store, source_item_id, due_at, score, status, autonomy,
+                                   last_poked_at, snoozed_until, attempt_count, last_dispatch_result,
+                                   created_at, updated_at
+                            FROM attention_items";
+            if let Some(st) = status_filter.filter(|s| !s.trim().is_empty() && *s != "all") {
+                let mut stmt = conn.prepare(&format!("{base_sql} WHERE status = ?1 ORDER BY score DESC, updated_at DESC LIMIT ?2"))?;
+                for r in stmt.query_map(params![st, limit as i64], Self::row_to_attention_item)?.flatten() {
+                    rows.push(r);
+                }
+            } else {
+                let mut stmt = conn.prepare(&format!("{base_sql} ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'in_flight' THEN 1 WHEN 'snoozed' THEN 2 ELSE 3 END, score DESC LIMIT ?1"))?;
+                for r in stmt.query_map(params![limit as i64], Self::row_to_attention_item)?.flatten() {
+                    rows.push(r);
+                }
+            }
+            Ok(rows)
+        })
+    }
+
+    pub fn pending_attention_pokes(
+        &self,
+        limit: usize,
+        respect_quiet_hours: bool,
+        mark_poked: bool,
+    ) -> Result<Vec<AttentionItem>> {
+        let now = Utc::now().timestamp();
+        let cfg = self.config.read().attention.clone();
+        if !cfg.enabled {
+            return Ok(Vec::new());
+        }
+        let quiet = respect_quiet_hours
+            && attention::in_quiet_hours(
+                attention::local_hour(now),
+                cfg.quiet_hours.start_hour,
+                cfg.quiet_hours.end_hour,
+            );
+        let cadence_secs = (cfg.cadence_hours.max(0.05) * 3600.0) as i64;
+
+        let all = self.list_attention_pokes(None, 200)?;
+        let mut due: Vec<AttentionItem> = Vec::new();
+        for mut item in all {
+            match item.status {
+                AttentionStatus::Done | AttentionStatus::InFlight => continue,
+                AttentionStatus::Snoozed => {
+                    if item.snoozed_until.is_some_and(|u| u > now) {
+                        continue;
+                    }
+                    item.status = AttentionStatus::Open;
+                }
+                AttentionStatus::Open => {}
+            }
+            if item.score < cfg.threshold {
+                continue;
+            }
+            if let Some(last) = item.last_poked_at {
+                if now - last < cadence_secs {
+                    continue;
+                }
+            }
+            if quiet {
+                let urgent_override = item.due_at.is_some_and(|d| d <= now + 86400);
+                if !urgent_override {
+                    continue;
+                }
+            }
+            due.push(item);
+        }
+        due.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        due.truncate(limit);
+
+        if mark_poked && !due.is_empty() {
+            let ids: Vec<i64> = due.iter().map(|d| d.id).collect();
+            self.permanent_db.write(|conn| {
+                for id in ids {
+                    conn.execute(
+                        "UPDATE attention_items SET last_poked_at = ?1, status = 'open', updated_at = ?1 WHERE id = ?2",
+                        params![now, id],
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(due)
+    }
+
+    pub fn resolve_attention_poke(
+        &self,
+        id: i64,
+        status: AttentionStatus,
+        snooze_hours: Option<f64>,
+        note: Option<&str>,
+    ) -> Result<AttentionItem> {
+        let now = Utc::now().timestamp();
+        let snooze_until = if status == AttentionStatus::Snoozed {
+            let hrs = snooze_hours.unwrap_or(20.0).max(0.1);
+            Some(now + (hrs * 3600.0) as i64)
+        } else {
+            None
+        };
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE attention_items
+                 SET status = ?1, snoozed_until = ?2,
+                     last_dispatch_result = COALESCE(?3, last_dispatch_result),
+                     updated_at = ?4
+                 WHERE id = ?5",
+                params![status.as_str(), snooze_until, note, now, id],
+            )?;
+            if changed == 0 {
+                anyhow::bail!("Attention poke #{id} not found");
+            }
+            conn.query_row(
+                "SELECT id, dedupe_key, kind, brain_region, title, body, project_uid, project_root,
+                        source_store, source_item_id, due_at, score, status, autonomy,
+                        last_poked_at, snoozed_until, attempt_count, last_dispatch_result,
+                        created_at, updated_at
+                 FROM attention_items WHERE id = ?1",
+                params![id],
+                Self::row_to_attention_item,
+            )
+            .map_err(Into::into)
+        })
+    }
+
+    pub fn mark_attention_in_flight(&self, id: i64) -> Result<bool> {
+        let now = Utc::now().timestamp();
+        let max_attempts = self.config.read().attention.max_attempts.max(1) as i64;
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE attention_items
+                 SET status = 'in_flight', attempt_count = attempt_count + 1, updated_at = ?1
+                 WHERE id = ?2 AND status = 'open' AND attempt_count < ?3",
+                params![now, id, max_attempts],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
+    pub fn finish_attention_dispatch(&self, id: i64, result: &AttentionDispatchResult) -> Result<()> {
+        let now = Utc::now().timestamp();
+        let summary = if let Some(ref err) = result.error {
+            format!("{}: error: {err}", result.executor)
+        } else {
+            format!(
+                "{} (dry_run={}, launched={}): {}",
+                result.executor,
+                result.dry_run,
+                result.launched,
+                result.output_excerpt.as_deref().unwrap_or(&result.command_preview)
+            )
+        };
+        self.permanent_db.write(|conn| {
+            conn.execute(
+                "UPDATE attention_items
+                 SET status = 'open',
+                     last_poked_at = CASE WHEN ?1 = 0 THEN ?2 ELSE last_poked_at END,
+                     last_dispatch_result = ?3,
+                     updated_at = ?2
+                 WHERE id = ?4",
+                params![if result.dry_run { 1i64 } else { 0i64 }, now, summary, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    // ==================== Self-Improvement Memory (SIM) ====================
+
+    fn normalize_root_cause(raw: &str) -> String {
+        raw.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+    }
+
+    fn load_sim_record_from_conn(
+        conn: &Connection,
+        store: StoreTarget,
+        prob: SimProblem,
+    ) -> Result<SimProblemRecord> {
+        let mut astmt = conn.prepare(
+            "SELECT id, problem_id, lesson_id, session_id, model_id, provider, domain, project_uid,
+                    what, rationale, files_json, predicted_json, fixed_json, missed_json,
+                    passed, total, accepted, created_at
+             FROM sim_attempts WHERE problem_id = ?1 ORDER BY created_at ASC, id ASC",
+        )?;
+        let attempts: Vec<SimAttempt> = astmt
+            .query_map(params![prob.id], |r| {
+                let files_j: String = r.get(10)?;
+                let pred_j: String = r.get(11)?;
+                let fix_j: String = r.get(12)?;
+                let miss_j: String = r.get(13)?;
+                Ok(SimAttempt {
+                    id: r.get(0)?,
+                    problem_id: r.get(1)?,
+                    lesson_id: r.get(2)?,
+                    session_id: r.get(3)?,
+                    model_id: r.get(4)?,
+                    provider: r.get(5)?,
+                    domain: r.get(6)?,
+                    project_uid: r.get(7)?,
+                    what: r.get(8)?,
+                    rationale: r.get(9)?,
+                    files: serde_json::from_str(&files_j).unwrap_or_default(),
+                    predicted: serde_json::from_str(&pred_j).unwrap_or_default(),
+                    fixed: serde_json::from_str(&fix_j).unwrap_or_default(),
+                    missed: serde_json::from_str(&miss_j).unwrap_or_default(),
+                    passed: r.get(14)?,
+                    total: r.get(15)?,
+                    accepted: r.get::<_, i64>(16)? != 0,
+                    created_at: r.get(17)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        let mut al_stmt = conn.prepare(
+            "SELECT alias_code FROM sim_aliases WHERE canonical_problem_id = ?1 ORDER BY merged_at ASC",
+        )?;
+        let aliases: Vec<String> = al_stmt
+            .query_map(params![prob.id], |r| r.get::<_, String>(0))?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        Ok(SimProblemRecord {
+            store,
+            problem: prob,
+            attempts,
+            aliases,
+        })
+    }
+
+    pub fn open_sim_problem(
+        &self,
+        target: StoreTarget,
+        req: OpenSimProblemRequest,
+    ) -> Result<SimProblemRecord> {
+        let db = self.target_db(target)?;
+        let norm = Self::normalize_root_cause(&req.root_cause);
+        if norm.is_empty() {
+            anyhow::bail!("root_cause cannot be empty");
+        }
+        let now = Utc::now().timestamp();
+        let proj = req
+            .opened_project
+            .or_else(|| self.project_uid.clone());
+
+        db.write(|conn| {
+            let existing: Option<SimProblem> = conn
+                .query_row(
+                    "SELECT id, code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at
+                     FROM sim_problems
+                     WHERE normalized_cause = ?1 AND status != 'superseded'
+                     ORDER BY id ASC LIMIT 1",
+                    params![norm],
+                    |r| {
+                        Ok(SimProblem {
+                            id: r.get(0)?,
+                            code: r.get(1)?,
+                            root_cause: r.get(2)?,
+                            normalized_cause: r.get(3)?,
+                            status: SimProblemStatus::from_str(&r.get::<_, String>(4)?),
+                            opened_session: r.get(5)?,
+                            opened_project: r.get(6)?,
+                            created_at: r.get(7)?,
+                            updated_at: r.get(8)?,
+                        })
+                    },
+                )
+                .optional()?;
+
+            if let Some(p) = existing {
+                return Self::load_sim_record_from_conn(conn, target, p);
+            }
+
+            let count: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM sim_problems", [], |r| r.get(0))?;
+            let code = format!("P{}", count + 1);
+            conn.execute(
+                "INSERT INTO sim_problems (code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'open', ?4, ?5, ?6, ?6)",
+                params![code, req.root_cause.trim(), norm, req.opened_session, proj, now],
+            )?;
+            let id = conn.last_insert_rowid();
+            let prob = SimProblem {
+                id,
+                code,
+                root_cause: req.root_cause.trim().to_string(),
+                normalized_cause: norm,
+                status: SimProblemStatus::Open,
+                opened_session: req.opened_session,
+                opened_project: proj,
+                created_at: now,
+                updated_at: now,
+            };
+            Self::load_sim_record_from_conn(conn, target, prob)
+        })
+    }
+
+    pub fn record_sim_attempt(
+        &self,
+        target: StoreTarget,
+        req: RecordSimAttemptRequest,
+    ) -> Result<SimAttempt> {
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp();
+        let proj_uid = self.project_uid.clone();
+        let files_json = serde_json::to_string(&req.files)?;
+        let pred_json = serde_json::to_string(&req.predicted)?;
+
+        db.write(|conn| {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM sim_problems WHERE id = ?1",
+                    params![req.problem_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                anyhow::bail!("SIM problem #{} not found in {:?}", req.problem_id, target);
+            }
+            conn.execute(
+                "INSERT INTO sim_attempts (
+                    problem_id, lesson_id, session_id, model_id, provider, domain, project_uid,
+                    what, rationale, files_json, predicted_json, fixed_json, missed_json,
+                    passed, total, accepted, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '[]', '[]', 0, 0, 0, ?12)",
+                params![
+                    req.problem_id,
+                    req.lesson_id,
+                    req.session_id,
+                    req.model_id,
+                    req.provider,
+                    req.domain,
+                    proj_uid,
+                    req.what,
+                    req.rationale,
+                    files_json,
+                    pred_json,
+                    now
+                ],
+            )?;
+            let aid = conn.last_insert_rowid();
+            conn.execute(
+                "UPDATE sim_problems SET updated_at = ?1 WHERE id = ?2",
+                params![now, req.problem_id],
+            )?;
+            Ok(SimAttempt {
+                id: aid,
+                problem_id: req.problem_id,
+                lesson_id: req.lesson_id,
+                session_id: req.session_id,
+                model_id: req.model_id,
+                provider: req.provider,
+                domain: req.domain,
+                project_uid: proj_uid,
+                what: req.what,
+                rationale: req.rationale,
+                files: req.files,
+                predicted: req.predicted,
+                fixed: Vec::new(),
+                missed: Vec::new(),
+                passed: 0,
+                total: 0,
+                accepted: false,
+                created_at: now,
+            })
+        })
+    }
+
+    pub fn verify_sim_attempt(
+        &self,
+        target: StoreTarget,
+        req: VerifySimAttemptRequest,
+    ) -> Result<(SimAttempt, SimProblemStatus)> {
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp();
+        let fix_json = serde_json::to_string(&req.fixed)?;
+        let miss_json = serde_json::to_string(&req.missed)?;
+
+        let new_status = if req.accepted && req.missed.is_empty() && req.total > 0 && req.passed >= req.total {
+            SimProblemStatus::Resolved
+        } else {
+            SimProblemStatus::Open
+        };
+
+        let (attempt, prob_id, prob_code, prob_cause) = db.write(|conn| {
+            let prob_id: i64 = conn
+                .query_row(
+                    "SELECT problem_id FROM sim_attempts WHERE id = ?1",
+                    params![req.attempt_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow::anyhow!("SIM attempt #{} not found", req.attempt_id))?;
+
+            conn.execute(
+                "UPDATE sim_attempts
+                 SET fixed_json = ?1, missed_json = ?2, passed = ?3, total = ?4, accepted = ?5
+                 WHERE id = ?6",
+                params![
+                    fix_json,
+                    miss_json,
+                    req.passed,
+                    req.total,
+                    if req.accepted { 1i64 } else { 0i64 },
+                    req.attempt_id
+                ],
+            )?;
+
+            conn.execute(
+                "UPDATE sim_problems SET status = ?1, updated_at = ?2 WHERE id = ?3",
+                params![new_status.as_str(), now, prob_id],
+            )?;
+
+            let (code, cause): (String, String) = conn.query_row(
+                "SELECT code, root_cause FROM sim_problems WHERE id = ?1",
+                params![prob_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+
+            let att = conn.query_row(
+                "SELECT id, problem_id, lesson_id, session_id, model_id, provider, domain, project_uid,
+                        what, rationale, files_json, predicted_json, fixed_json, missed_json,
+                        passed, total, accepted, created_at
+                 FROM sim_attempts WHERE id = ?1",
+                params![req.attempt_id],
+                |r| {
+                    let fj: String = r.get(10)?;
+                    let pj: String = r.get(11)?;
+                    let fx: String = r.get(12)?;
+                    let ms: String = r.get(13)?;
+                    Ok(SimAttempt {
+                        id: r.get(0)?,
+                        problem_id: r.get(1)?,
+                        lesson_id: r.get(2)?,
+                        session_id: r.get(3)?,
+                        model_id: r.get(4)?,
+                        provider: r.get(5)?,
+                        domain: r.get(6)?,
+                        project_uid: r.get(7)?,
+                        what: r.get(8)?,
+                        rationale: r.get(9)?,
+                        files: serde_json::from_str(&fj).unwrap_or_default(),
+                        predicted: serde_json::from_str(&pj).unwrap_or_default(),
+                        fixed: serde_json::from_str(&fx).unwrap_or_default(),
+                        missed: serde_json::from_str(&ms).unwrap_or_default(),
+                        passed: r.get(14)?,
+                        total: r.get(15)?,
+                        accepted: r.get::<_, i64>(16)? != 0,
+                        created_at: r.get(17)?,
+                    })
+                },
+            )?;
+            Ok((att, prob_id, code, cause))
+        })?;
+
+        if !req.missed.is_empty() {
+            let proj_root_str = self
+                .project_dir
+                .as_ref()
+                .and_then(|d| d.parent())
+                .map(|p| p.display().to_string());
+            let key = format!("unresolved_sim:{}:{}", target.as_str(), prob_id);
+            let _ = self.upsert_attention_item(
+                &key,
+                AttentionKind::UnresolvedSim,
+                BrainRegion::Hippocampus,
+                &format!("Unresolved SIM {prob_code}: {prob_cause}"),
+                &format!("Attempt #{} missed predicted tasks: {}", req.attempt_id, req.missed.join(", ")),
+                self.project_uid.as_deref(),
+                if target == StoreTarget::Project { proj_root_str.as_deref() } else { None },
+                Some(target.as_str()),
+                Some(prob_id),
+                None,
+                0.78,
+                true,
+            );
+        }
+
+        Ok((attempt, new_status))
+    }
+
+    pub fn list_sim_problems(
+        &self,
+        target: Option<StoreTarget>,
+        query: Option<&str>,
+        status: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SimProblemRecord>> {
+        let targets = match target {
+            Some(t) => vec![t],
+            None => {
+                if self.project_db.is_some() {
+                    vec![StoreTarget::Project, StoreTarget::Permanent]
+                } else {
+                    vec![StoreTarget::Permanent]
+                }
+            }
+        };
+
+        let q_tokens: Vec<String> = query
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .filter(|t| t.len() >= 2)
+            .map(|t| t.to_string())
+            .collect();
+
+        let mut records = Vec::new();
+        for t in targets {
+            let db = self.target_db(t)?;
+            let recs: Vec<SimProblemRecord> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at
+                     FROM sim_problems
+                     WHERE status != 'superseded'
+                     ORDER BY updated_at DESC LIMIT 200",
+                )?;
+                let probs: Vec<SimProblem> = stmt
+                    .query_map([], |r| {
+                        Ok(SimProblem {
+                            id: r.get(0)?,
+                            code: r.get(1)?,
+                            root_cause: r.get(2)?,
+                            normalized_cause: r.get(3)?,
+                            status: SimProblemStatus::from_str(&r.get::<_, String>(4)?),
+                            opened_session: r.get(5)?,
+                            opened_project: r.get(6)?,
+                            created_at: r.get(7)?,
+                            updated_at: r.get(8)?,
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                let mut out = Vec::new();
+                for p in probs {
+                    if let Some(st) = status.filter(|s| !s.trim().is_empty() && *s != "all") {
+                        if p.status.as_str() != st {
+                            continue;
+                        }
+                    }
+                    let rec = Self::load_sim_record_from_conn(conn, t, p)?;
+                    if !q_tokens.is_empty() {
+                        let mut hay = format!(
+                            "{} {} ",
+                            rec.problem.code.to_ascii_lowercase(),
+                            rec.problem.root_cause.to_ascii_lowercase()
+                        );
+                        for a in &rec.attempts {
+                            hay.push_str(&a.what.to_ascii_lowercase());
+                            hay.push(' ');
+                            hay.push_str(&a.rationale.to_ascii_lowercase());
+                            hay.push(' ');
+                            if let Some(ref d) = a.domain {
+                                hay.push_str(&d.to_ascii_lowercase());
+                                hay.push(' ');
+                            }
+                            if let Some(ref m) = a.model_id {
+                                hay.push_str(&m.to_ascii_lowercase());
+                                hay.push(' ');
+                            }
+                        }
+                        if !q_tokens.iter().any(|tok| hay.contains(tok.as_str())) {
+                            continue;
+                        }
+                    }
+                    out.push(rec);
+                }
+                Ok(out)
+            })?;
+            records.extend(recs);
+        }
+
+        records.sort_by(|a, b| b.problem.updated_at.cmp(&a.problem.updated_at));
+        records.truncate(limit);
+        Ok(records)
+    }
+
+    pub fn merge_duplicate_sim_problems(&self, target: StoreTarget) -> Result<SimMergeReport> {
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp();
+        db.write(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, code, normalized_cause FROM sim_problems
+                 WHERE status != 'superseded' ORDER BY id ASC",
+            )?;
+            let rows: Vec<(i64, String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .filter_map(|r| r.ok())
+                .collect();
+
+            let mut canonical_by_norm: HashMap<String, i64> = HashMap::new();
+            let mut merged = 0usize;
+            let mut aliases_recorded = Vec::new();
+
+            for (id, code, norm) in rows {
+                if let Some(&canon_id) = canonical_by_norm.get(&norm) {
+                    if canon_id != id {
+                        conn.execute(
+                            "UPDATE sim_attempts SET problem_id = ?1 WHERE problem_id = ?2",
+                            params![canon_id, id],
+                        )?;
+                        conn.execute(
+                            "UPDATE sim_aliases SET canonical_problem_id = ?1 WHERE canonical_problem_id = ?2",
+                            params![canon_id, id],
+                        )?;
+                        conn.execute(
+                            "INSERT OR REPLACE INTO sim_aliases (alias_code, canonical_problem_id, merged_at)
+                             VALUES (?1, ?2, ?3)",
+                            params![code, canon_id, now],
+                        )?;
+                        conn.execute(
+                            "UPDATE sim_problems SET status = 'superseded', updated_at = ?1 WHERE id = ?2",
+                            params![now, id],
+                        )?;
+                        merged += 1;
+                        aliases_recorded.push((code, canon_id));
+                    }
+                } else {
+                    canonical_by_norm.insert(norm, id);
+                }
+            }
+
+            Ok(SimMergeReport {
+                duplicates_merged: merged,
+                aliases_recorded,
+            })
+        })
     }
 }
 
@@ -3688,6 +4767,124 @@ mod tests {
         store.patch_settings(&bad_patch).unwrap();
         let (fallback_rep, _, _) = store.run_sleep_consolidation_async().await.unwrap();
         assert!(fallback_rep.sleep_warning.is_some());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sim_and_attention_lifecycle_end_to_end() {
+        let base = std::env::temp_dir().join(format!("locira_sim_att_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "sim-proj", Some("SIM & Attention test")).unwrap();
+
+        // 1. SIM open -> attempt -> missed verify triggers unresolved_sim poke -> resolved
+        let rec = store
+            .open_sim_problem(
+                StoreTarget::Project,
+                OpenSimProblemRequest {
+                    root_cause: "Premature completion without test evidence".into(),
+                    opened_session: Some("s1".into()),
+                    opened_project: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(rec.problem.code, "P1");
+
+        let att1 = store
+            .record_sim_attempt(
+                StoreTarget::Project,
+                RecordSimAttemptRequest {
+                    problem_id: rec.problem.id,
+                    lesson_id: None,
+                    session_id: Some("s1".into()),
+                    model_id: Some("qwen4".into()),
+                    provider: Some("switchyard".into()),
+                    domain: Some("coding".into()),
+                    what: "Added basic check".into(),
+                    rationale: "Ensure exit status checked".into(),
+                    files: vec!["src/gate.rs".into()],
+                    predicted: vec!["task_a".into(), "task_b".into()],
+                },
+            )
+            .unwrap();
+
+        let (v1, st1) = store
+            .verify_sim_attempt(
+                StoreTarget::Project,
+                VerifySimAttemptRequest {
+                    attempt_id: att1.id,
+                    fixed: vec!["task_a".into()],
+                    missed: vec!["task_b".into()],
+                    passed: 1,
+                    total: 2,
+                    accepted: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(st1, SimProblemStatus::Open);
+        assert_eq!(v1.missed, vec!["task_b".to_string()]);
+
+        // Unresolved SIM automatically surfaced as attention poke
+        let pending = store.pending_attention_pokes(10, false, false).unwrap();
+        assert!(pending.iter().any(|p| p.kind == AttentionKind::UnresolvedSim));
+
+        // 2. Time-bound comet memory -> scan -> pending -> snooze/done
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Comet,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Remember to rotate staging TLS cert tomorrow".into(),
+                    content: "Deadline tomorrow 18:00".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: true,
+                    ephemeral: true,
+                    event_time: Some(Utc::now().timestamp() + 3600),
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        let scanned = store.scan_attention_pokes().unwrap();
+        assert!(scanned >= 1);
+        let all_due = store.pending_attention_pokes(10, false, false).unwrap();
+        let deadline_poke = all_due
+            .iter()
+            .find(|p| p.title.contains("staging TLS cert"))
+            .expect("expected deadline poke");
+        let done_poke = store
+            .resolve_attention_poke(deadline_poke.id, AttentionStatus::Done, None, Some("Rotated"))
+            .unwrap();
+        assert_eq!(done_poke.status, AttentionStatus::Done);
+
+        // 3. Duplicate SIM normalized root causes merge cleanly while keeping history
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "INSERT INTO sim_problems (code, root_cause, normalized_cause, status, created_at, updated_at)
+                     VALUES ('P2', 'duplicate cause test', 'duplicate cause test', 'open', 1, 1),
+                            ('P3', '  Duplicate   Cause Test ', 'duplicate cause test', 'open', 2, 2)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mrep = store.merge_duplicate_sim_problems(StoreTarget::Permanent).unwrap();
+        assert_eq!(mrep.duplicates_merged, 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }

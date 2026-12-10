@@ -1,3 +1,4 @@
+pub mod attention;
 pub mod config;
 pub mod mastery;
 pub mod region;
