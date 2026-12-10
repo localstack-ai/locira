@@ -17,6 +17,8 @@ Locira replaces raw codebase crawling with a **Two-Tier Brain Topology**: an alw
 - **Self-Improvement Memory (SIM):** Groups edits/fixes under persistent root-cause problems with pre-verification predictions (`predicted` vs `fixed`/`missed`), `(model_id, provider, domain)` provenance, and Sleep-time duplicate alias merging (`locira sleep`).
 - **Universal Interfaces & Interactive Setup GUI:** Single Rust binary (`locira`) providing CLI (`--json`), stdio + HTTP MCP server (16 tools + 2 resources), HTTP/WebSocket API, plus a 4-tab browser Setup & Install GUI (`./scripts/setup-locira.sh`).
 
+> **Why choose Locira over Naive RAG, Mem0, Zep, Letta, or static `CLAUDE.md`?** Read the full architectural comparison and live adversarial numbers in **[`docs/WHY_LOCIRA.md`](./docs/WHY_LOCIRA.md)**.
+
 ---
 
 ## Measured Host CPU Performance (`locira bench --items 1000`)
@@ -54,6 +56,20 @@ Evaluated sequentially in isolated temporary brains via [`benchmarks/hard_benchm
 
 - **Measured CPU Deep-Recall Latency during benchmark (`N=60` calls/model, incl. 500-distractor DB):** `p50=1.51–1.54 ms`, `p95=2.06–2.09 ms`, `p99=3.03–3.13 ms`.
 - **Key Differentiators Measured:** Locira scored `100%` (`8/8` combined across both models) on Amygdala Quarantine resistance (`Suite 4`), whereas Naive Flat RAG fell for un-quarantined bad habits (`3/4` on Inkling, `2/4` on Qwen4). Locira achieved `12/12` rule retrieval under 500 distractors, `16/16` bi-temporal precision (`8/8` current + `8/8` `--as-of`), `6/6` CRSI 5-Gate checks, and `5.59–5.78 ms` CLI rollback wall time. (The sole literal grader miss per model was strict substring formatting: `Inkling` wrote `"30-second"` for `"30s"` in `r4_vesper`, and `Qwen4` wrote `"24-hour"` for `"24h"` in `u2_idem`.)
+
+### Closed-Loop Self-Improvement & Adversarial Stress-Test (`crsi_adversarial_benchmark.py`)
+
+Evaluated sequentially on [`benchmarks/crsi_adversarial_benchmark.py`](./benchmarks/crsi_adversarial_benchmark.py) (`2026-12-10T17:06:46Z`) across deterministic `verify-check` self-improvement loops, 644 confusable same-entity items, and neutral-title 3-era (`v1 -> v2 -> v3`) bi-temporal chains. Full outputs and miss diagnostics: [`benchmarks/CRSI_ADVERSARIAL_RESULTS.md`](./benchmarks/CRSI_ADVERSARIAL_RESULTS.md) & [`benchmarks/crsi_adversarial_scorecard.json`](./benchmarks/crsi_adversarial_scorecard.json).
+
+| Local Model | Track | Baseline / Competitor | **Locira v4.0** | Measured Advantage |
+| :--- | :--- | :---: | :---: | :--- |
+| `Inkling-2-Mini-IQ4R` | Track A: Closed-Loop Self-Improvement (`12` Target / `8` Held-Out) | Cold `0/12 (0%)` / `0/8 (0%)` | **`12/12 (100%)` / `8/8 (100%)`** (`Promoted=True`) | **`+100.0 pp`** + Overfit `0/8` blocked, rollback `5.73 ms` |
+| `Qwen4-35B-A3B-Unbound` | Track A: Noisy Reflection Trial 1 (`Unbounded` vs `Locira SIM+Amygdala`) | Unbounded `6/12 (50%)` / `6/8 (75%)` | **`12/12 (100%)` / `8/8 (100%)`** | **`+50.0 pp` Target / `+25.0 pp` Held-Out** (`SIM+Amygdala`) |
+| `Qwen4-35B-A3B-Unbound` | Track A: Overfit Candidate Block (`Trial 3`, `0/8` Held-Out) | Overfit `10/12` / `0/8 (0%)` | Blocked by CRSI Gate + rollback **`6.04 ms`** | Strict Gate-4 also held `11/12` T2 (`Promoted=False`) |
+| `Inkling-2-Mini-IQ4R` | Track C: 3-Era Bi-Temporal `v1 -> v2 -> v3` (`30` checks + 150 noise) | Naive Flat RAG `5/30 (16.7%)` | **`28/30 (93.3%)`** (retrieval `10/10, 10/10, 10/10`) | **`+76.6 pp`** |
+| `Qwen4-35B-A3B-Unbound` | Track C: 3-Era Bi-Temporal `v1 -> v2 -> v3` (`30` checks + 150 noise) | Naive Flat RAG `1/30 (3.3%)` | **`30/30 (100.0%)`** (retrieval `10/10, 10/10, 10/10`) | **`+96.7 pp`** |
+| `Qwen4-35B-A3B-Unbound` | Track B: 644-Item Confusable Haystack (`16` checks) | Stuffed top-15 `15/16` (`631.6` tok) | **`15/16 (93.8%)`** (`4/4` poison, **`241.9` tok**) | **`-61.7%` tokens** vs Stuffed top-15 |
+| Host CPU | Track D: `2,000`-Item Recall + 10-Turn Session `--delta` | `no-delta` `2,240` prompt tokens | `p50=1.42 ms`, `p95=1.81 ms`, **`556` tokens** | **`-75.2%` tokens** (`54` unchanged items omitted) |
 
 ---
 
@@ -160,6 +176,7 @@ python3 tests/eval_small_model_learning.py --mode live \
 
 ## Documentation & Workspace Crates
 
+- **[Why Choose Locira? (Competitive Comparison & Proof)](./docs/WHY_LOCIRA.md)** — Architectural comparison against Naive/Stuffed RAG, Mem0, Zep/Graphiti, Letta/MemGPT, static `CLAUDE.md`, and unbounded reflection loops, backed by live local-model benchmarks.
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Complete walkthrough of Dual-Brain storage, Mastery Gate math, 3D Brain controls, MCP tools, and Switchyard evaluation.
 - **[Attention, SIM & Setup GUI Spec](./docs/SPEC_ATTENTION_SIM_SETUP.md)** — Specification for Ferro-style Attention pokes, 4-channel agent dispatch, Self-Improvement Memory (SIM), and Setup GUI.
 - **[SOTA v4.0 Master Spec (ONNX, Ambient, Benchmarks, Bi-Temporal, RSI)](./docs/SPEC_SOTA_V4.md)** — Full architecture for local quantized ONNX semantics, passive transcript capture, LoCoMo/LongMemEval benchmarks, bi-temporal belief revision, `.ctxpack` sharing, 3D demo recorder, and Bounded Continual RSI (`locira rsi`).

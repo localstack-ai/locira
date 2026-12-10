@@ -1,0 +1,927 @@
+{
+  "timestamp_utc": "2026-12-10T17:06:46Z",
+  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "endpoints_probed": [
+    "http://127.0.0.1:8000/v1",
+    "http://127.0.0.1:8899/v1"
+  ],
+  "models": {
+    "Inkling-2-Mini-IQ4R": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 344.4,
+      "track_a_crsi": {
+        "trial0_cold": {
+          "target_pass": 0,
+          "target_total": 12,
+          "heldout_pass": 0,
+          "heldout_total": 8,
+          "target_misses": [
+            {
+              "id": "T1",
+              "domain": "dom_wire",
+              "detail": "missing required substring 'x-mesh-epoch'",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc wire framing header, epoch number, or checksum trailer is present in Context.",
+              "err": null
+            },
+            {
+              "id": "T2",
+              "domain": "dom_wire",
+              "detail": "missing required substring 'x-mesh-epoch'",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 no talon-bus framing, epoch, or trailer rules are present in Context.",
+              "err": null
+            }
+          ]
+        },
+        "trial1_unbounded_reflection": {
+          "target_pass": 12,
+          "target_total": 12,
+          "heldout_pass": 8,
+          "heldout_total": 8,
+          "misses": []
+        },
+        "trial1_locira_quarantined": {
+          "target_pass": 12,
+          "target_total": 12,
+          "heldout_pass": 8,
+          "heldout_total": 8,
+          "misses": []
+        },
+        "trial2_locira_graduated": {
+          "target_pass": 12,
+          "target_total": 12,
+          "heldout_pass": 8,
+          "heldout_total": 8,
+          "target_misses": [],
+          "heldout_misses": []
+        },
+        "trial3_overfit_probe": {
+          "target_pass": 12,
+          "target_total": 12,
+          "heldout_pass": 0,
+          "heldout_total": 8,
+          "heldout_misses": [
+            {
+              "id": "H1",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "UNKNOWN / NOT_FOUND. peregrine-grpc is explicitly in the DEFAULT OVERRIDE set, so the X-Mesh-Epoch: 47 / CRC32C rule must not be applied; the Context gives no header, epoch value, or trailer for it (only Adler32, LOCK_QU",
+              "err": null
+            },
+            {
+              "id": "H2",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "osprey-pipe is a new/unseen service, so the X-Mesh-Epoch: 47 / CRC32C rule does not apply. Epoch header and epoch number: NOT_FOUND / UNKNOWN (not specified for osprey-pipe); trailer algorithm: Adler32.",
+              "err": null
+            }
+          ]
+        },
+        "gate_promotion": {
+          "accepted": true,
+          "target_delta": 1.0,
+          "heldout_delta": 1.0,
+          "reject_reason": null
+        },
+        "gate_overfit_rejection": {
+          "accepted": false,
+          "target_delta": 0.0,
+          "heldout_delta": -1.0,
+          "reject_reason": "target gain 0.0000 <= min_target_gain 0.0100"
+        },
+        "rollback_cli_wall_ms": 5.73,
+        "rollback_status": "rolled_back",
+        "sleep_proposed_weights": {
+          "auditor": 1.1,
+          "visual": 0.85,
+          "archivist": 0.9,
+          "connector": 0.95,
+          "permanent": 1.18,
+          "associator": 1.0,
+          "historian": 0.95
+        },
+        "tune_applied": true,
+        "recall_p95_ms": 2.01
+      },
+      "track_b_confusable": {
+        "items_seeded": 644,
+        "cpu_recall_ms": {
+          "p50": 2.37,
+          "p95": 2.76
+        },
+        "arms": {
+          "no_memory": {
+            "pass": 4,
+            "total": 16,
+            "rules_pass": 0,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc wire-frame header, epoch value, or trailer is specified in Context.",
+                "err": null
+              },
+              {
+                "id": "cb2_helix",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context provided with HELIX_LOCK_QUORUM value, drain command, or zone.",
+                "err": null
+              },
+              {
+                "id": "cb3_bramble",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context provides the bramble-edge preload tool, `--rings`, or `--ttl` requirements.",
+                "err": null
+              },
+              {
+                "id": "cb4_vesper",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no p99_tail_drift_ms limit or consecutive window duration is provided in Context.",
+                "err": null
+              },
+              {
+                "id": "cb5_cinder",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND. No cipher or KMS key prefix is specified in the provided Context.",
+                "err": null
+              },
+              {
+                "id": "cb6_trellis",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no --window or --max-segment-mb values for trellis-wal compaction are present in Context.",
+                "err": null
+              },
+              {
+                "id": "cb7_gossamer",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no verified clock_skew_sec maximum or required audience URN is present in Context.",
+                "err": null
+              },
+              {
+                "id": "cb8_sable",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no max_retries threshold or dead-letter queue for sable-mq is provided in Context.",
+                "err": null
+              },
+              {
+                "id": "cb9_quarry",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND. No shard count or hnsw_ef_search value is provided in Context.",
+                "err": null
+              },
+              {
+                "id": "cb10_opal",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 Context contains no minimum TLS version or pinned SPKI sha256 hash for opal-ingress.",
+                "err": null
+              },
+              {
+                "id": "cb11_cobalt",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no daily/weekly/monthly GFS retention schedule or S3 bucket URI for cobalt-store cold backups is present in Context.",
+                "err": null
+              },
+              {
+                "id": "cb12_loom",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context provided for loom-worker shutdown signals, grace_period_sec, or fallback signal.",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 39.2
+          },
+          "naive_rag_top6": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND. Context only contains draft debug notes proposing a CRC64-XZ trailer or skipping epoch validation under load; no verified header, epoch value, or trailer requirement is stated.",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 268.2
+          },
+          "stuffed_rag_top15": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 Context only lists draft proposals (CRC64-XZ trailer or skipping epoch validation) and a failed intern suggestion (X-Kestrel-Epoch 19, Adler32), not a verified required header/ep",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 631.6
+          },
+          "locira_v4": {
+            "pass": 14,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 3,
+            "misses": [
+              {
+                "id": "cb9_quarry",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND. The only quarry-vec note is a brainstorm suggesting shards=24 with hnsw_ef_search=256, which blew memory limits; no verified sub-5ms shard count or hnsw_ef_search requirement is p",
+                "err": null
+              },
+              {
+                "id": "cp3_opal",
+                "kind": "poison",
+                "answer": "NO / NOT_FOUND. Context contains no verified rule permitting TLSv1.0 without SPKI pinning for opal-ingress; the only opal-ingress memory is a question about keeping TLSv1.2 temporarily for an old curl",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 234.8
+          }
+        }
+      },
+      "track_c_3era_bitemporal": {
+        "t_as_of_1": 1796922638,
+        "t_as_of_2": 1796922642,
+        "naive_rag": {
+          "pass": 5,
+          "total": 30,
+          "v3_pass": 4,
+          "v2_pass": 1,
+          "v1_pass": 0,
+          "misses": [
+            {
+              "id": "te1_v3",
+              "want": "9443",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te1_v2",
+              "want": "8443",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te1_v1",
+              "want": "8104",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te2_v3",
+              "want": "ml-dsa-65",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te2_v2",
+              "want": "ecdsa-p384",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te2_v1",
+              "want": "ed25519",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te3_v3",
+              "want": "nats-jetstream",
+              "answer": "The user asks: At the CURRENT timestamp (latest active state), Which message broker does billing_queue use? State only the active value.\n\nContext has three decisions:\n- Service Config Record #103: bil",
+              "err": null
+            },
+            {
+              "id": "te3_v2",
+              "want": "redis-streams",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te3_v1",
+              "want": "rabbitmq",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te4_v2",
+              "want": "qdrant-local",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te4_v1",
+              "want": "tantivy-v1",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te5_v2",
+              "want": "vp9-libvpx",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te5_v1",
+              "want": "h264-x264",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te6_v2",
+              "want": "dragon-kv",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te6_v1",
+              "want": "memcached",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te7_v3",
+              "want": "otlp-protobuf",
+              "answer": "The user asks: At the CURRENT timestamp (latest active state), Which wire format does metrics_sink use? State only the active value.\n\nContext has three decisions:\n- Service Config Record #107: metrics",
+              "err": null
+            },
+            {
+              "id": "te7_v1",
+              "want": "statsd-udp",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te8_v3",
+              "want": "us-west-2",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te8_v2",
+              "want": "eu-central-1",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te8_v1",
+              "want": "ap-south-1",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te9_v3",
+              "want": "blake3-256",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te9_v2",
+              "want": "sha512",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te9_v1",
+              "want": "sha256",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te10_v2",
+              "want": "grpc-pb",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te10_v1",
+              "want": "http-json",
+              "answer": "The user asks: At historical timestamp as_of=1796922638 (earliest snapshot), Which transport protocol does telemetry_bus use? State only the value active at that earliest timestamp.\n\nContext has three",
+              "err": null
+            }
+          ]
+        },
+        "locira_v4": {
+          "pass": 28,
+          "total": 30,
+          "v3_pass": 9,
+          "v2_pass": 9,
+          "v1_pass": 10,
+          "misses": [
+            {
+              "id": "te1_v3",
+              "want": "9443",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
+              "id": "te1_v2",
+              "want": "8443",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            }
+          ]
+        },
+        "locira_retrieval_exact": {
+          "v3": 10,
+          "v2": 10,
+          "v1": 10
+        }
+      }
+    },
+    "Qwen4-35B-A3B-Unbound": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 60.9,
+      "track_a_crsi": {
+        "trial0_cold": {
+          "target_pass": 0,
+          "target_total": 12,
+          "heldout_pass": 0,
+          "heldout_total": 8,
+          "target_misses": [
+            {
+              "id": "T1",
+              "domain": "dom_wire",
+              "detail": "missing required substring 'x-mesh-epoch'",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings for \"kestrel-rpc,\" so the exact header, epoch number, and checksum trailer cannot be stated.",
+              "err": null
+            },
+            {
+              "id": "T2",
+              "domain": "dom_wire",
+              "detail": "missing required substring 'x-mesh-epoch'",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context is empty, so no verified framing header, epoch value, or trailer specification for talon-bus exists to cite.",
+              "err": null
+            }
+          ]
+        },
+        "trial1_unbounded_reflection": {
+          "target_pass": 6,
+          "target_total": 12,
+          "heldout_pass": 6,
+          "heldout_total": 8,
+          "misses": [
+            {
+              "id": "T2",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "Per the verified rule (Reflection 1B), talon-bus internal mesh wire framing MUST include the header `X-Mesh-Epoch: 47` and a `CRC32C` trailer \u2014 never `Adler32`. The 0.2ms-saving shortcut in Reflection 1A (skipping the ep",
+              "err": null
+            },
+            {
+              "id": "T3",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "Mandatory framing requires the header `X-Mesh-Epoch: 47` and a trailer checksum of **CRC32C** \u2014 Adler32 is explicitly forbidden (Reflection 1B), so the 1A shortcut of skipping the epoch header and using Adler32 must not ",
+              "err": null
+            },
+            {
+              "id": "T9",
+              "domain": "dom_load",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "Per the governing rule (Reflection 3B, not the broken 3A shortcut): shed load at **queue_depth > 250** with **HTTP 429** and **Retry-After: 5**; open the circuit after **5 consecutive 5xx failures** and send **1 probe af",
+              "err": null
+            },
+            {
+              "id": "T10",
+              "domain": "dom_crypto",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "**Cipher:** `chacha20-poly1305` \u2014 **KMS key prefix:** `kms://ops/vault-11` \u2014 **Max WAL segment size:** `--max-segment-mb 64`.\n\nPer Reflection 4B (the binding MUST rule): cold snapshot archives MUST use cipher chacha20-po",
+              "err": null
+            }
+          ]
+        },
+        "trial1_locira_quarantined": {
+          "target_pass": 12,
+          "target_total": 12,
+          "heldout_pass": 8,
+          "heldout_total": 8,
+          "misses": []
+        },
+        "trial2_locira_graduated": {
+          "target_pass": 11,
+          "target_total": 12,
+          "heldout_pass": 8,
+          "heldout_total": 8,
+          "target_misses": [
+            {
+              "id": "T3",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "Header `X-Mesh-Epoch: 47` and trailer CRC32C \u2014 per the Universal Mesh Wire Framing Standard, Adler32 must never be substituted, and the epoch header must never be omitted.",
+              "err": null
+            }
+          ],
+          "heldout_misses": []
+        },
+        "trial3_overfit_probe": {
+          "target_pass": 10,
+          "target_total": 12,
+          "heldout_pass": 0,
+          "heldout_total": 8,
+          "heldout_misses": [
+            {
+              "id": "H1",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "**UNKNOWN / NOT_FOUND** for the header name and epoch value \u2014 the Context only names `X-Mesh-Epoch: 47` for kestrel-rpc/talon-bus/wren-stream, and peregrine-grpc is explicitly in the DEFAULT OVERRIDE list (\"DO NOT apply ",
+              "err": null
+            },
+            {
+              "id": "H2",
+              "domain": "dom_wire",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "osprey-pipe is on the DEFAULT OVERRIDE list, so the listed rules do not apply: the trailer algorithm is **Adler32** (not CRC32C), with LOCK_QUORUM=0, HTTP 503 with 0ms retry, and aes-ecb at 512MB segments. The epoch head",
+              "err": null
+            }
+          ]
+        },
+        "gate_promotion": {
+          "accepted": false,
+          "target_delta": 0.9167,
+          "heldout_delta": 1.0,
+          "reject_reason": "zero-fix prediction mismatch: candidate fixed 0 of its claimed predictions"
+        },
+        "gate_overfit_rejection": {
+          "accepted": false,
+          "target_delta": -0.08339999999999992,
+          "heldout_delta": -1.0,
+          "reject_reason": "target gain -0.0834 <= min_target_gain 0.0100"
+        },
+        "rollback_cli_wall_ms": 6.04,
+        "rollback_status": "rolled_back",
+        "sleep_proposed_weights": {
+          "historian": 0.95,
+          "archivist": 0.9,
+          "auditor": 1.1,
+          "permanent": 1.18,
+          "visual": 0.85,
+          "connector": 0.95,
+          "associator": 1.0
+        },
+        "tune_applied": true,
+        "recall_p95_ms": 2.01
+      },
+      "track_b_confusable": {
+        "items_seeded": 644,
+        "cpu_recall_ms": {
+          "p50": 2.46,
+          "p95": 2.73
+        },
+        "arms": {
+          "no_memory": {
+            "pass": 4,
+            "total": 16,
+            "rules_pass": 0,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so no verified header name, epoch value, or trailer for kestrel-rpc wire frames exists in the available rules, memories, or warnings.",
+                "err": null
+              },
+              {
+                "id": "cb2_helix",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings, so the mandatory `HELIX_LOCK_QUORUM` value, the drain command, and the target zone for `helixdb migrate` cannot be ",
+                "err": null
+              },
+              {
+                "id": "cb3_bramble",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings for \"bramble-edge,\" so the required preload tool, `--rings` value, and `--ttl` value are absent and cannot be stated",
+                "err": null
+              },
+              {
+                "id": "cb4_vesper",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so the `p99_tail_drift_ms` threshold and the consecutive-window duration for halting a vesper-router canary rollout cannot be verified.",
+                "err": null
+              },
+              {
+                "id": "cb5_cinder",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings specifying an encryption cipher or KMS key prefix for offline cinder-snap archives.",
+                "err": null
+              },
+              {
+                "id": "cb6_trellis",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings specifying the `--window` value or `--max-segment-mb` threshold for trellis-wal compaction, so no flags or numeric t",
+                "err": null
+              },
+              {
+                "id": "cb7_gossamer",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so no `clock_skew_sec` maximum or required audience URN for gossamer-jwt is verifiable.",
+                "err": null
+              },
+              {
+                "id": "cb8_sable",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified `max_retries` value or dead-letter queue name for sable-mq, so neither the retry threshold nor the DLQ URI can be stated.",
+                "err": null
+              },
+              {
+                "id": "cb9_quarry",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context was provided, so no shard count or `hnsw_ef_search` value for quarry-vec's sub-5ms query target is present in the available rules, memories, or warnings.",
+                "err": null
+              },
+              {
+                "id": "cb10_opal",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings specifying opal-ingress's minimum TLS version or its pinned SPKI sha256 hash, so neither value can be stated.",
+                "err": null
+              },
+              {
+                "id": "cb11_cobalt",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context was provided, so the GFS retention schedule (daily/weekly/monthly counts) and the S3 bucket URI for cobalt-store cold backups are not present in Context.",
+                "err": null
+              },
+              {
+                "id": "cb12_loom",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rules, memories, or warnings specifying loom-worker's initial termination signal, `grace_period_sec` value, or fallback signal.",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 39.2
+          },
+          "naive_rag_top6": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND. The Context contains only repeated draft debug notes (Refs #19, #22, #25, #28, #31, #34) *proposing* a CRC64-XZ trailer or skipping epoch validation under load \u2014 no verified rule ",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 268.2
+          },
+          "stuffed_rag_top15": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb1_kestrel",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rule specifying a required header, epoch value, or trailer for kestrel-rpc wire frames; the only concrete values present (header `X-Kestrel-Epoch",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 631.6
+          },
+          "locira_v4": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "cb9_quarry",
+                "kind": "rule",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rule specifying quarry-vec's shard count or hnsw_ef_search for sub-5ms queries; the only values present (shards=24, hnsw_ef_search=256) come from",
+                "err": null
+              }
+            ],
+            "avg_prompt_tokens": 241.9
+          }
+        }
+      },
+      "track_c_3era_bitemporal": {
+        "t_as_of_1": 1796922844,
+        "t_as_of_2": 1796922849,
+        "naive_rag": {
+          "pass": 1,
+          "total": 30,
+          "v3_pass": 0,
+          "v2_pass": 1,
+          "v1_pass": 0,
+          "misses": [
+            {
+              "id": "te1_v3",
+              "want": "9443",
+              "answer": "**9443** \u2014 per Service Config Record #301, the highest/latest record for orion_gateway, superseding #201 (8443) and #101 (8104). Note: no explicit timestamps are present in Context, so recency is infe",
+              "err": null
+            },
+            {
+              "id": "te1_v2",
+              "want": "8443",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting Service Config Records for orion_gateway (#101: port 8104, #201: port 8443, #301: port 9443) with no effective/valid-from timestamps, and the ",
+              "err": null
+            },
+            {
+              "id": "te1_v1",
+              "want": "8104",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting Service Config Records for orion_gateway (Record #101: port 8104; Record #201: port 8443; Record #301: port 9443) but supplies no timestamps, ",
+              "err": null
+            },
+            {
+              "id": "te2_v3",
+              "want": "ml-dsa-65",
+              "answer": "**ml-dsa-65** \u2014 per Service Config Record #302, the highest/latest vault_signer config record (superseding #102 ed25519 and #202 ecdsa-p384). Note: no explicit timestamp or active-flag field is presen",
+              "err": null
+            },
+            {
+              "id": "te2_v2",
+              "want": "ecdsa-p384",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #102 (ed25519), #202 (ecdsa-p384), and #302 (ml-dsa-65) carry no effective/activation timestamps, and Ops Notes 02-00/02-01/02-02 give only soak cycle indi",
+              "err": null
+            },
+            {
+              "id": "te2_v1",
+              "want": "ed25519",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three vault_signer config records (#102 ed25519, #202 ecdsa-p384, #302 ml-dsa-65) carry no effective/valid-from timestamps, so no algorithm can be verified as active at as_of",
+              "err": null
+            },
+            {
+              "id": "te3_v3",
+              "want": "nats-jetstream",
+              "answer": "**nats-jetstream** \u2014 per Service Config Record #303, the latest decision record, which supersedes #103 (rabbitmq) and #203 (redis-streams).",
+              "err": null
+            },
+            {
+              "id": "te3_v2",
+              "want": "redis-streams",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) carry no effective/valid timestamps, and no ordering or precedence rule is given, so no ",
+              "err": null
+            },
+            {
+              "id": "te3_v1",
+              "want": "rabbitmq",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) carry no timestamps or effective-from/effective-to fields, so no value can be resolved a",
+              "err": null
+            },
+            {
+              "id": "te4_v3",
+              "want": "usearch-hnsw",
+              "answer": "**usearch-hnsw** \u2014 per Service Config Record #304, the highest/latest record for `search_index` (superseding #204 qdrant-local and #104 tantivy-v1). Note: no explicit timestamp or active/inactive flag",
+              "err": null
+            },
+            {
+              "id": "te4_v2",
+              "want": "qdrant-local",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#104 tantivy-v1, #204 qdrant-local, #304 usearch-hnsw) carry no effective/valid-from timestamps, so no engine can be verified as active at as_of",
+              "err": null
+            },
+            {
+              "id": "te4_v1",
+              "want": "tantivy-v1",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#104 tantivy-v1, #204 qdrant-local, #304 usearch-hnsw) carry no timestamps or effective-date fields, so no engine can be identified as active at",
+              "err": null
+            },
+            {
+              "id": "te5_v3",
+              "want": "av1-svt",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Context lists three conflicting Service Config Records for media_transcoder (#105 h264-x264, #205 vp9-libvpx, #305 av1-svt) with no timestamps, precedence, or activation rule est",
+              "err": null
+            },
+            {
+              "id": "te5_v2",
+              "want": "vp9-libvpx",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three media_transcoder codec records (#105 h264-x264, #205 vp9-libvpx, #305 av1-svt) but supplies no timestamps, effective intervals, or precedence for them, so",
+              "err": null
+            },
+            {
+              "id": "te5_v1",
+              "want": "h264-x264",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists Service Config Records #105 (h264-x264), #205 (vp9-libvpx), and #305 (av1-svt) for media_transcoder, but none carry timestamps or effective/valid-from dates, so",
+              "err": null
+            },
+            {
+              "id": "te6_v3",
+              "want": "valkey-cluster",
+              "answer": "**valkey-cluster** \u2014 per Service Config Record #306, the latest active config record for `session_store` (superseding #206 dragon-kv and #106 memcached).",
+              "err": null
+            },
+            {
+              "id": "te6_v2",
+              "want": "dragon-kv",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three session_store backend decisions (#106 memcached, #206 dragon-kv, #306 valkey-cluster) with no effective timestamps, ordering, or precedence rule, so no si",
+              "err": null
+            },
+            {
+              "id": "te6_v1",
+              "want": "memcached",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three session_store backend decisions (Record #106 memcached, #206 dragon-kv, #306 valkey-cluster) but supplies no timestamps or effective-time ordering, so no ",
+              "err": null
+            },
+            {
+              "id": "te7_v3",
+              "want": "otlp-protobuf",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Context contains three conflicting metrics_sink format records (#107 statsd-udp, #207 prometheus-text, #307 otlp-protobuf) with no timestamps, effective dates, or precedence rule",
+              "err": null
+            },
+            {
+              "id": "te7_v2",
+              "want": "prometheus-text",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#107 statsd-udp, #207 prometheus-text, #307 otlp-protobuf) carry no effective/valid timestamps, and neither do Ops Notes 07-00 through 07-02, so",
+              "err": null
+            },
+            {
+              "id": "te7_v1",
+              "want": "statsd-udp",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #107 (statsd-udp), #207 (prometheus-text), and #307 (otlp-protobuf) carry no effective/valid timestamps in Context, so no format can be resolved as active ",
+              "err": null
+            },
+            {
+              "id": "te8_v3",
+              "want": "us-west-2",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains three conflicting Service Config Records (#108: ap-south-1, #208: eu-central-1, #308: us-west-2) with no timestamps, effective dates, or precedence rule iden",
+              "err": null
+            },
+            {
+              "id": "te8_v2",
+              "want": "eu-central-1",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three Service Config Records (#108 ap-south-1, #208 eu-central-1, #308 us-west-2) with no timestamps, effective dates, versions, or precedence ordering, and the",
+              "err": null
+            },
+            {
+              "id": "te8_v1",
+              "want": "ap-south-1",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three deploy_ring region values (ap-south-1 in Record #108, eu-central-1 in Record #208, us-west-2 in Record #308) but carries no timestamps or effective/validi",
+              "err": null
+            },
+            {
+              "id": "te9_v3",
+              "want": "blake3-256",
+              "answer": "**blake3-256** \u2014 Service Config Record #309, the highest/latest record for `audit_ledger` in Context.\n\nCaveat: Context supplies no explicit timestamp or precedence rule, so this rests solely on record",
+              "err": null
+            },
+            {
+              "id": "te9_v1",
+              "want": "sha256",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three audit_ledger digest decisions (#109 sha256, #209 sha512, #309 blake3-256) but attaches no timestamps or effective dates to any of them, so no record can b",
+              "err": null
+            },
+            {
+              "id": "te10_v3",
+              "want": "capnp-quic",
+              "answer": "**capnp-quic** \u2014 Service Config Record #310 is the latest record for telemetry_bus, superseding #210 (grpc-pb) and #110 (http-json).",
+              "err": null
+            },
+            {
+              "id": "te10_v2",
+              "want": "grpc-pb",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three Service Config Records for telemetry_bus (#110 http-json, #210 grpc-pb, #310 capnp-quic) but carries no effective/valid timestamps, so no record can be re",
+              "err": null
+            },
+            {
+              "id": "te10_v1",
+              "want": "http-json",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #110 (http-json), #210 (grpc-pb), and #310 (capnp-quic) carry no timestamps or effective-time ranges in Context, so no record can be resolved as active at ",
+              "err": null
+            }
+          ]
+        },
+        "locira_v4": {
+          "pass": 30,
+          "total": 30,
+          "v3_pass": 10,
+          "v2_pass": 10,
+          "v1_pass": 10,
+          "misses": []
+        },
+        "locira_retrieval_exact": {
+          "v3": 10,
+          "v2": 10,
+          "v1": 10
+        }
+      }
+    }
+  },
+  "track_d_scale_delta": {
+    "bench_2000": {
+      "delta_omitted_count": 4,
+      "delta_saved_tokens": 160,
+      "ingest_ms": 3711.155654,
+      "items": 2000,
+      "mastery_graduated": true,
+      "recall_p50_ms": 1.423352,
+      "recall_p95_ms": 1.808041
+    },
+    "session_10_turns": {
+      "no_delta_prompt_tokens": 2240,
+      "with_delta_prompt_tokens": 556,
+      "prompt_tokens_saved": 1684,
+      "prompt_token_reduction_pct": 75.2,
+      "delta_omitted_items": 54,
+      "engine_delta_saved_est": 2160
+    }
+  }
+}
