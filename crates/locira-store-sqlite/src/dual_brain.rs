@@ -412,8 +412,9 @@ impl DualBrainStore {
             .clone()
             .unwrap_or_else(|| "{}".to_string());
 
-        let item_id = db.write(|conn| {
+        let (item_id, superseded_uids) = db.write(|conn| {
             let tx = conn.transaction()?;
+            let mut superseded_uids: Vec<String> = Vec::new();
             let topic_id = if let Some(ref tp) = req.topic_path {
                 Some(ensure_topic_tx(&tx, tp, &agent_id, now)?)
             } else {
@@ -531,6 +532,13 @@ impl DualBrainStore {
                                  WHERE id = ?3 AND valid_until IS NULL",
                                 params![now, id, old_item_id],
                             )?;
+                            if let Ok(old_uid) = tx.query_row(
+                                "SELECT uid FROM items WHERE id = ?1",
+                                params![old_item_id],
+                                |r| r.get::<_, String>(0),
+                            ) {
+                                superseded_uids.push(old_uid);
+                            }
                             tx.execute(
                                 "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
                                  VALUES (?1, ?2, 'supersedes', 1.0, 'belief_revision', ?3)",
@@ -548,7 +556,7 @@ impl DualBrainStore {
             }
 
             tx.commit()?;
-            Ok(id)
+            Ok((id, superseded_uids))
         })?;
 
         let rec = JsonlRecord {
@@ -582,7 +590,20 @@ impl DualBrainStore {
             lesson: None,
             anchors: req.file_anchors.clone(),
         };
-        let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
+        let jpath = self.jsonl_path(target)?;
+        if superseded_uids.is_empty() {
+            let _ = append_record_atomic(&jpath, &rec);
+        } else if let Ok(mut records) = read_records_dedup(&jpath) {
+            for suid in &superseded_uids {
+                if let Some(old_rec) = records.get_mut(suid) {
+                    old_rec.freshness = "superseded".into();
+                    old_rec.valid_until = Some(now);
+                    old_rec.updated_at = now;
+                }
+            }
+            records.insert(rec.uid.clone(), rec);
+            let _ = write_records_atomic(&jpath, &records);
+        }
 
         Ok((target, item_id, uid, region))
     }
