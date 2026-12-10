@@ -20,10 +20,26 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+def _resolve_default_bin() -> str:
+    env_bin = os.environ.get("LOCIRA_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    in_path = shutil.which("locira")
+    if in_path:
+        return in_path
+    repo_bin = Path(__file__).resolve().parents[3] / "target" / "release" / "locira"
+    if repo_bin.exists():
+        return str(repo_bin)
+    local_bin = Path.home() / ".local" / "bin" / "locira"
+    if local_bin.exists():
+        return str(local_bin)
+    return "locira"
+
+
 PROVIDER_NAME = "locira"
 RECALL_GLYPH = "\U0001F9E0"
-DEFAULT_BIN = "/home/ai/Projects/Context engine/target/release/locira"
-DEFAULT_LOCIRA_HOME = "/home/ai/.locira"
+DEFAULT_BIN = _resolve_default_bin()
+DEFAULT_LOCIRA_HOME = os.environ.get("LOCIRA_HOME") or str(Path.home() / ".locira")
 RECALL_BUDGET_TOKENS = 1400
 MAX_ITEM_CHARS = 600
 _THREAD_DRAIN_S = 5.0

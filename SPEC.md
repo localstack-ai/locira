@@ -571,7 +571,7 @@ Zero-LLM deterministic classifier (regex + structural cues + optional image pres
     { "id": 301, "brain_region": "occipital", "kind": "image", "file_path": ".locira/assets/arch.png", "thumb_url": "/v1/viewer/media/301?thumb=1", "ocr_excerpt": "WS /v1/recall/stream" }
   ],
   "cross_project_refs": [
-    { "project_uid": "proj_univ_01", "name": "UniverseViewer", "root_path": "/home/ai/Projects/UniverseViewer" }
+    { "project_uid": "proj_univ_01", "name": "UniverseViewer", "root_path": "~/Projects/UniverseViewer" }
   ],
   "delta_omitted_ids": [101, 102]
 }
@@ -617,7 +617,7 @@ Ingestion uses a **Two-Phase Non-Blocking Pipeline** so user/agent workflows nev
 
 ## 9. 3D Living Brain Visualizer & Live Tuning GUI (`UniverseViewer` Adaptation)
 
-Locira embeds and adapts `/home/ai/Projects/UniverseViewer` inside `locira-server` via `rust-embed` + `axum` (zero build step, zero Node.js).
+Locira embeds and adapts the 3D `UniverseViewer` frontend inside `locira-server` via `rust-embed` + `axum` (zero build step, zero Node.js).
 
 ### 9.1 `UniverseViewer` File Reuse & Adaptation Map
 - **Reused Directly (~80%):** `vendor/three.min.js` (WebGL2), `js/vr-quest.js` (Meta Quest WebXR), `css/universe-hud.css` (glassmorphic HUD), `#popMedia` (inline image/audio/video players), `#settingsMenu`, search/filter UX, and base glow shaders (`js/shaders.js`).
@@ -831,7 +831,7 @@ Evaluates a small/local LLM (e.g., 7B–8B model) across repeated multi-step tas
    - *Deliverables:* Cargo workspace (`locira-core`, `locira-store-sqlite`, `locira-infer-onnx`, `locira-mcp`, `locira-cli`); SQLite WAL + RO pool + PRAGMAs; `~/.locira/permanent/` + `<project>/.locira/` bidirectional JSONL sync; deterministic `brain_region` mapping; Mastery Gate (`candidate`→`probationary`→`graduated`→`quarantined` + `evidence_log`); lightweight `file_anchors`; secret scrubber; Intent Router + 6 text Interns (`permanent`, `archivist`, `associator`, `connector`, `historian`, `auditor`) + Lead Researcher + INT8 ONNX embedder/reranker; CLI + stdio MCP.
    - *Exit Criteria:* `locira recall` passes p95 `< 80 ms` at 10k text items; Mastery Gate promotes after `3` wins across `2` sessions into `permanent.jsonl` and blocks on `1–2` wins; secret scrubber passes unit test suite.
 2. **Phase 2 — All-Media CPU Pipeline & 3D Living Brain Visualizer / Tuner**
-   - *Deliverables:* `locira-media` (Two-phase Image MobileCLIP/PP-OCRv4/pHash, VAD+Whisper Audio, I-frame Video, Docs) + `Visual` Intern; `locira-server` (`axum` + `rust-embed` adapting `/home/ai/Projects/UniverseViewer` into `brain-atlas.js` + `synapse-fx.js` with `InstancedMesh` + GLSL pulse shaders); `/v1/viewer/*`, `/v1/viewer/regions`, `/v1/telemetry/event`, `WS /v1/recall/stream` + scrubber + Sleep Migration animation + Quest VR.
+   - *Deliverables:* `locira-media` (Two-phase Image MobileCLIP/PP-OCRv4/pHash, VAD+Whisper Audio, I-frame Video, Docs) + `Visual` Intern; `locira-server` (`axum` + `rust-embed` adapting the 3D `UniverseViewer` UI into `brain-atlas.js` + `synapse-fx.js` with `InstancedMesh` + GLSL pulse shaders); `/v1/viewer/*`, `/v1/viewer/regions`, `/v1/telemetry/event`, `WS /v1/recall/stream` + scrubber + Sleep Migration animation + Quest VR.
    - *Exit Criteria:* 60 FPS WebGL2 rendering at 10k nodes; stdio `locira mcp` calls trigger live 4-phase firing waves in the open browser; `locira sleep` animates `hippocampus`→`basal_ganglia` graduation.
 3. **Phase 3 — Cross-Project Summoner, Compression, Self-Tuning & Benchmarks**
    - *Deliverables:* Round-2 Cross-Project Summoner (`<= 2` projects, `40 ms` cap); L0–L3 greedy packer + Session Delta Streaming; Sleep coordinate-ascent Self-Tuning + A/B GUI panel; 1-bit `vec_text_bin` shortlist (`> 50k` items); `.ctxpack` export/import; `locira bench --learning-curve`.

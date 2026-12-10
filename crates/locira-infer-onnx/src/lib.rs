@@ -375,12 +375,12 @@ impl OnnxRerankEngine {
         if docs.is_empty() {
             return Ok(Vec::new());
         }
-        // Expand long documents (> 700 chars) into focused 700-char sliding windows (stride 520)
-        // and take MaxP across windows so isolated turns inside mixed chunks score cleanly at full confidence.
+        // Expand long documents (> 760 chars) into focused 760-char sliding windows (stride 620)
+        // and take MaxP across windows so isolated turns inside mixed chunks score cleanly with minimal passes.
         let mut windows: Vec<(usize, &str)> = Vec::with_capacity(docs.len());
         for (orig_idx, &doc) in docs.iter().enumerate() {
-            if doc.chars().count() > 700 {
-                for slice in split_windows(doc, 700, 520, 5) {
+            if doc.chars().count() > 760 {
+                for slice in split_windows(doc, 760, 620, 4) {
                     windows.push((orig_idx, slice));
                 }
             } else {

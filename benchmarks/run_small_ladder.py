@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,7 +21,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
-LLAMA_SERVER = "/home/ai/Projects/ModelGateway/llamacpp/llama-server"
+MODELS_BASE = Path(os.environ.get("LOCIRA_GGUF_DIR", "./models"))
+LLAMA_SERVER = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server") or "llama-server"
 PORT = 8911
 ENDPOINT = f"http://127.0.0.1:{PORT}/v1"
 
@@ -29,25 +31,25 @@ MODELS = [
         "slug": "qwen35_0_8b",
         "alias": "Qwen3.5-0.8B-Q4_K_M",
         "size": "0.8B Q4_K_M (508 MB, 2026)",
-        "gguf": "/home/ai/models/small-bench-2026/Qwen3.5-0.8B-Q4_K_M.gguf",
+        "gguf": str(MODELS_BASE / "small-bench-2026/Qwen3.5-0.8B-Q4_K_M.gguf"),
     },
     {
         "slug": "qwen35_2b",
         "alias": "Qwen3.5-2B-Q4_K_M",
         "size": "2B Q4_K_M (1.2 GB, 2026)",
-        "gguf": "/home/ai/models/small-bench-2026/Qwen3.5-2B-Q4_K_M.gguf",
+        "gguf": str(MODELS_BASE / "small-bench-2026/Qwen3.5-2B-Q4_K_M.gguf"),
     },
     {
         "slug": "gemma4_e2b",
         "alias": "Gemma-4-E2B-it-Q4_K_M",
         "size": "Edge 2B Q4_K_M (2.9 GB, 2026)",
-        "gguf": "/home/ai/models/small-bench-2026/gemma-4-E2B-it-Q4_K_M.gguf",
+        "gguf": str(MODELS_BASE / "small-bench-2026/gemma-4-E2B-it-Q4_K_M.gguf"),
     },
     {
         "slug": "granite_4_2_3b",
         "alias": "Granite-4.2-3B-Q4_K_M",
         "size": "3B Q4_K_M (2.1 GB, 2026)",
-        "gguf": "/home/ai/models/granite-4.2-3b-gguf/granite-4.2-3b-q4_k_m.gguf",
+        "gguf": str(MODELS_BASE / "granite-4.2-3b-gguf/granite-4.2-3b-q4_k_m.gguf"),
     },
 ]
 

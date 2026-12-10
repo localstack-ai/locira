@@ -94,17 +94,18 @@ Across all 36 executable checks, Naive Flat RAG collapsed to `11/36 (30.6%)`, wh
 ---
 
 ### 5. Official Unmodified Public Third-Party Benchmarks (`LoCoMo` & `LongMemEval-S`, `Qwen4-35B-A3B-Unbound`)
-Running official unmodified questions from [`snap-research/locomo`](https://github.com/snap-research/locomo) (`N=97` across all 5 categories) and [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (`N=60` across all 6 categories) now includes **real in-process local CPU ONNX inference** (`BAAI/bge-small-en-v1.5-int8` 384d embeddings + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` MaxP sliding-window reranking, `ort` + pure-Rust `tokenizers`), with Stage-1 channel diversity guaranteeing both exact BM25 and neural vector candidates reach Stage-2:
+Running official unmodified questions across the **complete** [`snap-research/locomo`](https://github.com/snap-research/locomo) dataset (`N=1,986` questions across all 10 conversations and 5 categories) and the **complete** [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) dataset (`N=500` tasks across all 6 categories) includes **real in-process local CPU ONNX inference** (`BAAI/bge-small-en-v1.5-int8` 384d embeddings + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` MaxP sliding-window reranking, `ort` + pure-Rust `tokenizers`), Stage-1 channel diversity, and neural hard-noise pruning:
 
 | Public Benchmark | Arm | Judge Accuracy | Avg Token-F1 | Host CPU Recall | Highlights / Honest Gaps |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`LoCoMo` (`N=97`)** | No Memory | `20/97 (20.6%)` | `0.206` | - | `20/20` Adversarial abstention, `0/77` recall |
-| **`LoCoMo` (`N=97`)** | Naive Flat RAG (top-6) | `58/97 (59.8%)` | `0.279` | - | `20.0%` Single-Hop, `23.1%` Open-Domain, `75.0%` Multi-Hop |
-| **`LoCoMo` (`N=97`)** | Locira v4.0 *(Lexical CPU reference)* | `37/97 (38.1%)` | `0.144` | `p50=2.51 ms / p95=2.84 ms` | Zero external model downloads |
-| **`LoCoMo` (`N=97`)** | **Locira v4.0 (Neural ONNX CPU)** | **`65/97 (67.0%)`** | `0.254` | `p50=47.62 ms / p95=60.46 ms` | **`+7.2 pp` over Naive RAG**: Single-Hop **`35.0%`**, Temporal **`85.0%`**, Open-Domain **`46.2%`** (2x Naive), Multi-Hop **`87.5%`** (Adversarial `70%` vs Naive `90%`) |
-| **`LongMemEval-S` (`N=60`)** | Locira v4.0 *(Lexical CPU reference)* | `34/60 (56.7%)` | `0.134` | `p50=3.10 ms / p95=4.02 ms` | Zero external model downloads |
-| **`LongMemEval-S` (`N=60`)** | Naive Flat RAG (top-6) | `44/60 (73.3%)` | `0.126` | - | `80%` knowledge-update, `30%` multi-session, `80%` temporal |
-| **`LongMemEval-S` (`N=60`)** | **Locira v4.0 (Neural ONNX CPU)** | **`46/60 (76.7%)`** | `0.122` | `p50=268.36 ms / p95=357.88 ms` | **`+3.4 pp` over Naive RAG**: **`10/10 (100%)`** `knowledge-update`, **`40%` vs `30%`** `multi-session`, `90%` single-user/assistant, `70%` preference/temporal |
+| **`LoCoMo` (`N=1,986` Full)** | No Memory | `446/1986 (22.5%)` | `0.225` | - | `446/446 (100.0%)` Adversarial abstention, `0.0%` recall |
+| **`LoCoMo` (`N=1,986` Full)** | Naive Flat RAG (top-6) | `1205/1986 (60.7%)` | `0.294` | - | `21.6%` Single-Hop, `57.3%` Temporal, `25.0%` Open-Domain, `65.8%` Multi-Hop, `85.9%` Adversarial |
+| **`LoCoMo` (`N=1,986` Full)** | **Locira v4.0 (Neural ONNX CPU)** | **`1420/1986 (71.5%)`** | `0.299` | `p50=36.46 ms / p95=46.66 ms` | **`+10.8 pp` over Naive RAG**: Single-Hop **`36.9%`** (`+15.3`), Temporal **`73.8%`** (`+16.5`), Open-Domain **`34.4%`** (`+9.4`), Multi-Hop **`81.1%`** (`+15.3`), Adversarial **`81.6%`** |
+| **`LoCoMo` (`N=97` Slice)** | Locira v4.0 *(Lexical CPU ref)* | `37/97 (38.1%)` | `0.144` | `p50=2.51 ms / p95=2.84 ms` | Zero external model downloads |
+| **`LongMemEval-S` (`N=500` Full)** | Naive Flat RAG (top-6) | `330/500 (66.0%)` | `0.153` | - | `88.6%` s-user, `78.6%` s-asst, `66.7%` pref, `45.1%` multi-session, `56.4%` temporal, `88.5%` update |
+| **`LongMemEval-S` (`N=500` Full)** | **Locira v4.0 (Neural ONNX CPU)** | **`382/500 (76.4%)`** | `0.159` | `p50=223.60 ms / p95=280.85 ms` | **`+10.4 pp` over Naive RAG** (ties or wins all 6): `94.3%` s-user, `78.6%` s-asst, `76.7%` pref, **`64.7%` multi-session** (`+19.6 pp`), **`70.7%` temporal** (`+14.3 pp`), `88.5%` update |
+| **`LongMemEval-S` (`N=60` Slice)** | Locira v4.0 *(Lexical CPU ref)* | `34/60 (56.7%)` | `0.134` | `p50=3.10 ms / p95=4.02 ms` | Zero external model downloads |
+| **`LongMemEval-S multi-session` (`N=30` A/B)** | Naive RAG / Before Sleep / **+ `locira sleep`** | `16.7%` / `36.7%` / **`46.7%` (`14/30`)** | `0.052` / `0.060` / `0.064` | `217.56 ms -> 130.32 ms p50` | `3,610` atomic facts extracted (`+10.0 pp` vs before sleep, `+30.0 pp` vs Naive RAG, `-40%` CPU recall latency) |
 
 To enable Neural ONNX CPU locally:
 ```bash
@@ -116,7 +117,7 @@ locira models pull --role text_embed && locira models pull --role reranker
 ## Honest Architectural Boundaries & When NOT to Pick Locira
 
 - **Sub-1B (`0.8B`) Negative-Example Priming & `--small-model`:** Injecting verbatim `DO NOT DO` broken code snippets degraded `Qwen3.5-0.8B` code synthesis (`6/10` vs `9/10` Naive RAG). Adding Locira's **`--small-model` (`small_model_safe: true`)** mode strips `anti_pattern`, redacts warning bodies, and caps episode clutter (`6/10 -> 7/10` on `0.8B`; `4/6` adapt, `3/4` held-out). At `>= 2B`, `Qwen3.5-2B` and `Granite-4.2-3B` both scored `10/10`.
-- **Adversarial Abstention Tradeoff on Neural Vectors:** Dense neural retrieval surfaces topically similar conversations even for false-premise adversarial questions (`70%` LoCoMo Cat-5 vs `90%` strict TF-IDF). Pair `--small-model` or higher `min_rerank_score` thresholds if strict abstention matters more than fuzzy recall.
+- **Adversarial Abstention Tradeoff on Neural Vectors:** Even with Stage-2 neural hard-noise pruning raising Cat-5 false-premise abstention to `81.6%` (`364/446`), dense semantic vectors still retrieve more topically adjacent context than strict TF-IDF (`85.9%`). Pair `--small-model` or stricter relevance cutoffs when false-premise rejection outweighs fuzzy recall.
 - **10-line static style guide:** If you only need a short static repo instruction file, a plain checked-in `CLAUDE.md` is simpler.
 - **Full-document book/PDF retrieval:** Pair Locira with a dedicated document/page index when querying massive prose books rather than operational memories, lessons, timelines, and decisions.
 

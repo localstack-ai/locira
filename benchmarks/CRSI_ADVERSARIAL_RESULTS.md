@@ -1,7 +1,7 @@
 # Locira v4.0 Closed-Loop Self-Improvement & Adversarial Stress-Test Results
 
 - **Generated:** `2026-12-10T18:08:24Z`
-- **Binary:** `/home/ai/Projects/Context engine/target/release/locira`
+- **Binary:** `target/release/locira`
 - **Models Tested Sequentially:** `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound`
 
 ## 1. Closed-Loop Self-Improvement on Frozen Weights (Track A: Target 12 + Unseen Held-Out 8)

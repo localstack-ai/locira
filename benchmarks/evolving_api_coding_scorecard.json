@@ -1,6 +1,6 @@
 {
   "timestamp_utc": "2026-12-10T18:57:51Z",
-  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "binary": "target/release/locira",
   "models": {
     "Granite-4.2-3B-Q4_K_M": {
       "status": "completed",

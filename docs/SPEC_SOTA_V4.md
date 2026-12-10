@@ -39,7 +39,7 @@ In *Self-Improvement Memory Enables Continual Recursive Self-Improvement* (Yu et
 
 ### 0.2 Why Locira's Own Sample Run (`tests/learning_scorecard.json`) Doesn't Improve Everything Yet
 
-Inspecting Locira's saved sample output ([tests/learning_scorecard.json](file:///home/ai/Projects/Context%20engine/tests/learning_scorecard.json)) alongside `crates/locira-infer-onnx/src/lib.rs` and `tests/eval_small_model_learning.py` reveals four local bottlenecks:
+Inspecting Locira's saved sample output ([`tests/learning_scorecard.json`](../tests/learning_scorecard.json)) alongside `crates/locira-infer-onnx/src/lib.rs` and `tests/eval_small_model_learning.py` reveals four local bottlenecks:
 
 1. **Lexical Hash Embeddings & Context Dilution (`crates/locira-infer-onnx/src/lib.rs`):**
    - `CpuInferenceProvider` currently uses deterministic FNV-1a unigram/bigram/trigram projection (`embed_text_384`) and word/bigram overlap (`cross_score_cpu`), with real ONNX sessions not yet wired (`ready: false` in `manifest.json`).

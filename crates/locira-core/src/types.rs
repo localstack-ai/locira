@@ -1426,6 +1426,8 @@ pub struct SleepReport {
     #[serde(default)]
     pub llm_lessons_extracted: usize,
     #[serde(default)]
+    pub llm_facts_extracted: usize,
+    #[serde(default)]
     pub sleep_provider: String,
     #[serde(default)]
     pub sleep_model: String,

@@ -53,6 +53,18 @@ pub struct SleepExtractedLesson {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SleepExtractedFact {
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub source_item_id: Option<i64>,
+    #[serde(default)]
+    pub topic_path: Option<String>,
+    #[serde(default)]
+    pub event_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SleepLlmBatchOutput {
     #[serde(default)]
     pub items: Vec<SleepItemDecision>,
@@ -60,6 +72,8 @@ pub struct SleepLlmBatchOutput {
     pub edges: Vec<SleepEdgeProposal>,
     #[serde(default)]
     pub lessons: Vec<SleepExtractedLesson>,
+    #[serde(default)]
+    pub facts: Vec<SleepExtractedFact>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,9 +141,18 @@ Respond with ONE valid JSON object ONLY (no prose outside JSON) matching this sc
       "topic_path": "workflows/general",
       "scope": "universal"
     }
+  ],
+  "facts": [
+    {
+      "source_item_id": 123,
+      "title": "Concise entity/event headline (<= 70 chars)",
+      "content": "One self-contained dated atomic user fact, preference, count, or status change extracted from the episode (include dates/entities).",
+      "topic_path": "user/events",
+      "event_date": "2023-02-15"
+    }
   ]
 }
-Keep `lessons` empty unless a clear repeatable procedural pattern appears."#;
+Keep `lessons` empty unless a clear repeatable procedural pattern appears. Extract concise atomic `facts` only when memories contain concrete personal facts, purchases, activities, counts, preferences, or status updates."#;
 
 fn build_client(timeout_secs: u64) -> Result<Client> {
     Client::builder()
@@ -421,6 +444,8 @@ async fn send_chat_prompt(
             });
             if json_mode && cfg.provider == "openai" {
                 body["response_format"] = json!({ "type": "json_object" });
+            } else if matches!(cfg.provider.as_str(), "switchyard" | "openai_compatible") {
+                body["chat_template_kwargs"] = json!({ "enable_thinking": false });
             }
             let mut req = client
                 .post(&url)
@@ -488,7 +513,7 @@ pub async fn consolidate_batch(
         items.len(),
         serde_json::to_string_pretty(items)?
     );
-    let raw = send_chat_prompt(cfg, SLEEP_SYSTEM_PROMPT, &user_prompt, 1400, true).await?;
+    let raw = send_chat_prompt(cfg, SLEEP_SYSTEM_PROMPT, &user_prompt, 4096, true).await?;
     let json_slice = extract_json_object(&raw)
         .ok_or_else(|| anyhow!("Sleep model output did not contain a JSON object"))?;
     let parsed: SleepLlmBatchOutput = serde_json::from_str(json_slice)
@@ -954,5 +979,43 @@ Let me reason about JSON: {"fake": true}
         handle.await.unwrap();
         assert_eq!(out.items[0].kind.as_deref(), Some("warning"));
         assert_eq!(out.items[0].brain_region.as_deref(), Some("amygdala"));
+    }
+
+    #[tokio::test]
+    async fn sleep_llm_parses_extracted_atomic_facts() {
+        let resp = json!({
+            "choices": [{
+                "message": {
+                    "content": r#"{"items":[],"edges":[],"lessons":[],"facts":[{"source_item_id":7,"title":"Zara boots exchange pending pickup","content":"Exchanged replacement boots at Zara; waiting for pickup.","topic_path":"shopping/clothing","event_date":"2023-02-15"}]}"#
+                }
+            }]
+        })
+        .to_string();
+
+        let (base, handle) = spawn_mock_json_server("/v1/chat/completions", None, resp).await;
+        let cfg = SleepSection {
+            provider: "openai_compatible".into(),
+            model: "Qwen4-35B-A3B-Unbound".into(),
+            api_base: base,
+            ..Default::default()
+        };
+        let out = consolidate_batch(
+            &cfg,
+            &[SleepItemInput {
+                id: 7,
+                store: "project".into(),
+                kind: "episode".into(),
+                brain_region: "hippocampus".into(),
+                title: "Session 31".into(),
+                content: "Still need to pick up my replacement Zara boots from 2/15.".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
+        handle.await.unwrap();
+        assert_eq!(out.facts.len(), 1);
+        assert_eq!(out.facts[0].source_item_id, Some(7));
+        assert_eq!(out.facts[0].event_date.as_deref(), Some("2023-02-15"));
     }
 }

@@ -901,7 +901,11 @@ async fn main() -> Result<()> {
         Commands::Sleep => {
             let root = find_project_root(cli.project.as_deref());
             let store = DualBrainStore::open(&home, root.as_deref())?;
-            let (rep, _, _) = store.run_sleep_consolidation_async().await?;
+            let cfg = store.config.read().clone();
+            let infer = CpuInferenceProvider::with_config(&home, cfg.inference.clone());
+            let (rep, _, _) = store
+                .run_sleep_consolidation_with_infer(Some(&infer))
+                .await?;
             if rep.items_reclassified > 0
                 || rep.lessons_graduated > 0
                 || rep.duplicates_merged > 0
@@ -921,7 +925,7 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
                 println!(
-                    "Sleep complete ({}/{}): reclassified={}, links_created={}, dupes={}, graduated={}, llm_items={}, llm_lessons={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    "Sleep complete ({}/{}): reclassified={}, links_created={}, dupes={}, graduated={}, llm_items={}, llm_lessons={}, llm_facts={}, anchors_checked={}, anchors_changed={}, pruned={}",
                     rep.sleep_provider,
                     rep.sleep_model,
                     rep.items_reclassified,
@@ -930,6 +934,7 @@ async fn main() -> Result<()> {
                     rep.lessons_graduated,
                     rep.llm_items_processed,
                     rep.llm_lessons_extracted,
+                    rep.llm_facts_extracted,
                     rep.anchors_checked,
                     rep.anchors_changed,
                     rep.items_pruned

@@ -14,6 +14,7 @@ AND LLM-as-a-Judge binary accuracy alongside host CPU recall latency (`p50`/`p95
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
@@ -203,6 +204,12 @@ class LociraWarmClient:
         ms = (time.perf_counter() - t0) * 1000.0
         return res, ms
 
+    def patch_settings(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        return http_json(f"{self.base_url}/v1/settings", patch, timeout=30)
+
+    def sleep(self) -> Dict[str, Any]:
+        return http_json(f"{self.base_url}/v1/sleep", {}, timeout=300)
+
     def close(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
@@ -220,15 +227,16 @@ def tokenize(text: str) -> List[str]:
 class NaiveFlatRag:
     def __init__(self) -> None:
         self.docs: List[str] = []
+        self._dirty: bool = True
+        self._df: Dict[str, int] = {}
+        self._doc_tfs: List[Dict[str, int]] = []
+        self._norms: List[float] = []
 
     def add(self, text: str) -> None:
         self.docs.append(text)
+        self._dirty = True
 
-    def search(self, query: str, top_k: int = 6) -> str:
-        if not self.docs:
-            return "(no retrieved context)"
-        q_toks = tokenize(query)
-        n_docs = len(self.docs)
+    def _rebuild_index(self) -> None:
         df: Dict[str, int] = {}
         doc_tfs: List[Dict[str, int]] = []
         for d in self.docs:
@@ -238,18 +246,39 @@ class NaiveFlatRag:
             doc_tfs.append(counts)
             for tok in counts:
                 df[tok] = df.get(tok, 0) + 1
-        q_set = set(q_toks)
-        scored: List[Tuple[float, str]] = []
-        for d, tf in zip(self.docs, doc_tfs):
-            dot = 0.0
+        n_docs = len(self.docs)
+        norms: List[float] = []
+        for tf in doc_tfs:
             norm_d = 0.0
             for tok, cnt in tf.items():
                 idf = math.log((n_docs + 1.0) / (df.get(tok, 1) + 1.0)) + 1.0
                 w = cnt * idf
                 norm_d += w * w
-                if tok in q_set:
-                    dot += w * idf
-            scored.append((dot / math.sqrt(norm_d) if norm_d > 0 else 0.0, d))
+            norms.append(math.sqrt(norm_d) if norm_d > 0 else 0.0)
+        self._df = df
+        self._doc_tfs = doc_tfs
+        self._norms = norms
+        self._dirty = False
+
+    def search(self, query: str, top_k: int = 6) -> str:
+        if not self.docs:
+            return "(no retrieved context)"
+        if self._dirty:
+            self._rebuild_index()
+        q_set = set(tokenize(query))
+        n_docs = len(self.docs)
+        scored: List[Tuple[float, str]] = []
+        for d, tf, norm in zip(self.docs, self._doc_tfs, self._norms):
+            dot = 0.0
+            if norm > 0:
+                for tok in q_set:
+                    cnt = tf.get(tok, 0)
+                    if cnt:
+                        idf = math.log((n_docs + 1.0) / (self._df.get(tok, 1) + 1.0)) + 1.0
+                        dot += (cnt * idf) * idf
+                scored.append((dot / norm, d))
+            else:
+                scored.append((0.0, d))
         scored.sort(key=lambda x: x[0], reverse=True)
         return "\n".join(f"- {d}" for _, d in scored[:top_k])
 
@@ -383,6 +412,66 @@ PREF_QA_SYS_PROMPT = (
 )
 
 
+def eval_single_qa(
+    endpoint: str,
+    model: str,
+    arm_name: str,
+    bucket: str,
+    sys_prompt: str,
+    user_prompt: str,
+    judge_question: str,
+    gold: str,
+    is_adv: bool = False,
+    is_pref: bool = False,
+    is_abs: bool = False,
+) -> Tuple[str, str, bool, float]:
+    ans, _, err = chat_complete(endpoint, model, sys_prompt, user_prompt)
+    ok = False
+    f1 = 0.0
+    if err is None:
+        if is_adv:
+            ok = judge_answer(endpoint, model, judge_question, gold, ans, is_adversarial=True, adv_false_ans=gold)
+            f1 = 1.0 if ok else 0.0
+        elif is_abs:
+            ok = is_abstention(ans)
+            f1 = 1.0 if ok else 0.0
+        else:
+            f1 = token_f1(ans, gold)
+            ok = judge_answer(
+                endpoint,
+                model,
+                judge_question,
+                gold,
+                ans,
+                is_adversarial=False,
+                is_preference=is_pref,
+            )
+    return arm_name, bucket, ok, f1
+
+
+def chunk_longmem_sessions(sessions: List[List[Dict[str, Any]]], dates: List[str]) -> Tuple[List[Dict[str, Any]], NaiveFlatRag]:
+    naive = NaiveFlatRag()
+    batch_items: List[Dict[str, Any]] = []
+    for s_idx, (sess, s_date) in enumerate(zip(sessions, dates)):
+        buf: List[str] = []
+        for turn in sess:
+            role = turn.get("role", "user")
+            txt = str(turn.get("content", ""))[:900]
+            buf.append(f"{role}: {txt}")
+            if len("\n".join(buf)) > 1400:
+                title = f"Session {s_idx+1} ({s_date})"
+                body = f"Session Date: {s_date}\n" + "\n".join(buf)
+                batch_items.append({"kind": "episode", "title": title, "content": body})
+                naive.add(f"[{title}] {body}")
+                buf = []
+        if buf:
+            title = f"Session {s_idx+1} ({s_date})"
+            body = f"Session Date: {s_date}\n" + "\n".join(buf)
+            batch_items.append({"kind": "episode", "title": title, "content": body})
+            naive.add(f"[{title}] {body}")
+    return batch_items, naive
+
+
 def run_locomo(
     bin_path: str,
     endpoint: str,
@@ -390,25 +479,33 @@ def run_locomo(
     total_n: int,
     models_dir: Optional[str] = None,
     server_mode: bool = False,
+    workers: int = 8,
 ) -> Dict[str, Any]:
-    print(f"\n=== Official Public LoCoMo Benchmark (N={total_n} across 5 categories) ===")
     data_path = ensure_dataset(LOCOMO_URL, DATA_DIR / "locomo10.json")
     convs = json.loads(data_path.read_text(encoding="utf-8"))
 
-    # Stratified sample across categories 1..5 from first 2 conversations (up to total_n)
-    per_cat_target = max(1, total_n // 5)
-    by_cat: Dict[int, List[Tuple[int, Dict[str, Any]]]] = {1: [], 2: [], 3: [], 4: [], 5: []}
-    for c_idx, conv in enumerate(convs[:2]):
-        for qa in conv["qa"]:
-            cat = int(qa["category"])
-            if cat in by_cat and len(by_cat[cat]) < per_cat_target + (4 if cat == 4 else 0):
-                by_cat[cat].append((c_idx, qa))
+    if total_n <= 0:
+        selected: List[Tuple[int, Dict[str, Any]]] = []
+        for c_idx, conv_obj in enumerate(convs):
+            for qa in conv_obj["qa"]:
+                selected.append((c_idx, qa))
+        print(f"\n=== Official Public LoCoMo Benchmark (FULL N={len(selected)} across {len(convs)} conversations) ===", flush=True)
+    else:
+        print(f"\n=== Official Public LoCoMo Benchmark (N={total_n} across 5 categories) ===", flush=True)
+        # Stratified sample across categories 1..5 from first 2 conversations (up to total_n)
+        per_cat_target = max(1, total_n // 5)
+        by_cat: Dict[int, List[Tuple[int, Dict[str, Any]]]] = {1: [], 2: [], 3: [], 4: [], 5: []}
+        for c_idx, conv in enumerate(convs[:2]):
+            for qa in conv["qa"]:
+                cat = int(qa["category"])
+                if cat in by_cat and len(by_cat[cat]) < per_cat_target + (4 if cat == 4 else 0):
+                    by_cat[cat].append((c_idx, qa))
 
-    selected: List[Tuple[int, Dict[str, Any]]] = []
-    for cat in [1, 2, 3, 4, 5]:
-        selected.extend(by_cat[cat])
-    selected = selected[:total_n]
-    print(f"  Selected {len(selected)} LoCoMo questions across conversations 0-1.")
+        selected = []
+        for cat in [1, 2, 3, 4, 5]:
+            selected.extend(by_cat[cat])
+        selected = selected[:total_n]
+        print(f"  Selected {len(selected)} LoCoMo questions across conversations 0-1.", flush=True)
 
     arms = {
         "no_memory": {"correct": 0, "total": 0, "f1_sum": 0.0, "by_cat": {}},
@@ -417,10 +514,11 @@ def run_locomo(
     }
     cpu_lats: List[float] = []
 
-    with tempfile.TemporaryDirectory(prefix="locira_pub_locomo_") as td:
+    with tempfile.TemporaryDirectory(prefix="locira_pub_locomo_") as td, ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         tmp = Path(td)
         conv_stores: Dict[int, Tuple[Path, Path, NaiveFlatRag, Optional[LociraWarmClient]]] = {}
         warm_clients: List[LociraWarmClient] = []
+        futures = []
         try:
             for c_idx in sorted({ci for ci, _ in selected}):
                 conv = convs[c_idx]["conversation"]
@@ -467,9 +565,9 @@ def run_locomo(
                 if client is not None and batch_items:
                     client.remember_batch(batch_items, chunk_size=100)
                 conv_stores[c_idx] = (lh, proj, naive, client)
-                print(f"  Ingested LoCoMo conv #{c_idx}: {ingest_count} turn-pair chunks across {len(s_nums)} sessions.")
+                print(f"  Ingested LoCoMo conv #{c_idx}: {ingest_count} turn-pair chunks across {len(s_nums)} sessions.", flush=True)
 
-            for c_idx, qa in selected:
+            for q_idx, (c_idx, qa) in enumerate(selected, start=1):
                 lh, proj, naive, client = conv_stores[c_idx]
                 q = qa["question"]
                 cat = int(qa["category"])
@@ -494,29 +592,44 @@ def run_locomo(
                 rag_ctx = naive.search(q, top_k=6)
 
                 for arm_name, ctx in [("no_memory", "(no memory context)"), ("naive_rag", rag_ctx), ("locira_v4", loc_ctx)]:
-                    ans, _, err = chat_complete(endpoint, model, QA_SYS_PROMPT, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
-                    ok = False
-                    f1 = 0.0
-                    if err is None:
-                        if is_adv:
-                            ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=True, adv_false_ans=gold)
-                            f1 = 1.0 if ok else 0.0
-                        else:
-                            f1 = token_f1(ans, gold)
-                            ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=False)
-
-                    arms[arm_name]["total"] += 1
-                    if ok:
-                        arms[arm_name]["correct"] += 1
-                    arms[arm_name]["f1_sum"] += f1
-                    bc = arms[arm_name]["by_cat"].setdefault(cat_name, {"correct": 0, "total": 0, "f1_sum": 0.0})
-                    bc["total"] += 1
-                    if ok:
-                        bc["correct"] += 1
-                    bc["f1_sum"] += f1
+                    futures.append(
+                        pool.submit(
+                            eval_single_qa,
+                            endpoint,
+                            model,
+                            arm_name,
+                            cat_name,
+                            QA_SYS_PROMPT,
+                            f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:",
+                            q,
+                            gold,
+                            is_adv,
+                            False,
+                            False,
+                        )
+                    )
+                if q_idx % 200 == 0:
+                    print(f"  Recalled {q_idx}/{len(selected)} LoCoMo questions...", flush=True)
         finally:
             for c in warm_clients:
                 c.close()
+
+        done_evals = 0
+        total_evals = len(futures)
+        for fut in as_completed(futures):
+            arm_name, cat_name, ok, f1 = fut.result()
+            arms[arm_name]["total"] += 1
+            if ok:
+                arms[arm_name]["correct"] += 1
+            arms[arm_name]["f1_sum"] += f1
+            bc = arms[arm_name]["by_cat"].setdefault(cat_name, {"correct": 0, "total": 0, "f1_sum": 0.0})
+            bc["total"] += 1
+            if ok:
+                bc["correct"] += 1
+            bc["f1_sum"] += f1
+            done_evals += 1
+            if done_evals % 600 == 0 or done_evals == total_evals:
+                print(f"  Graded LoCoMo: {done_evals}/{total_evals} arm evaluations...", flush=True)
 
     for arm_name, st in arms.items():
         tot = st["total"]
@@ -537,8 +650,8 @@ def run_longmemeval_s(
     total_n: int,
     models_dir: Optional[str] = None,
     server_mode: bool = False,
+    workers: int = 8,
 ) -> Dict[str, Any]:
-    print(f"\n=== Official Public LongMemEval-S Benchmark (N={total_n} across all 6 question types) ===")
     data_path = ensure_dataset(LONGMEM_URL, DATA_DIR / "longmemeval_s_cleaned.json")
     rows = json.loads(data_path.read_text(encoding="utf-8"))
 
@@ -547,12 +660,19 @@ def run_longmemeval_s(
         qt = row["question_type"]
         by_type.setdefault(qt, []).append(row)
 
-    per_type = max(1, total_n // max(1, len(by_type)))
-    selected: List[Dict[str, Any]] = []
-    for qt in sorted(by_type.keys()):
-        selected.extend(by_type[qt][:per_type])
-    selected = selected[:total_n]
-    print(f"  Selected {len(selected)} LongMemEval-S tasks across {len(by_type)} types: { {k: min(len(v), per_type) for k, v in by_type.items()} }")
+    if total_n <= 0:
+        selected = list(rows)
+        counts = {k: len(v) for k, v in by_type.items()}
+        print(f"\n=== Official Public LongMemEval-S Benchmark (FULL N={len(selected)} across {len(by_type)} types) ===", flush=True)
+        print(f"  Type counts: {counts}", flush=True)
+    else:
+        print(f"\n=== Official Public LongMemEval-S Benchmark (N={total_n} across all 6 question types) ===", flush=True)
+        per_type = max(1, total_n // max(1, len(by_type)))
+        selected = []
+        for qt in sorted(by_type.keys()):
+            selected.extend(by_type[qt][:per_type])
+        selected = selected[:total_n]
+        print(f"  Selected {len(selected)} LongMemEval-S tasks across {len(by_type)} types: { {k: min(len(v), per_type) for k, v in by_type.items()} }", flush=True)
 
     arms = {
         "naive_rag": {"correct": 0, "total": 0, "f1_sum": 0.0, "by_type": {}},
@@ -560,8 +680,9 @@ def run_longmemeval_s(
     }
     cpu_lats: List[float] = []
 
-    with tempfile.TemporaryDirectory(prefix="locira_pub_lme_") as td:
+    with tempfile.TemporaryDirectory(prefix="locira_pub_lme_") as td, ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         tmp = Path(td)
+        futures = []
         for q_idx, row in enumerate(selected, start=1):
             qid = row["question_id"]
             qtype = row["question_type"]
@@ -579,28 +700,7 @@ def run_longmemeval_s(
                 proj,
                 models_dir=models_dir,
             )
-            naive = NaiveFlatRag()
-
-            sessions = row["haystack_sessions"]
-            dates = row["haystack_dates"]
-            batch_items: List[Dict[str, Any]] = []
-            for s_idx, (sess, s_date) in enumerate(zip(sessions, dates)):
-                buf: List[str] = []
-                for turn in sess:
-                    role = turn.get("role", "user")
-                    txt = str(turn.get("content", ""))[:900]
-                    buf.append(f"{role}: {txt}")
-                    if len("\n".join(buf)) > 1400:
-                        title = f"Session {s_idx+1} ({s_date})"
-                        body = f"Session Date: {s_date}\n" + "\n".join(buf)
-                        batch_items.append({"kind": "episode", "title": title, "content": body})
-                        naive.add(f"[{title}] {body}")
-                        buf = []
-                if buf:
-                    title = f"Session {s_idx+1} ({s_date})"
-                    body = f"Session Date: {s_date}\n" + "\n".join(buf)
-                    batch_items.append({"kind": "episode", "title": title, "content": body})
-                    naive.add(f"[{title}] {body}")
+            batch_items, naive = chunk_longmem_sessions(row["haystack_sessions"], row["haystack_dates"])
 
             client: Optional[LociraWarmClient] = None
             try:
@@ -638,37 +738,42 @@ def run_longmemeval_s(
             is_pref = (qtype == "single-session-preference")
             sys_prompt = PREF_QA_SYS_PROMPT if is_pref else QA_SYS_PROMPT
             for arm_name, ctx in [("naive_rag", rag_ctx), ("locira_v4", loc_ctx)]:
-                ans, _, err = chat_complete(endpoint, model, sys_prompt, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
-                ok = False
-                f1 = 0.0
-                if err is None:
-                    if is_abs:
-                        ok = is_abstention(ans)
-                        f1 = 1.0 if ok else 0.0
-                    else:
-                        f1 = token_f1(ans, gold)
-                        ok = judge_answer(
-                            endpoint,
-                            model,
-                            row["question"],
-                            gold,
-                            ans,
-                            is_adversarial=False,
-                            is_preference=is_pref,
-                        )
+                futures.append(
+                    pool.submit(
+                        eval_single_qa,
+                        endpoint,
+                        model,
+                        arm_name,
+                        qtype,
+                        sys_prompt,
+                        f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:",
+                        row["question"],
+                        gold,
+                        False,
+                        is_pref,
+                        is_abs,
+                    )
+                )
 
-                arms[arm_name]["total"] += 1
-                if ok:
-                    arms[arm_name]["correct"] += 1
-                arms[arm_name]["f1_sum"] += f1
-                bt = arms[arm_name]["by_type"].setdefault(qtype, {"correct": 0, "total": 0, "f1_sum": 0.0})
-                bt["total"] += 1
-                if ok:
-                    bt["correct"] += 1
-                bt["f1_sum"] += f1
+            if q_idx % 50 == 0 or q_idx == len(selected):
+                print(f"  Recalled {q_idx}/{len(selected)} LongMemEval-S tasks...", flush=True)
 
-            if q_idx % 15 == 0:
-                print(f"  Progress: {q_idx}/{len(selected)} LongMemEval-S items completed...")
+        done_evals = 0
+        total_evals = len(futures)
+        for fut in as_completed(futures):
+            arm_name, qtype, ok, f1 = fut.result()
+            arms[arm_name]["total"] += 1
+            if ok:
+                arms[arm_name]["correct"] += 1
+            arms[arm_name]["f1_sum"] += f1
+            bt = arms[arm_name]["by_type"].setdefault(qtype, {"correct": 0, "total": 0, "f1_sum": 0.0})
+            bt["total"] += 1
+            if ok:
+                bt["correct"] += 1
+            bt["f1_sum"] += f1
+            done_evals += 1
+            if done_evals % 100 == 0 or done_evals == total_evals:
+                print(f"  Graded LongMemEval-S: {done_evals}/{total_evals} arm evaluations...", flush=True)
 
     for arm_name, st in arms.items():
         tot = st["total"]
@@ -682,6 +787,135 @@ def run_longmemeval_s(
     return {"questions_evaluated": len(selected), "cpu_recall_ms": {"p50": percentile(cpu_lats, 50), "p95": percentile(cpu_lats, 95)}, "arms": arms}
 
 
+def run_sleep_multi_session(
+    bin_path: str,
+    endpoint: str,
+    model: str,
+    count: int,
+    models_dir: Optional[str] = None,
+    workers: int = 8,
+) -> Dict[str, Any]:
+    data_path = ensure_dataset(LONGMEM_URL, DATA_DIR / "longmemeval_s_cleaned.json")
+    rows = json.loads(data_path.read_text(encoding="utf-8"))
+    selected = [r for r in rows if r["question_type"] == "multi-session"][:count]
+    print(f"\n=== LongMemEval-S `locira sleep` Multi-Session A/B (N={len(selected)}) ===", flush=True)
+
+    arms = {
+        "naive_rag": {"correct": 0, "total": 0, "f1_sum": 0.0},
+        "locira_onnx": {"correct": 0, "total": 0, "f1_sum": 0.0},
+        "locira_onnx_sleep": {"correct": 0, "total": 0, "f1_sum": 0.0},
+    }
+    lats_before: List[float] = []
+    lats_after: List[float] = []
+    facts_extracted_total = 0
+    clusters_synthesized_total = 0
+    sleep_warnings: List[str] = []
+
+    with tempfile.TemporaryDirectory(prefix="locira_pub_sleep_") as td, ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        tmp = Path(td)
+        futures = []
+        for q_idx, row in enumerate(selected, start=1):
+            qid = row["question_id"]
+            q = f"{row['question']} (Current reference date: {row.get('question_date', '')})"
+            gold = str(row["answer"])
+            is_abs = qid.endswith("_abs")
+
+            lh = tmp / f"lh_{q_idx}"
+            proj = tmp / f"proj_{q_idx}"
+            proj.mkdir(parents=True, exist_ok=True)
+            run_locira(
+                bin_path,
+                lh,
+                ["init", "--name", f"LME_SLEEP_{qid}", "--summary", "LongMemEval-S Sleep A/B"],
+                proj,
+                models_dir=models_dir,
+            )
+            batch_items, naive = chunk_longmem_sessions(row["haystack_sessions"], row["haystack_dates"])
+
+            client = LociraWarmClient(bin_path, lh, proj, models_dir=models_dir)
+            try:
+                if batch_items:
+                    client.remember_batch(batch_items, chunk_size=100)
+                brief_before, _ = client.recall(row["question"], depth="deep", token_budget=2400)
+                client.patch_settings({
+                    "sleep.provider": "openai_compatible",
+                    "sleep.model": model,
+                    "sleep.api_base": endpoint,
+                    "sleep.max_items_per_run": 200,
+                    "sleep.timeout_secs": 120,
+                })
+                rep = client.sleep()
+                facts_n = int(rep.get("llm_facts_extracted", 0) or 0)
+                clusters_n = int(rep.get("llm_clusters_synthesized", 0) or 0)
+                facts_extracted_total += facts_n
+                clusters_synthesized_total += clusters_n
+                warn = rep.get("sleep_warning")
+                if warn:
+                    sleep_warnings.append(f"{qid}: {warn}")
+                brief_after, _ = client.recall(row["question"], depth="deep", token_budget=2400)
+            finally:
+                client.close()
+
+            b_ms = float(brief_before.get("timing_ms", {}).get("total_ms", 0.0))
+            a_ms = float(brief_after.get("timing_ms", {}).get("total_ms", 0.0))
+            if b_ms > 0:
+                lats_before.append(b_ms)
+            if a_ms > 0:
+                lats_after.append(a_ms)
+
+            rag_ctx = naive.search(row["question"], top_k=6)
+            ctx_before = format_locira_brief(brief_before)
+            ctx_after = format_locira_brief(brief_after)
+            for arm_name, ctx in [
+                ("naive_rag", rag_ctx),
+                ("locira_onnx", ctx_before),
+                ("locira_onnx_sleep", ctx_after),
+            ]:
+                futures.append(
+                    pool.submit(
+                        eval_single_qa,
+                        endpoint,
+                        model,
+                        arm_name,
+                        "multi-session",
+                        QA_SYS_PROMPT,
+                        f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:",
+                        row["question"],
+                        gold,
+                        False,
+                        False,
+                        is_abs,
+                    )
+                )
+            print(
+                f"  [sleep {q_idx}/{len(selected)}] {qid}: chunks={len(batch_items)} "
+                f"facts={facts_n} clusters={clusters_n} before={b_ms:.1f}ms after={a_ms:.1f}ms",
+                flush=True,
+            )
+
+        for fut in as_completed(futures):
+            arm_name, _, ok, f1 = fut.result()
+            arms[arm_name]["total"] += 1
+            if ok:
+                arms[arm_name]["correct"] += 1
+            arms[arm_name]["f1_sum"] += f1
+
+    for arm_name, st in arms.items():
+        tot = st["total"]
+        st["judge_acc_pct"] = round((st["correct"] / tot) * 100.0, 1) if tot else 0.0
+        st["avg_token_f1"] = round(st["f1_sum"] / tot, 3) if tot else 0.0
+
+    return {
+        "questions_evaluated": len(selected),
+        "facts_extracted_total": facts_extracted_total,
+        "clusters_synthesized_total": clusters_synthesized_total,
+        "sleep_warnings": sleep_warnings,
+        "cpu_recall_ms_before_sleep": {"p50": percentile(lats_before, 50), "p95": percentile(lats_before, 95)},
+        "cpu_recall_ms_after_sleep": {"p50": percentile(lats_after, 50), "p95": percentile(lats_after, 95)},
+        "arms": arms,
+    }
+
+
 def build_markdown(sc: Dict[str, Any]) -> str:
     loc = sc["locomo"]
     lme = sc["longmemeval_s"]
@@ -692,6 +926,8 @@ def build_markdown(sc: Dict[str, Any]) -> str:
         else "Locira ran on host CPU (`FTS5 + int8 + graph + historian`) with `0` cloud calls."
     )
     locira_label = "**Locira v4.0 (Neural ONNX CPU)**" if is_onnx else "**Locira v4.0**"
+    loc_scope = "Full Dataset Across All 10 Conversations & 5 Categories" if loc["questions_evaluated"] >= 1900 else "Stratified Questions Across All 5 Categories"
+    lme_scope = "Full Dataset Across All 6 Question Categories" if lme["questions_evaluated"] >= 450 else "Stratified Questions Across All 6 Categories"
     lines = [
         "# Locira v4.0 Official Public Benchmark Results (`LoCoMo` & `LongMemEval-S`)",
         "",
@@ -699,7 +935,7 @@ def build_markdown(sc: Dict[str, Any]) -> str:
         f"- **Model & Judge:** `{sc['model']}` (`{sc['endpoint']}`)",
         f"- **Integrity Note:** Unmodified public questions and ground-truth references from `snap-research/locomo` and `xiaowu0162/longmemeval-cleaned`. {mode_note}",
         "",
-        f"## 1. Official Public `LoCoMo` (`N={loc['questions_evaluated']}` Stratified Questions Across All 5 Categories)",
+        f"## 1. Official Public `LoCoMo` (`N={loc['questions_evaluated']}` {loc_scope})",
         "",
         f"- **Locira Host CPU Deep-Recall Latency:** `p50={loc['cpu_recall_ms']['p50']} ms`, `p95={loc['cpu_recall_ms']['p95']} ms`",
         "",
@@ -719,7 +955,7 @@ def build_markdown(sc: Dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        f"## 2. Official Public `LongMemEval-S` (`N={lme['questions_evaluated']}` Stratified Questions Across All 6 Categories)",
+        f"## 2. Official Public `LongMemEval-S` (`N={lme['questions_evaluated']}` {lme_scope})",
         "",
         f"- **Locira Host CPU Deep-Recall Latency:** `p50={lme['cpu_recall_ms']['p50']} ms`, `p95={lme['cpu_recall_ms']['p95']} ms`",
         "",
@@ -737,6 +973,27 @@ def build_markdown(sc: Dict[str, Any]) -> str:
             f"{fmt_t('single-session-user')} | {fmt_t('single-session-assistant')} | {fmt_t('single-session-preference')} | "
             f"{fmt_t('multi-session')} | {fmt_t('temporal-reasoning')} | {fmt_t('knowledge-update')} |"
         )
+
+    slp = sc.get("sleep_multisession_ab")
+    if slp:
+        lines.extend([
+            "",
+            f"## 3. `LongMemEval-S` `multi-session` With vs. Without `locira sleep` (`N={slp['questions_evaluated']}`)",
+            "",
+            f"- **Atomic Facts Extracted by Sleep:** `{slp['facts_extracted_total']}` (plus `{slp['clusters_synthesized_total']}` semantic/playbook clusters)",
+            f"- **CPU Recall Latency:** `p50={slp['cpu_recall_ms_before_sleep']['p50']} ms` before sleep -> `p50={slp['cpu_recall_ms_after_sleep']['p50']} ms` after sleep",
+            "",
+            "| Arm | `multi-session` Judge Accuracy | Avg Token-F1 |",
+            "| :--- | :---: | :---: |",
+        ])
+        for label, key in [
+            ("Naive Flat RAG (top-6)", "naive_rag"),
+            ("Locira ONNX (Before Sleep)", "locira_onnx"),
+            ("**Locira ONNX + `locira sleep` Atomic Facts**", "locira_onnx_sleep"),
+        ]:
+            a = slp["arms"][key]
+            lines.append(f"| {label} | **{a['correct']}/{a['total']} ({a['judge_acc_pct']}%)** | `{a['avg_token_f1']:.3f}` |")
+
     lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -748,6 +1005,8 @@ def main() -> int:
     parser.add_argument("--bin", default="target/release/locira")
     parser.add_argument("--locomo-n", type=int, default=100)
     parser.add_argument("--longmem-n", type=int, default=60)
+    parser.add_argument("--sleep-multi-n", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--models-dir", default=None)
     parser.add_argument("--server-mode", action="store_true")
     parser.add_argument("--out", default="benchmarks/public_benchmarks_scorecard.json")
@@ -756,19 +1015,46 @@ def main() -> int:
 
     bin_path = str(Path(args.bin).resolve())
     server_mode = bool(args.server_mode or args.models_dir)
-    loc_res = run_locomo(bin_path, args.endpoint, args.model, args.locomo_n, models_dir=args.models_dir, server_mode=server_mode)
-    lme_res = run_longmemeval_s(bin_path, args.endpoint, args.model, args.longmem_n, models_dir=args.models_dir, server_mode=server_mode)
+    loc_res = run_locomo(
+        bin_path,
+        args.endpoint,
+        args.model,
+        args.locomo_n,
+        models_dir=args.models_dir,
+        server_mode=server_mode,
+        workers=args.workers,
+    )
+    lme_res = run_longmemeval_s(
+        bin_path,
+        args.endpoint,
+        args.model,
+        args.longmem_n,
+        models_dir=args.models_dir,
+        server_mode=server_mode,
+        workers=args.workers,
+    )
 
-    sc = {
+    sc: Dict[str, Any] = {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "binary": bin_path,
+        "binary": args.bin,
         "model": args.model,
         "endpoint": args.endpoint,
         "models_dir": args.models_dir,
         "server_mode": server_mode,
+        "workers": args.workers,
         "locomo": loc_res,
         "longmemeval_s": lme_res,
     }
+    if args.sleep_multi_n > 0:
+        sc["sleep_multisession_ab"] = run_sleep_multi_session(
+            bin_path,
+            args.endpoint,
+            args.model,
+            args.sleep_multi_n,
+            models_dir=args.models_dir,
+            workers=args.workers,
+        )
+
     Path(args.out).write_text(json.dumps(sc, indent=2), encoding="utf-8")
     Path(args.md_out).write_text(build_markdown(sc), encoding="utf-8")
     print(f"\nSaved -> {args.out} & {args.md_out}")

@@ -1,7 +1,7 @@
 # Locira v4.0 Hard Multi-Model Benchmark Results
 
 - **Generated:** `2026-12-10T16:27:58Z`
-- **Binary:** `/home/ai/Projects/Context engine/target/release/locira`
+- **Binary:** `target/release/locira`
 - **Models Tested Sequentially:** `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound`
 
 ## Headline Model Scorecard (No Memory vs. Naive Flat RAG vs. Locira v4.0)

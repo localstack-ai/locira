@@ -213,7 +213,7 @@ Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D 
 
 ## 9. Hosted API & Scaling Boundaries
 
-`locira-core` isolates storage, inference, and tenant auth behind three traits in [traits.rs](file:///home/ai/Projects/Context%20engine/crates/locira-core/src/traits.rs):
+`locira-core` isolates storage, inference, and tenant auth behind three traits in [`crates/locira-core/src/traits.rs`](../crates/locira-core/src/traits.rs):
 - `StorageBackend` (`DualBrainStore` locally → `PostgresPgvectorBackend` / `LibSqlMultiTenantBackend` in hosted SaaS)
 - `InferenceProvider` (`CpuInferenceProvider` locally → `RemoteGpuProvider` / `HybridCloudBoostProvider`)
 - `AuthTenantPolicy` (`LocalSingleUserPolicy` locally → `ApiKeyOAuthTenantPolicy` for multi-tenant RBAC)

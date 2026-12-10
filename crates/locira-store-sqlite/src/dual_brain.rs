@@ -1241,6 +1241,7 @@ impl DualBrainStore {
             proposed_weights: None,
             llm_items_processed: 0,
             llm_lessons_extracted: 0,
+            llm_facts_extracted: 0,
             sleep_provider: cfg.sleep.provider.clone(),
             sleep_model: cfg.sleep.model.clone(),
             sleep_warning: None,
@@ -1536,6 +1537,13 @@ impl DualBrainStore {
     pub async fn run_sleep_consolidation_async(
         &self,
     ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
+        self.run_sleep_consolidation_with_infer(None).await
+    }
+
+    pub async fn run_sleep_consolidation_with_infer(
+        &self,
+        infer: Option<&dyn InferenceProvider>,
+    ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
         let (mut report, mut replay_nodes, mut replay_edges) =
             self.run_sleep_consolidation_with_trace()?;
         let cfg = self.config.read().clone();
@@ -1546,7 +1554,7 @@ impl DualBrainStore {
             return Ok((report, replay_nodes, replay_edges));
         }
 
-        let mut remaining_budget = cfg.sleep.max_items_per_run.clamp(1, 200);
+        let mut remaining_budget = cfg.sleep.max_items_per_run.clamp(1, 500);
         let targets: Vec<StoreTarget> = if self.project_db.is_some() {
             vec![StoreTarget::Project, StoreTarget::Permanent]
         } else {
@@ -1568,6 +1576,7 @@ impl DualBrainStore {
         }
 
         let mut known_lesson_titles: HashSet<String> = HashSet::new();
+        let mut known_fact_keys: HashSet<String> = HashSet::new();
         let mut target_batches: Vec<Vec<CandidateRow>> = Vec::new();
 
         for target in &targets {
@@ -1634,7 +1643,7 @@ impl DualBrainStore {
                 chosen.truncate(remaining_budget);
             }
             remaining_budget = remaining_budget.saturating_sub(chosen.len());
-            for chunk in chosen.chunks(8) {
+            for chunk in chosen.chunks(4) {
                 target_batches.push(chunk.to_vec());
             }
         }
@@ -1644,31 +1653,78 @@ impl DualBrainStore {
         }
 
         let now = Utc::now().timestamp();
-        for chunk in &target_batches {
-            let inputs: Vec<SleepItemInput> = chunk
-                .iter()
-                .map(|r| SleepItemInput {
-                    id: r.id,
-                    store: match r.target {
-                        StoreTarget::Permanent => "permanent".into(),
-                        StoreTarget::Project => "project".into(),
-                    },
-                    kind: r.kind.clone(),
-                    brain_region: r.region.clone(),
-                    title: r.title.clone(),
-                    content: r.content.chars().take(1200).collect(),
-                })
-                .collect();
+        let batch_inputs: Vec<Vec<SleepItemInput>> = target_batches
+            .iter()
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(|r| SleepItemInput {
+                        id: r.id,
+                        store: match r.target {
+                            StoreTarget::Permanent => "permanent".into(),
+                            StoreTarget::Project => "project".into(),
+                        },
+                        kind: r.kind.clone(),
+                        brain_region: r.region.clone(),
+                        title: r.title.clone(),
+                        content: r.content.chars().take(1200).collect(),
+                    })
+                    .collect()
+            })
+            .collect();
 
-            let batch_out = match consolidate_batch(&cfg.sleep, &inputs).await {
-                Ok(out) => out,
-                Err(e) => {
-                    report.sleep_warning = Some(format!(
-                        "Sleep LLM ({}/{}) fallback to CPU: {e}",
-                        cfg.sleep.provider, cfg.sleep.model
-                    ));
-                    break;
+        let mut batch_results: Vec<Option<locira_core::sleep_llm::SleepLlmBatchOutput>> =
+            vec![None; target_batches.len()];
+        match consolidate_batch(&cfg.sleep, &batch_inputs[0]).await {
+            Ok(out) => {
+                batch_results[0] = Some(out);
+                if batch_inputs.len() > 1 {
+                    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+                    let mut join_set = tokio::task::JoinSet::new();
+                    for (idx, inputs) in batch_inputs.into_iter().enumerate().skip(1) {
+                        let permit_sem = std::sync::Arc::clone(&sem);
+                        let sleep_cfg = cfg.sleep.clone();
+                        join_set.spawn(async move {
+                            let _permit = permit_sem.acquire_owned().await;
+                            (idx, consolidate_batch(&sleep_cfg, &inputs).await)
+                        });
+                    }
+                    while let Some(res) = join_set.join_next().await {
+                        match res {
+                            Ok((idx, Ok(out))) => {
+                                batch_results[idx] = Some(out);
+                            }
+                            Ok((_idx, Err(e))) => {
+                                if report.sleep_warning.is_none() {
+                                    report.sleep_warning = Some(format!(
+                                        "Sleep LLM ({}/{}) fallback to CPU: {e}",
+                                        cfg.sleep.provider, cfg.sleep.model
+                                    ));
+                                }
+                            }
+                            Err(join_err) => {
+                                if report.sleep_warning.is_none() {
+                                    report.sleep_warning = Some(format!(
+                                        "Sleep LLM ({}/{}) task error: {join_err}",
+                                        cfg.sleep.provider, cfg.sleep.model
+                                    ));
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            Err(e) => {
+                report.sleep_warning = Some(format!(
+                    "Sleep LLM ({}/{}) fallback to CPU: {e}",
+                    cfg.sleep.provider, cfg.sleep.model
+                ));
+            }
+        }
+
+        for (chunk, batch_opt) in target_batches.iter().zip(batch_results.into_iter()) {
+            let Some(batch_out) = batch_opt else {
+                continue;
             };
 
             let mut by_id: HashMap<i64, &CandidateRow> = HashMap::new();
@@ -1880,6 +1936,117 @@ impl DualBrainStore {
                     report.llm_lessons_extracted += 1;
                     if replay_nodes.len() < 80 {
                         replay_nodes.push(new_id);
+                    }
+                }
+            }
+
+            // Extract concise atomic facts from raw dialogues/episodes and embed them for sharp recall
+            if !batch_out.facts.is_empty() {
+                let mut pending_facts: Vec<(String, String, Option<String>, Option<i64>, StoreTarget)> =
+                    Vec::new();
+                for f in &batch_out.facts {
+                    let clean_title = scrub_secrets(f.title.trim());
+                    let clean_content = scrub_secrets(f.content.trim());
+                    if clean_title.is_empty() || clean_content.is_empty() {
+                        continue;
+                    }
+                    let dedup_key = format!(
+                        "{}\n{}",
+                        clean_title.to_ascii_lowercase(),
+                        clean_content.to_ascii_lowercase()
+                    );
+                    if !known_fact_keys.insert(dedup_key) {
+                        continue;
+                    }
+                    let full_body = match f.event_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(dt) if !clean_content.contains(dt) => format!("[{dt}] {clean_content}"),
+                        _ => clean_content,
+                    };
+                    let src_row = f
+                        .source_item_id
+                        .and_then(|sid| by_id.get(&sid).copied())
+                        .or_else(|| chunk.first());
+                    let (src_target, src_id_opt) = match src_row {
+                        Some(sr) => (sr.target, Some(sr.id)),
+                        None => (
+                            if self.project_db.is_some() {
+                                StoreTarget::Project
+                            } else {
+                                StoreTarget::Permanent
+                            },
+                            None,
+                        ),
+                    };
+                    let topic = f
+                        .topic_path
+                        .as_deref()
+                        .map(|s| s.trim().trim_matches('/').to_string())
+                        .filter(|s| !s.is_empty());
+                    pending_facts.push((clean_title, full_body, topic, src_id_opt, src_target));
+                }
+
+                if !pending_facts.is_empty() {
+                    let embed_inputs: Vec<String> = pending_facts
+                        .iter()
+                        .map(|(t, c, _, _, _)| format!("{t} {c}"))
+                        .collect();
+                    let vecs = if let Some(inf) = infer {
+                        let refs: Vec<&str> = embed_inputs.iter().map(|s| s.as_str()).collect();
+                        inf.embed_text_batch(&refs).await.ok()
+                    } else {
+                        None
+                    };
+                    for (idx, (ftitle, fcontent, topic, src_id_opt, src_target)) in
+                        pending_facts.into_iter().enumerate()
+                    {
+                        let vt = vecs.as_ref().and_then(|v| v.get(idx));
+                        if let Ok((actual_target, new_id, _, _)) = self.remember(
+                            &RememberRequest {
+                                kind: ItemKind::Fact,
+                                modality: Modality::Text,
+                                origin: Origin::Consolidation,
+                                title: ftitle,
+                                content: fcontent,
+                                permanent: matches!(src_target, StoreTarget::Permanent),
+                                topic_path: topic,
+                                project_uid: None,
+                                agent_id: Some(format!("sleep:{}", cfg.sleep.model)),
+                                branch: None,
+                                pinned: false,
+                                ephemeral: false,
+                                event_time: Some(now),
+                                expires_at: None,
+                                sensitivity: Sensitivity::Normal,
+                                file_anchors: vec![],
+                                region_override: Some(BrainRegion::Neocortex),
+                                metadata_json: Some(
+                                    serde_json::json!({
+                                        "sleep_llm_model": cfg.sleep.model,
+                                        "sleep_extracted_fact": true,
+                                    })
+                                    .to_string(),
+                                ),
+                            },
+                            vt,
+                            None,
+                        ) {
+                            report.llm_facts_extracted += 1;
+                            if replay_nodes.len() < 80 {
+                                replay_nodes.push(new_id);
+                            }
+                            if let Some(sid) = src_id_opt {
+                                if let Ok(db) = self.target_db(actual_target) {
+                                    let _ = db.write(|conn| {
+                                        conn.execute(
+                                            "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                             VALUES (?1, ?2, 'part_of', 0.9, 'sleep_llm', ?3)",
+                                            params![new_id, sid, now],
+                                        )
+                                        .map_err(Into::into)
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4476,7 +4643,9 @@ impl StorageBackend for DualBrainStore {
                         |r| {
                             let id: i64 = r.get(0)?;
                             let bm25_neg: f64 = r.get(1)?;
-                            let score = ((1.0 / (1.0 + bm25_neg.abs())) as f32 + boost).clamp(0.01, 1.0);
+                            // SQLite FTS5 bm25() is negative where more-negative means stronger match.
+                            let relevance = (-bm25_neg).max(0.0);
+                            let score = ((relevance / (relevance + 3.0)) as f32 + boost).clamp(0.01, 1.0);
                             Ok(CandidateHit {
                                 item_id: id,
                                 store,
@@ -6565,6 +6734,206 @@ mod tests {
             "Expected rare-entity Nordstrom episode #{gold_id} to survive Stage-1 flood; got {:?}",
             brief.memories.iter().map(|m| (m.id, &m.title)).collect::<Vec<_>>()
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn neural_hard_noise_pruning_empties_false_premise_distractors() {
+        struct RejectingRerankInfer;
+        #[async_trait]
+        impl InferenceProvider for RejectingRerankInfer {
+            fn model_ready(&self) -> bool {
+                true
+            }
+            async fn embed_text_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>> {
+                Ok(texts
+                    .iter()
+                    .map(|t| {
+                        let mut v = vec![0i8; 384];
+                        if t.contains("Ferrari") {
+                            for i in 0..192 {
+                                v[i] = 10;
+                            }
+                            for i in 192..384 {
+                                v[i] = 1;
+                            }
+                        } else {
+                            for i in 0..192 {
+                                v[i] = -1;
+                            }
+                            for i in 192..384 {
+                                v[i] = 10;
+                            }
+                        }
+                        QuantizedVec384(v)
+                    })
+                    .collect())
+            }
+            async fn embed_visual_text(&self, _text: &str) -> Result<QuantizedVec512> {
+                Ok(QuantizedVec512(vec![0; 512]))
+            }
+            async fn embed_visual_image(&self, _rgb: &[u8], _w: u32, _h: u32) -> Result<QuantizedVec512> {
+                Ok(QuantizedVec512(vec![0; 512]))
+            }
+            async fn rerank_batch(&self, _query: &str, docs: &[&str]) -> Result<Vec<f32>> {
+                Ok(vec![-10.5_f32; docs.len()])
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!("locira_adv_prune_{}", Uuid::now_v7()));
+        let lh = base.join("lh");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&lh, &proj, "adv-prune", None).unwrap());
+        let infer = Arc::new(RejectingRerankInfer);
+        let doc_v = infer
+            .embed_text_batch(&["Melanie painted a sunset at the beach last summer."])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Session 1 (2023/05/01)".into(),
+                    content: "user: Melanie painted a sunset at the beach last summer.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&doc_v),
+                None,
+            )
+            .unwrap();
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "Where did Caroline buy her Ferrari?".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                token_budget: 2000,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(
+            brief.memories.is_empty(),
+            "Expected false-premise MiniLM-rejected episode (-10.5 logit) to be pruned, got {:?}",
+            brief.memories.len()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn per_title_diversity_prevents_single_session_monopoly() {
+        let base = std::env::temp_dir().join(format!("locira_title_div_{}", Uuid::now_v7()));
+        let lh = base.join("lh");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&lh, &proj, "title-div", None).unwrap());
+        let infer = Arc::new(TestDummyInfer);
+
+        for i in 0..4 {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: "Session 12 (2023/04/01)".into(),
+                        content: format!(
+                            "user: Purchased outdoor camping stove tent lantern gear lot #{i} at REI."
+                        ),
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        for (s, detail) in [
+            ("Session 19 (2023/04/10)", "outdoor camping hammock rainfly tarp bought during spring trip."),
+            ("Session 25 (2023/04/18)", "outdoor camping ultralight钛 sleeping pad insulated quilt."),
+            ("Session 31 (2023/04/24)", "outdoor camping bear canister trekking poles alpine trail."),
+        ] {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: s.into(),
+                        content: format!("user: Bought {detail}"),
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "How many outdoor camping gear sessions do I have?".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                token_budget: 2400,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let titles: HashSet<&str> = brief.memories.iter().map(|m| m.title.as_str()).collect();
+        assert!(titles.contains("Session 19 (2023/04/10)"));
+        assert!(titles.contains("Session 25 (2023/04/18)"));
+        assert!(titles.contains("Session 31 (2023/04/24)"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

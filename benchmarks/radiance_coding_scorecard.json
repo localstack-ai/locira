@@ -1,6 +1,6 @@
 {
   "timestamp_utc": "2026-12-10T18:16:25Z",
-  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "binary": "target/release/locira",
   "models": {
     "Inkling-2-Mini-IQ4R": {
       "status": "completed",

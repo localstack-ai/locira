@@ -1,6 +1,6 @@
 {
   "timestamp_utc": "2026-12-10T16:27:58Z",
-  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "binary": "target/release/locira",
   "endpoints_probed": [
     "http://127.0.0.1:8000/v1",
     "http://127.0.0.1:8899/v1"

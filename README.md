@@ -1,5 +1,7 @@
 # Locira
 
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+
 **A local-first, CPU-native Rust cognitive multimodal memory engine that learns like a human and makes small models smarter over time.**
 
 Locira replaces raw codebase crawling with a **Two-Tier Brain Topology**: an always-on **Permanent Brain (`~/.locira/permanent/`)** holding universal skills, rules, and cross-project references, paired with a self-contained **Per-Project Brain (`<project>/.locira/`)** inside every project folder. Recall executes via a **Lead Researcher + 7 Parallel Specialist Interns**, enforces a **Mastery Gate** so AI-learned procedures only become permanent after repeated proven success, and renders live inside an embedded **3D Living Brain Atlas & Tuning GUI** (WebGL2 + Meta Quest WebXR VR).
@@ -82,8 +84,9 @@ Verified with isolated `python3 -I` unit tests ([`benchmarks/EVOLVING_API_CODING
 | **3-Era Evolving-API Coding (`12` tests)** | `Granite-4.2-3B-Q4_K_M` (`CPU`) | Naive `3/12 (25.0%)` | **`12/12 (100.0%)`** | **`+75.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
 | **3-Era Evolving-API Coding (`12` tests)** | `Inkling-2-Mini-IQ4R` (`GPU`) | Naive `2/12 (16.7%)` | **`12/12 (100.0%)`** | **`+83.3 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
 | **3-Era Evolving-API Coding (`12` tests)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `6/12 (50.0%)` | **`12/12 (100.0%)`** | **`+50.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
-| **Official Public `LoCoMo` (`N=97`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | NoMem `20/97 (20.6%)` / Naive `58/97 (59.8%)` | **`65/97 (67.0%)`** *(Neural ONNX CPU)* | **`+7.2 pp` vs Naive RAG**: Open-Domain **`46.2%`** (2x Naive), Multi-Hop **`87.5%`**, Temporal **`85.0%`**, `47.62 ms` host CPU `p50` |
-| **Official Public `LongMemEval-S` (`N=60`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `44/60 (73.3%)` | **`46/60 (76.7%)`** *(Neural ONNX CPU)* | **`+3.4 pp` vs Naive RAG**: **`10/10 (100%)`** `knowledge-update`, **`40%` vs `30%`** `multi-session`, MaxP sliding-window MiniLM rerank (`268.36 ms p50`) |
+| **Official Public `LoCoMo` (`N=1,986` Full)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | NoMem `446/1986 (22.5%)` / Naive `1205/1986 (60.7%)` | **`1420/1986 (71.5%)`** *(Neural ONNX CPU)* | **`+10.8 pp` vs Naive RAG**: Multi-Hop **`81.1%`**, Temporal **`73.8%`**, Single-Hop **`36.9%`**, Open-Domain **`34.4%`**, Adversarial **`81.6%`**, `36.46 ms` CPU `p50` |
+| **Official Public `LongMemEval-S` (`N=500` Full)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `330/500 (66.0%)` | **`382/500 (76.4%)`** *(Neural ONNX CPU)* | **`+10.4 pp` vs Naive RAG** (ties or beats Naive on all 6 categories): **`64.7%` vs `45.1%`** `multi-session`, **`70.7%` vs `56.4%`** `temporal`, `94.3%` `s-user`, `223.60 ms` CPU `p50` |
+| **`LongMemEval-S multi-session` + `locira sleep` (`N=30` A/B)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `5/30 (16.7%)` / Pre-Sleep `11/30 (36.7%)` | **`14/30 (46.7%)`** *(ONNX + Sleep Atomic Facts)* | **`+10.0 pp` over Pre-Sleep (`+30.0 pp` over Naive RAG)**: `3,610` atomic facts extracted, CPU recall `217.56 ms -> 130.32 ms p50` (`-40%`) |
 
 ---
 
@@ -118,8 +121,12 @@ flowchart LR
 
 ## Quick Start
 
-### 1. Build
+### 1. Portable Install or Build From Source
 ```bash
+# Portable installer (downloads release tarball or builds via Cargo, + pulls CPU ONNX models)
+./scripts/install.sh --with-onnx
+
+# Or build & test directly via Cargo
 cargo build --release --bin locira
 cargo test --workspace
 ```

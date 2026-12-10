@@ -353,7 +353,11 @@ async fn post_settings(
 }
 
 async fn post_sleep(State(st): State<AppState>) -> impl IntoResponse {
-    match st.store.run_sleep_consolidation_async().await {
+    match st
+        .store
+        .run_sleep_consolidation_with_infer(Some(st.researcher.infer.as_ref()))
+        .await
+    {
         Ok((rep, nodes, edges)) => {
             let sid = "sleep_wave".to_string();
             st.telemetry_sink

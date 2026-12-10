@@ -1,6 +1,6 @@
 {
   "timestamp_utc": "2026-12-10T18:53:39Z",
-  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "binary": "target/release/locira",
   "small_model_safe": true,
   "models": {
     "Qwen3.5-0.8B-Q4_K_M": {

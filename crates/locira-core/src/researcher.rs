@@ -306,6 +306,7 @@ impl LeadResearcher {
             .iter()
             .take(6)
             .chain(assoc_hits.iter().take(6))
+            .chain(perm_hits.iter().take(6))
             .map(|h| (h.store, h.item_id))
             .collect();
 
@@ -570,16 +571,30 @@ impl LeadResearcher {
 
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
-        // Filter noisy low-rerank candidates (keeping top-1 hit intact) to prevent small-model dilution.
+        // Filter noisy low-rerank candidates & enforce per-title session diversity.
         let min_rr = self.config.recall.min_rerank_score;
         let max_pb = self.config.recall.max_playbooks_packed.max(1);
         let mmr_lambda = self.config.recall.mmr_lambda;
+        let best_rr = scored.first().map(|e| e.1.rerank).unwrap_or(0.0);
         let mut filtered_scored = Vec::with_capacity(scored.len());
+        let mut deferred_same_title = Vec::new();
         let mut packed_token_sets: Vec<HashSet<String>> = Vec::new();
+        let mut title_counts: HashMap<String, usize> = HashMap::new();
+
         for (rank, entry) in scored.into_iter().enumerate() {
             let norm_s1 = (entry.2.stage1_score / max_s1).clamp(0.0, 1.0);
-            if rank >= 8 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
-                continue;
+            if !rerank_skipped {
+                // Hard neural rejection guard: if real MiniLM strongly rejects everything (logit < -8.6),
+                // drop false-premise distractors unless strong high-cosine neural vector match (> 0.72).
+                if best_rr < 0.015 && entry.1.rerank < 0.015 && entry.1.vec_text < 0.72 {
+                    continue;
+                }
+                if rank >= 2 && entry.1.rerank < 0.012 && entry.1.vec_text < 0.72 {
+                    continue;
+                }
+                if rank >= 8 && entry.1.rerank < min_rr && norm_s1 < 0.72 {
+                    continue;
+                }
             }
             let cand_tokens: HashSet<String> = format!("{} {}", entry.3.title, entry.3.content)
                 .to_ascii_lowercase()
@@ -593,6 +608,20 @@ impl LeadResearcher {
                 .fold(0.0_f64, f64::max);
             if rank > 0 && mmr_lambda < 0.99 && max_sim > 0.88 && max_sim > mmr_lambda {
                 continue;
+            }
+            let title_key = entry.3.title.trim().to_ascii_lowercase();
+            let seen_title = title_counts.get(&title_key).copied().unwrap_or(0);
+            if seen_title >= 2 {
+                deferred_same_title.push((entry, cand_tokens));
+                continue;
+            }
+            *title_counts.entry(title_key).or_insert(0) += 1;
+            packed_token_sets.push(cand_tokens);
+            filtered_scored.push(entry);
+        }
+        for (entry, cand_tokens) in deferred_same_title {
+            if filtered_scored.len() >= 8 {
+                break;
             }
             packed_token_sets.push(cand_tokens);
             filtered_scored.push(entry);
@@ -615,7 +644,7 @@ impl LeadResearcher {
                     .iter()
                     .enumerate()
                     .map(|(idx, (_, _, _, it))| {
-                        let lvl = if idx < 8 { 2 } else { 1 };
+                        let lvl = if idx < 10 { 2 } else { 1 };
                         (it.id, it.content_hash.clone(), lvl)
                     })
                     .collect();
@@ -658,7 +687,7 @@ impl LeadResearcher {
                 continue;
             }
 
-            let level = if idx < 8 {
+            let level = if idx < 10 {
                 CompressionLevel::L2
             } else {
                 CompressionLevel::L1

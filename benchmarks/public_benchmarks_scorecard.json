@@ -1,259 +1,299 @@
 {
-  "timestamp_utc": "2026-12-10T20:49:04Z",
-  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "timestamp_utc": "2026-12-10T22:32:20Z",
+  "binary": "target/release/locira",
   "model": "Qwen4-35B-A3B-Unbound",
   "endpoint": "http://127.0.0.1:8000/v1",
   "models_dir": "/tmp/locira_onnx_models/models",
   "server_mode": true,
+  "workers": 8,
   "locomo": {
-    "questions_evaluated": 97,
+    "questions_evaluated": 1986,
     "cpu_recall_ms": {
-      "p50": 47.62,
-      "p95": 60.46
+      "p50": 36.46,
+      "p95": 46.66
     },
     "arms": {
       "no_memory": {
-        "correct": 20,
-        "total": 97,
-        "f1_sum": 20.0,
+        "correct": 446,
+        "total": 1986,
+        "f1_sum": 447.0774569153293,
         "by_cat": {
-          "Single-Hop": {
+          "Multi-Hop": {
             "correct": 0,
-            "total": 20,
-            "f1_sum": 0.0,
+            "total": 841,
+            "f1_sum": 0.450965250965251,
             "judge_acc_pct": 0.0,
-            "avg_token_f1": 0.0
+            "avg_token_f1": 0.001
           },
           "Temporal": {
             "correct": 0,
-            "total": 20,
+            "total": 321,
             "f1_sum": 0.0,
             "judge_acc_pct": 0.0,
             "avg_token_f1": 0.0
           },
           "Open-Domain": {
             "correct": 0,
-            "total": 13,
-            "f1_sum": 0.0,
+            "total": 96,
+            "f1_sum": 0.6264916643640048,
             "judge_acc_pct": 0.0,
-            "avg_token_f1": 0.0
+            "avg_token_f1": 0.007
           },
-          "Multi-Hop": {
+          "Single-Hop": {
             "correct": 0,
-            "total": 24,
+            "total": 282,
             "f1_sum": 0.0,
             "judge_acc_pct": 0.0,
             "avg_token_f1": 0.0
           },
           "Adversarial": {
-            "correct": 20,
-            "total": 20,
-            "f1_sum": 20.0,
+            "correct": 446,
+            "total": 446,
+            "f1_sum": 446.0,
             "judge_acc_pct": 100.0,
             "avg_token_f1": 1.0
           }
         },
-        "judge_acc_pct": 20.6,
-        "avg_token_f1": 0.206
+        "judge_acc_pct": 22.5,
+        "avg_token_f1": 0.225
       },
       "naive_rag": {
-        "correct": 58,
-        "total": 97,
-        "f1_sum": 27.090812528307133,
+        "correct": 1205,
+        "total": 1986,
+        "f1_sum": 582.9841837797303,
         "by_cat": {
-          "Single-Hop": {
-            "correct": 4,
-            "total": 20,
-            "f1_sum": 0.8880753752787721,
-            "judge_acc_pct": 20.0,
-            "avg_token_f1": 0.044
-          },
-          "Temporal": {
-            "correct": 15,
-            "total": 20,
-            "f1_sum": 3.152557742577406,
-            "judge_acc_pct": 75.0,
-            "avg_token_f1": 0.158
+          "Multi-Hop": {
+            "correct": 553,
+            "total": 841,
+            "f1_sum": 137.62339403066917,
+            "judge_acc_pct": 65.8,
+            "avg_token_f1": 0.164
           },
           "Open-Domain": {
-            "correct": 3,
-            "total": 13,
-            "f1_sum": 0.8697260675500678,
-            "judge_acc_pct": 23.1,
-            "avg_token_f1": 0.067
+            "correct": 24,
+            "total": 96,
+            "f1_sum": 3.885394628763714,
+            "judge_acc_pct": 25.0,
+            "avg_token_f1": 0.04
           },
-          "Multi-Hop": {
-            "correct": 18,
-            "total": 24,
-            "f1_sum": 4.180453342900888,
-            "judge_acc_pct": 75.0,
-            "avg_token_f1": 0.174
+          "Temporal": {
+            "correct": 184,
+            "total": 321,
+            "f1_sum": 37.34621208860945,
+            "judge_acc_pct": 57.3,
+            "avg_token_f1": 0.116
+          },
+          "Single-Hop": {
+            "correct": 61,
+            "total": 282,
+            "f1_sum": 21.129183031688182,
+            "judge_acc_pct": 21.6,
+            "avg_token_f1": 0.075
           },
           "Adversarial": {
-            "correct": 18,
-            "total": 20,
-            "f1_sum": 18.0,
-            "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.9
+            "correct": 383,
+            "total": 446,
+            "f1_sum": 383.0,
+            "judge_acc_pct": 85.9,
+            "avg_token_f1": 0.859
           }
         },
-        "judge_acc_pct": 59.8,
-        "avg_token_f1": 0.279
+        "judge_acc_pct": 60.7,
+        "avg_token_f1": 0.294
       },
       "locira_v4": {
-        "correct": 65,
-        "total": 97,
-        "f1_sum": 24.59538259997104,
+        "correct": 1420,
+        "total": 1986,
+        "f1_sum": 593.9555606571342,
         "by_cat": {
+          "Multi-Hop": {
+            "correct": 682,
+            "total": 841,
+            "f1_sum": 156.07191332691747,
+            "judge_acc_pct": 81.1,
+            "avg_token_f1": 0.186
+          },
           "Single-Hop": {
-            "correct": 7,
-            "total": 20,
-            "f1_sum": 1.2310511625924108,
-            "judge_acc_pct": 35.0,
-            "avg_token_f1": 0.062
+            "correct": 104,
+            "total": 282,
+            "f1_sum": 24.867938887306174,
+            "judge_acc_pct": 36.9,
+            "avg_token_f1": 0.088
           },
           "Temporal": {
-            "correct": 17,
-            "total": 20,
-            "f1_sum": 3.174294455444576,
-            "judge_acc_pct": 85.0,
-            "avg_token_f1": 0.159
+            "correct": 237,
+            "total": 321,
+            "f1_sum": 42.219224274404816,
+            "judge_acc_pct": 73.8,
+            "avg_token_f1": 0.132
           },
           "Open-Domain": {
-            "correct": 6,
-            "total": 13,
-            "f1_sum": 0.8260025568653079,
-            "judge_acc_pct": 46.2,
-            "avg_token_f1": 0.064
-          },
-          "Multi-Hop": {
-            "correct": 21,
-            "total": 24,
-            "f1_sum": 5.364034425068745,
-            "judge_acc_pct": 87.5,
-            "avg_token_f1": 0.224
+            "correct": 33,
+            "total": 96,
+            "f1_sum": 6.796484168506009,
+            "judge_acc_pct": 34.4,
+            "avg_token_f1": 0.071
           },
           "Adversarial": {
-            "correct": 14,
-            "total": 20,
-            "f1_sum": 14.0,
-            "judge_acc_pct": 70.0,
-            "avg_token_f1": 0.7
+            "correct": 364,
+            "total": 446,
+            "f1_sum": 364.0,
+            "judge_acc_pct": 81.6,
+            "avg_token_f1": 0.816
           }
         },
-        "judge_acc_pct": 67.0,
-        "avg_token_f1": 0.254
+        "judge_acc_pct": 71.5,
+        "avg_token_f1": 0.299
       }
     }
   },
   "longmemeval_s": {
-    "questions_evaluated": 60,
+    "questions_evaluated": 500,
     "cpu_recall_ms": {
-      "p50": 268.36,
-      "p95": 357.88
+      "p50": 223.6,
+      "p95": 280.85
     },
     "arms": {
       "naive_rag": {
-        "correct": 44,
-        "total": 60,
-        "f1_sum": 7.573417064273,
+        "correct": 330,
+        "total": 500,
+        "f1_sum": 76.49814383462717,
         "by_type": {
-          "knowledge-update": {
-            "correct": 8,
-            "total": 10,
-            "f1_sum": 0.4246240008572206,
-            "judge_acc_pct": 80.0,
-            "avg_token_f1": 0.042
-          },
           "multi-session": {
-            "correct": 3,
-            "total": 10,
-            "f1_sum": 0.8991969111197214,
-            "judge_acc_pct": 30.0,
-            "avg_token_f1": 0.09
-          },
-          "single-session-assistant": {
-            "correct": 9,
-            "total": 10,
-            "f1_sum": 1.7759105265073796,
-            "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.178
-          },
-          "single-session-preference": {
-            "correct": 7,
-            "total": 10,
-            "f1_sum": 1.1239639872644671,
-            "judge_acc_pct": 70.0,
-            "avg_token_f1": 0.112
-          },
-          "single-session-user": {
-            "correct": 9,
-            "total": 10,
-            "f1_sum": 2.0107888235795213,
-            "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.201
-          },
-          "temporal-reasoning": {
-            "correct": 8,
-            "total": 10,
-            "f1_sum": 1.3389328149446904,
-            "judge_acc_pct": 80.0,
-            "avg_token_f1": 0.134
-          }
-        },
-        "judge_acc_pct": 73.3,
-        "avg_token_f1": 0.126
-      },
-      "locira_v4": {
-        "correct": 46,
-        "total": 60,
-        "f1_sum": 7.342028045087969,
-        "by_type": {
-          "knowledge-update": {
-            "correct": 10,
-            "total": 10,
-            "f1_sum": 0.43532152749311,
-            "judge_acc_pct": 100.0,
-            "avg_token_f1": 0.044
-          },
-          "multi-session": {
-            "correct": 4,
-            "total": 10,
-            "f1_sum": 0.8990968673785404,
-            "judge_acc_pct": 40.0,
-            "avg_token_f1": 0.09
-          },
-          "single-session-assistant": {
-            "correct": 9,
-            "total": 10,
-            "f1_sum": 1.9254452317803337,
-            "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.193
-          },
-          "single-session-preference": {
-            "correct": 7,
-            "total": 10,
-            "f1_sum": 1.103171296493423,
-            "judge_acc_pct": 70.0,
+            "correct": 60,
+            "total": 133,
+            "f1_sum": 14.629234857477467,
+            "judge_acc_pct": 45.1,
             "avg_token_f1": 0.11
           },
           "single-session-user": {
-            "correct": 9,
-            "total": 10,
-            "f1_sum": 1.7812962962962966,
-            "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.178
+            "correct": 62,
+            "total": 70,
+            "f1_sum": 16.805802168502314,
+            "judge_acc_pct": 88.6,
+            "avg_token_f1": 0.24
           },
           "temporal-reasoning": {
-            "correct": 7,
-            "total": 10,
-            "f1_sum": 1.1976968256462637,
-            "judge_acc_pct": 70.0,
+            "correct": 75,
+            "total": 133,
+            "f1_sum": 18.851740082691105,
+            "judge_acc_pct": 56.4,
+            "avg_token_f1": 0.142
+          },
+          "knowledge-update": {
+            "correct": 69,
+            "total": 78,
+            "f1_sum": 12.299804147157017,
+            "judge_acc_pct": 88.5,
+            "avg_token_f1": 0.158
+          },
+          "single-session-preference": {
+            "correct": 20,
+            "total": 30,
+            "f1_sum": 3.59927477507508,
+            "judge_acc_pct": 66.7,
             "avg_token_f1": 0.12
+          },
+          "single-session-assistant": {
+            "correct": 44,
+            "total": 56,
+            "f1_sum": 10.312287803724166,
+            "judge_acc_pct": 78.6,
+            "avg_token_f1": 0.184
           }
         },
-        "judge_acc_pct": 76.7,
-        "avg_token_f1": 0.122
+        "judge_acc_pct": 66.0,
+        "avg_token_f1": 0.153
+      },
+      "locira_v4": {
+        "correct": 382,
+        "total": 500,
+        "f1_sum": 79.4480818939959,
+        "by_type": {
+          "knowledge-update": {
+            "correct": 69,
+            "total": 78,
+            "f1_sum": 11.730550211489035,
+            "judge_acc_pct": 88.5,
+            "avg_token_f1": 0.15
+          },
+          "single-session-user": {
+            "correct": 66,
+            "total": 70,
+            "f1_sum": 17.806243249240538,
+            "judge_acc_pct": 94.3,
+            "avg_token_f1": 0.254
+          },
+          "single-session-assistant": {
+            "correct": 44,
+            "total": 56,
+            "f1_sum": 10.074475524966122,
+            "judge_acc_pct": 78.6,
+            "avg_token_f1": 0.18
+          },
+          "multi-session": {
+            "correct": 86,
+            "total": 133,
+            "f1_sum": 16.781504356300704,
+            "judge_acc_pct": 64.7,
+            "avg_token_f1": 0.126
+          },
+          "temporal-reasoning": {
+            "correct": 94,
+            "total": 133,
+            "f1_sum": 19.22743400194838,
+            "judge_acc_pct": 70.7,
+            "avg_token_f1": 0.145
+          },
+          "single-session-preference": {
+            "correct": 23,
+            "total": 30,
+            "f1_sum": 3.8278745500510336,
+            "judge_acc_pct": 76.7,
+            "avg_token_f1": 0.128
+          }
+        },
+        "judge_acc_pct": 76.4,
+        "avg_token_f1": 0.159
+      }
+    }
+  },
+  "sleep_multisession_ab": {
+    "questions_evaluated": 30,
+    "facts_extracted_total": 3610,
+    "clusters_synthesized_total": 0,
+    "sleep_warnings": [
+      "dd2973ad: Sleep LLM (openai_compatible/Qwen4-35B-A3B-Unbound) fallback to CPU: Failed to parse sleep JSON payload: {\n  \"items\": [\n    {\n      \"id\": 86,\n      \"kind\": \"episode\",\n      \"brain_region\": \"temporal\",\n      \"summary_l0\": \"User requested English-to-Japanese translation of a philosophical quote about physical confidence.\",\n      \"summary_l1\": \"In Session 26 (2023-05-25), the user asked for a Japanese translation of an English passage about people who respond negatively to broad physical certainty not being worth worrying about. The assistant translated it into Japanese and then back into English for verification.\",\n      \"topic_path\": \"conversations/translation\"\n    },\n    {\n      \"id\": 89,\n      \"kind\": \"episode\",\n      \"brain_region\": \"temporal\",\n      \"summary_l0\": \"User discussed theater history podcast and its value for acting craft.\",\n      \"summary_l1\": \"In Session 27 (2023-05-25), the user mentioned listening to a theater history podcast and asked whether knowing theater history helps as an actor. The assistant outlined benefits including contextual understanding, style/period awareness, and deeper appreciation for the craft.\",\n      \"topic_path\": \"acting/theater_history\"\n    },\n    {\n      \"id\": 90,\n      \"kind\": \"episode\",\n      \"brain_region\": \"temporal\",\n      \"summary_l0\": \"User asked about audition preparation tips and monologue rehearsal time.\",\n      \"summary_l1\": \"In Session 27 (2023-05-25), the user discussed preparing for an audition for a role like Beneatha in 'A Raisin in the Sun.' The assistant provided tips on leveraging acting classes, social justice passion, and monologue preparation. User asked about rehearsal time allocation.\",\n      \"topic_path\": \"acting/audition_preparation\"\n    },\n    {\n      \"id\": 91,\n      \"kind\": \"episode\",\n      \"brain_region\": \"temporal\",\n      \"summary_l0\": \"User organizing new apartment and creating a digital catalog of antique collection.\",\n      \"summary_l1\": \"In Session 28 (2023-05-25), the user mentioned recently acquiring antiques, organizing a new apartment two days prior, and dedicating a shelf to their collection. They requested help creating a digital catalog with fields for item ID, description, provenance, date, maker, materials, and condition.\",\n      \"topic_path\": \"personal/antiques_collection\"\n    }\n  ],\n  \"edges\": [\n    { \"src_id\": 89, \"dst_id\": 90, \"rel\": \"relates_to\", \"weight\": 0.85 },\n    { \"src_id\": 86, \"dst_id\": 89, \"rel\": \"similar_to\", \"weight\": 0.3 }\n  ],\n  \"lessons\": [],\n  \"facts\": [\n    {\n      \"source_item_id\": 89,\n      \"title\": \"User is an actor studying theater history via podcast\",\n      \"content\": \"As of 2023-05-25, the user is an actor who has been listening to a podcast about theater history and is learning about different theatrical forms and styles.\",\n      \"topic_path\": \"user/activities\",\n      \"event_date\": \"2023-05-25\"\n    },\n    {\n      \"source_item_id\": 90,\n      \"title\": \"User has acting class experience and social justice passion\",\n      content\": \"As of 2023-05-25, the user has formal acting class training and a passion for social justice, and is preparing for auditions including roles like Beneatha in 'A Raisin in the Sun.'\",\n      \"topic_path\": \"user/skills\",\n      \"event_date\": \"2023-05-25\"\n    },\n    {\n      \"source_item_id\": 91,\n      \"title\": \"User recently moved into a new apartment and collects antiques\",\n      content\": \"As of approximately 2023-05-23, the user organized their new apartment and dedicated a shelf to their antique collection. They are building a digital catalog of their antiques.\",\n      \"topic_path\": \"user/life_events\",\n      \"event_date\": \"2023-05-23\"\n    }\n  ]\n}"
+    ],
+    "cpu_recall_ms_before_sleep": {
+      "p50": 217.56,
+      "p95": 279.87
+    },
+    "cpu_recall_ms_after_sleep": {
+      "p50": 130.32,
+      "p95": 178.41
+    },
+    "arms": {
+      "naive_rag": {
+        "correct": 5,
+        "total": 30,
+        "f1_sum": 1.564422973572127,
+        "judge_acc_pct": 16.7,
+        "avg_token_f1": 0.052
+      },
+      "locira_onnx": {
+        "correct": 11,
+        "total": 30,
+        "f1_sum": 1.8119588694035365,
+        "judge_acc_pct": 36.7,
+        "avg_token_f1": 0.06
+      },
+      "locira_onnx_sleep": {
+        "correct": 14,
+        "total": 30,
+        "f1_sum": 1.9103133957721128,
+        "judge_acc_pct": 46.7,
+        "avg_token_f1": 0.064
       }
     }
   }

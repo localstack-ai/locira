@@ -438,7 +438,7 @@ impl Default for RecallSection {
         Self {
             default_depth: "fast".into(),
             default_token_budget: 1500,
-            rerank_top_n: 28,
+            rerank_top_n: 22,
             max_rerank_tokens: 256,
             alpha_conv: 0.25,
             beta_spread: 0.15,
