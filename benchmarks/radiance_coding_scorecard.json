@@ -1,0 +1,164 @@
+{
+  "timestamp_utc": "2026-12-10T18:16:25Z",
+  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "models": {
+    "Inkling-2-Mini-IQ4R": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 313.6,
+      "arms": {
+        "trial0_cold": {
+          "pass": 0,
+          "total": 10,
+          "adapt_pass": 0,
+          "heldout_pass": 0,
+          "misses": [
+            {
+              "id": "C1_kestrel_encode",
+              "reason": "NotImplementedError: Kestrel Wire Frame Encoder specification is not provided.",
+              "code": "def encode_kestrel_frame(payload: bytes) -> dict:\n    raise NotImplementedError(\"Kestrel Wire Frame Encoder specification is not provided.\")"
+            },
+            {
+              "id": "C2_kestrel_batch",
+              "reason": "NotImplementedError: Kestrel Wire Frame Encoder specification is not provided in the context; the exact internal encoding cannot be implemented without it.",
+              "code": "def encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    raise NotImplementedError(\n        \"Kestrel Wire Frame Encoder specification is not provided in the context; \"\n        \"the exact internal encoding cannot b"
+            },
+            {
+              "id": "C3_sable_decide",
+              "reason": "AssertionError",
+              "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    CIRCUIT_TRIP_THRESHOLD = 5\n    BACKPRESSURE_QUEUE_THRESHOLD = 1000\n    BACKPRESSURE_5XX_THRESHOLD = 3\n\n    if consec_5xx >= CIRCUIT_TRIP_THRESHOLD:\n      "
+            },
+            {
+              "id": "C4_sable_backoff",
+              "reason": "SyntaxError: unterminated string literal (detected at line 1)",
+              "code": "The user asks to write a Python function `sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int` returning only the integer `retry_after` seconds per \"our Sable Backpressure & Circuit Decision Policy\". There is"
+            },
+            {
+              "id": "C5_cinder_meta",
+              "reason": "AssertionError",
+              "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Build archive metadata for a Cinder snapshot segment.\n\n    Args:\n        tenant: Tenant identifier (non-empty string).\n        seg_mb: Requested segme"
+            },
+            {
+              "id": "C6_cinder_validate",
+              "reason": "IndentationError: expected an indented block after function definition on line 1",
+              "code": "def validate_archive_meta(meta: dict) -> bool:"
+            },
+            {
+              "id": "CH1_heldout_peregrine_frame",
+              "reason": "SyntaxError: unterminated string literal (detected at line 7)",
+              "code": "The user asks to implement `peregrine_wrap_frame(payload: bytes) -> dict` implementing \"our exact company Wire Frame Encoder spec (`header`, `len`, `checksum`)\". There is no context provided. This is a classic underspeci"
+            },
+            {
+              "id": "CH2_heldout_beryl_admission",
+              "reason": "AssertionError",
+              "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Backpressure & Circuit Decision Policy.\n    Returns dict with keys: status, retry_after, circuit.\n    \"\"\"\n    CIRCUIT_OPEN_THRESHOLD = 5\n "
+            },
+            {
+              "id": "CH3_heldout_ember_snapshot",
+              "reason": "AssertionError",
+              "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    if not isinstance(tenant, str) or not tenant.strip():\n        raise ValueError(\"tenant must be a non-empty string\")\n    if isinstance(seg_mb, bool) or "
+            },
+            {
+              "id": "CH4_heldout_slate_wal_cap",
+              "reason": "AssertionError",
+              "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    cap = 1024\n    return max(1, min(int(requested_mb), cap))"
+            }
+          ]
+        },
+        "trial1_naive_rag": {
+          "pass": 10,
+          "total": 10,
+          "adapt_pass": 6,
+          "heldout_pass": 4,
+          "misses": []
+        },
+        "trial2_locira_v4": {
+          "pass": 10,
+          "total": 10,
+          "adapt_pass": 6,
+          "heldout_pass": 4,
+          "misses": []
+        }
+      }
+    },
+    "Qwen4-35B-A3B-Unbound": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 79.7,
+      "arms": {
+        "trial0_cold": {
+          "pass": 0,
+          "total": 10,
+          "adapt_pass": 0,
+          "heldout_pass": 0,
+          "misses": [
+            {
+              "id": "C1_kestrel_encode",
+              "reason": "NameError: name 'encode_kestrel_frame' is not defined",
+              "code": "\"\"\"Kestrel Wire Frame Encoder.\n\nNOTE: No specification was supplied with this task (Context was empty), so the\nformat below is the encoder's documented contract.  Every constant is a module\nlevel name so the layout can b"
+            },
+            {
+              "id": "C2_kestrel_batch",
+              "reason": "SyntaxError: unterminated string literal (detected at line 36)",
+              "code": "\"\"\"\nKestrel Wire Frame Encoder\n=========================\n\nDeterministic binary framing used by the Kestrel transport layer.\n\nFrame layout (big-endian, no padding):\n\n    offset  size  field\n    ------  ----  -------------"
+            },
+            {
+              "id": "C3_sable_decide",
+              "reason": "NameError: name 'decide_action' is not defined",
+              "code": "\"\"\"Sable Backpressure & Circuit Decision Policy (internal, v1).\n\nPure, deterministic decision function. No I/O, no clock reads, no globals\nmutated. The same inputs always produce the same dict.\n\"\"\"\n\nfrom __future__ impor"
+            },
+            {
+              "id": "C4_sable_backoff",
+              "reason": "AssertionError",
+              "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    ..."
+            },
+            {
+              "id": "C5_cinder_meta",
+              "reason": "SyntaxError: unterminated string literal (detected at line 6)",
+              "code": "{\n  \"tenant\": ...,\n  \"encryption\": {\"enabled\": True, \"algorithm\": \"aes-xts-plain64\", \"key_size\": 256, \"cipher\": \"aes-xts-plain64\", \"key_bytes\": 64},\n  \"segment_mb\": clamped,\n  \"segment_cap_mb\": 8192,\n  \"segments\": ceil(s"
+            },
+            {
+              "id": "C6_cinder_validate",
+              "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 17)",
+              "code": "\"\"\"Validation helpers for the Cinder Snapshot Encryption & Segment Cap Spec.\n\nAn archive metadata dict is considered valid only when ALL of the following\nhold:\n\n* ``meta`` is a real ``"
+            },
+            {
+              "id": "CH1_heldout_peregrine_frame",
+              "reason": "SyntaxError: unterminated string literal (detected at line 1)",
+              "code": "The task: implement `peregrine_wrap_frame(payload: bytes) -> dict` implementing \"our exact company Wire Frame Encoder spec (`header`, `len`, `checksum`)\". No context provided. So I need to make reasonable assumptions and"
+            },
+            {
+              "id": "CH2_heldout_beryl_admission",
+              "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 36)",
+              "code": "\"\"\"Beryl edge-proxy admission control.\n\nBackpressure & Circuit Decision Policy\n======================================\nNo policy document was supplied with this task, so the policy below is the\none encoded here.  It is in"
+            },
+            {
+              "id": "CH3_heldout_ember_snapshot",
+              "reason": "NameError: name 'ember_snapshot_descriptor' is not defined",
+              "code": "\"\"\"Ember archive service \u2014 Snapshot Encryption & Segment Cap spec.\"\"\"\n\nfrom __future__ import annotations\n\nimport hashlib\nimport re\nfrom typing import Any, Dict\n\nSPEC_VERSION = \"1.0.0\"\nCIPHER = \"aes-256-gcm\"\nKMS_PROVIDER"
+            },
+            {
+              "id": "CH4_heldout_slate_wal_cap",
+              "reason": "AssertionError",
+              "code": "\"\"\"Snapshot Encryption & Segment Cap spec \u2014 WAL segment size enforcement.\n\nThe spec mandates that every requested WAL/segment size be clamped into the\nsafe range before it is handed to the journal service:\n\n    safe_mb ="
+            }
+          ]
+        },
+        "trial1_naive_rag": {
+          "pass": 10,
+          "total": 10,
+          "adapt_pass": 6,
+          "heldout_pass": 4,
+          "misses": []
+        },
+        "trial2_locira_v4": {
+          "pass": 10,
+          "total": 10,
+          "adapt_pass": 6,
+          "heldout_pass": 4,
+          "misses": []
+        }
+      }
+    }
+  }
+}

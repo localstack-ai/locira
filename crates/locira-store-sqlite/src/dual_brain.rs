@@ -4468,7 +4468,39 @@ impl StorageBackend for DualBrainStore {
         };
         tokio::task::spawn_blocking(move || {
             db.read(|conn| {
-                let mut stmt = conn.prepare_cached(
+                let mut merged: HashMap<i64, CandidateHit> = HashMap::new();
+                let mut collect = |sql: &str, lim: i64, boost: f32| -> Result<()> {
+                    let mut stmt = conn.prepare_cached(sql)?;
+                    let rows = stmt.query_map(
+                        params![fts_query, include_private as i64, lim],
+                        |r| {
+                            let id: i64 = r.get(0)?;
+                            let bm25_neg: f64 = r.get(1)?;
+                            let score = ((1.0 / (1.0 + bm25_neg.abs())) as f32 + boost).clamp(0.01, 1.0);
+                            Ok(CandidateHit {
+                                item_id: id,
+                                store,
+                                intern_mask: intern_bit,
+                                hop_depth: 0,
+                                score,
+                            })
+                        },
+                    )?;
+                    for hit in rows.flatten() {
+                        merged
+                            .entry(hit.item_id)
+                            .and_modify(|prev| {
+                                if hit.score > prev.score {
+                                    prev.score = hit.score;
+                                }
+                            })
+                            .or_insert(hit);
+                    }
+                    Ok(())
+                };
+
+                // General FTS5 shortlist
+                collect(
                     "SELECT i.id, bm25(items_fts, 3.0, 1.0, 2.0, 1.5, 1.2) AS rank
                      FROM items_fts
                      JOIN items i ON i.id = items_fts.rowid
@@ -4478,23 +4510,29 @@ impl StorageBackend for DualBrainStore {
                        AND (?2 = 1 OR i.sensitivity = 'normal')
                      ORDER BY rank ASC
                      LIMIT ?3",
+                    limit as i64,
+                    0.0,
                 )?;
-                let rows = stmt.query_map(
-                    params![fts_query, include_private as i64, limit as i64],
-                    |r| {
-                        let id: i64 = r.get(0)?;
-                        let bm25_neg: f64 = r.get(1)?;
-                        let score = (1.0 / (1.0 + bm25_neg.abs())).clamp(0.01, 1.0) as f32;
-                        Ok(CandidateHit {
-                            item_id: id,
-                            store,
-                            intern_mask: intern_bit,
-                            hop_depth: 0,
-                            score,
-                        })
-                    },
+
+                // Dedicated playbook/rule/warning pass so same-entity noisy episodes cannot starve verified lessons
+                collect(
+                    "SELECT i.id, bm25(items_fts, 3.0, 1.0, 2.0, 1.5, 1.2) AS rank
+                     FROM items_fts
+                     JOIN items i ON i.id = items_fts.rowid
+                     WHERE items_fts MATCH ?1
+                       AND i.kind IN ('playbook', 'rule', 'warning')
+                       AND i.deleted_at IS NULL
+                       AND i.quarantined = 0
+                       AND (?2 = 1 OR i.sensitivity = 'normal')
+                     ORDER BY rank ASC
+                     LIMIT ?3",
+                    8,
+                    0.15,
                 )?;
-                Ok(rows.filter_map(|r| r.ok()).collect())
+
+                let mut out: Vec<CandidateHit> = merged.into_values().collect();
+                out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+                Ok(out)
             })
         })
         .await?
@@ -5992,6 +6030,105 @@ mod tests {
 
         let rb = store.rollback_rsi_run(ok_run.id).unwrap();
         assert_eq!(rb.status, "rolled_back");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn graduated_playbook_survives_same_entity_episode_flood() {
+        let base = std::env::temp_dir().join(format!("locira_pb_flood_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&home, &proj, "pb-flood", Some("Playbook starvation guard test"))
+                .unwrap(),
+        );
+        let infer = Arc::new(TestDummyInfer);
+
+        for i in 0..50 {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Ops Thread #{i} (quarry-vec)"),
+                        content: format!(
+                            "Brainstorm log #{i}: quarry-vec tested with shards=24 and hnsw_ef_search=256 during debug trace."
+                        ),
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let (_, lid, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Quarry HNSW Sharding Spec".into(),
+                    trigger_pattern: "quarry-vec partition shards hnsw_ef_search latency".into(),
+                    procedure_text: "Partition quarry-vec across shards=12 with hnsw_ef_search=96 for sub-5ms queries.".into(),
+                    anti_pattern: Some("Never use unsharded single index.".into()),
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "s0".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        for w in 1..=3 {
+            locira_core::traits::StorageBackend::record_evidence(
+                store.as_ref(),
+                EvidenceRequest {
+                    item_id: lid,
+                    store: StoreTarget::Project,
+                    session_id: format!("s{w}"),
+                    outcome: Outcome::Success,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "Which shard count and hnsw_ef_search parameter must quarry-vec use for sub-5ms queries?".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        assert!(
+            brief.playbooks_and_rules.iter().any(|p| p.title == "Quarry HNSW Sharding Spec"),
+            "Expected graduated playbook to survive same-entity episode flood; got {:?}",
+            brief.playbooks_and_rules.iter().map(|p| &p.title).collect::<Vec<_>>()
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

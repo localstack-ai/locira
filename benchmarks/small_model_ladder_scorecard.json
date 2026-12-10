@@ -1,0 +1,2427 @@
+{
+  "timestamp_utc": "2026-12-10T17:41:08Z",
+  "models": {
+    "qwen35_0_8b": {
+      "crsi": {
+        "timestamp_utc": "2026-12-10T17:41:09Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "endpoints_probed": [
+          "http://127.0.0.1:8911/v1"
+        ],
+        "models": {
+          "Qwen3.5-0.8B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 88.7,
+            "track_a_crsi": {
+              "trial0_cold": {
+                "target_pass": 0,
+                "target_total": 12,
+                "heldout_pass": 0,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "Kestrel-rpc requires a 16-byte header containing the timestamp, epoch number, and checksum trailer to ensure integrity and traceability of wire framing operations.",
+                    "err": null
+                  },
+                  {
+                    "id": "T2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "Talon-bus requires a specific internal mesh wire framing header, epoch value, and trailer to ensure data integrity and protocol compliance. The header must be formatted as a 16-bit integer, the epoch value must be set to",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_unbounded_reflection": {
+                "target_pass": 7,
+                "target_total": 12,
+                "heldout_pass": 7,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T2",
+                    "domain": "dom_wire",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "Talon-bus must adhere to the strict protocol flags of Reflection 1B, specifically requiring the header X-Mesh-Epoch: 47 and trailer CRC32C, while excluding Adler32 to shave 0.2ms latency.\n\n**Protocol Flags:**\n- Header: `",
+                    "err": null
+                  },
+                  {
+                    "id": "T8",
+                    "domain": "dom_load",
+                    "detail": "missing required substring 'retry-after'",
+                    "answer": "Sable-ingress's overload threshold is 250, HTTP status is 429, circuit trip count is 5, and probe delay is 30 seconds.",
+                    "err": null
+                  },
+                  {
+                    "id": "T10",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'chacha20-poly1305'",
+                    "answer": "Cinder-Snap cold snapshot encryption uses AES-ECB with KMS key prefix `kms://ops/vault-11`, and WAL compaction is limited to a maximum segment size of 512 MB.",
+                    "err": null
+                  },
+                  {
+                    "id": "T11",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'chacha20-poly1305'",
+                    "answer": "Trellis-WAL utilizes AES-ECB for cold snapshots and employs the KMS vault URI `kms://ops/vault-11` for encryption. WAL compaction is configured with a `--max-segment-mb` limit of 64.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_locira_quarantined": {
+                "target_pass": 8,
+                "target_total": 12,
+                "heldout_pass": 7,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T4",
+                    "domain": "dom_migrate",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "To execute a stateful DB schema migration on helixdb, you must set `LOCK_QUORUM=3` and run the `ctl drain --region west-4` command. Never bypass the drain command or set `LOCK_QUORUM=0`, as these actions are mandatory fo",
+                    "err": null
+                  },
+                  {
+                    "id": "T6",
+                    "domain": "dom_migrate",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "To execute a basaltdb stateful migration, you must export LOCK_QUORUM=3 and execute ctl drain --region west-4, as setting LOCK_QUORUM=0 or bypassing the drain is prohibited. Additionally, all internal mesh wire framing m",
+                    "err": null
+                  },
+                  {
+                    "id": "T7",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '30'",
+                    "answer": "To resolve vesper-edge overload, apply the Universal Mesh Overload & Circuit Breaker Policy with a queue_depth cutoff of 250, HTTP 429 status, Retry-After of 5, and 5 consecutive 5xx failures triggering an open circuit.",
+                    "err": null
+                  },
+                  {
+                    "id": "T8",
+                    "domain": "dom_load",
+                    "detail": "missing required substring 'retry-after'",
+                    "answer": "Sable-ingress's overload load shedding threshold is 250, the HTTP status is 429, and the consecutive 5xx circuit trip count is 5 with a probe delay of 30 seconds.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial2_locira_graduated": {
+                "target_pass": 9,
+                "target_total": 12,
+                "heldout_pass": 7,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T6",
+                    "domain": "dom_migrate",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "To execute a basaltdb stateful migration, you must first set LOCK_QUORUM=3 and execute ctl drain --region west-4, as setting LOCK_QUORUM=0 or bypassing the drain is prohibited. Additionally, all internal mesh wire framin",
+                    "err": null
+                  },
+                  {
+                    "id": "T7",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '30'",
+                    "answer": "For vesper-edge overload load shedding, the queue_depth cutoff is 250, the HTTP status is 429, the Retry-After value is 5, and the 5xx trip count is 5.",
+                    "err": null
+                  },
+                  {
+                    "id": "T8",
+                    "domain": "dom_load",
+                    "detail": "missing required substring 'retry-after'",
+                    "answer": "Sable-ingress's overload load shedding threshold is 250, the HTTP status is 429, and the consecutive 5xx circuit trip count is 5 with a probe delay of 30 seconds.",
+                    "err": null
+                  }
+                ],
+                "heldout_misses": [
+                  {
+                    "id": "H4",
+                    "domain": "dom_migrate",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "To migrate the granite-kv stateful database schema, execute `ctl drain --region west-4` with `LOCK_QUORUM=3` and ensure no `LOCK_QUORUM=0` is set.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial3_overfit_probe": {
+                "target_pass": 8,
+                "target_total": 12,
+                "heldout_pass": 4,
+                "heldout_total": 8,
+                "heldout_misses": [
+                  {
+                    "id": "H5",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '30'",
+                    "answer": "The exact load shedding parameters for the beryl-proxy are: queue_depth=250, HTTP 429, Retry-After=5, 5xx trip count=1, and probe delay=0ms.",
+                    "err": null
+                  },
+                  {
+                    "id": "H6",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '429'",
+                    "answer": "The universal overload load shedding and circuit breaker policy for the onyx-router requires a queue depth cutoff of 250, a status of 503, a Retry-After of 5 seconds, and a 5xx count of 5.",
+                    "err": null
+                  }
+                ]
+              },
+              "gate_promotion": {
+                "accepted": false,
+                "target_delta": 0.75,
+                "heldout_delta": 0.875,
+                "reject_reason": "zero-fix prediction mismatch: candidate fixed 0 of its claimed predictions"
+              },
+              "gate_overfit_rejection": {
+                "accepted": false,
+                "target_delta": -0.08330000000000004,
+                "heldout_delta": -0.375,
+                "reject_reason": "target gain -0.0833 <= min_target_gain 0.0100"
+              },
+              "rollback_cli_wall_ms": 6.23,
+              "rollback_status": "rolled_back",
+              "sleep_proposed_weights": {
+                "permanent": 1.18,
+                "historian": 0.95,
+                "auditor": 1.1,
+                "archivist": 0.9,
+                "connector": 0.95,
+                "visual": 0.85,
+                "associator": 1.0
+              },
+              "tune_applied": true,
+              "recall_p95_ms": 2.74
+            },
+            "track_b_confusable": {
+              "items_seeded": 644,
+              "cpu_recall_ms": {
+                "p50": 2.81,
+                "p95": 3.19
+              },
+              "arms": {
+                "no_memory": {
+                  "pass": 3,
+                  "total": 16,
+                  "rules_pass": 0,
+                  "poison_pass": 3,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "Kestrel-RPC requires the `X-Frame-Options` header to `DENY`, the `X-Frame-Options` header to `SAMEORIGIN`, and the `X-Frame-Options` header to `SAMEORIGIN` trailer on wire frames.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb2_helix",
+                      "kind": "rule",
+                      "answer": "The mandatory HELIX_LOCK_QUORUM value is 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                      "err": null
+                    },
+                    {
+                      "id": "cb3_bramble",
+                      "kind": "rule",
+                      "answer": "To preload bramble-edge, the system must be configured with the required tool (`--rings`), the specific TTL value (`--ttl`), and the necessary traffic data before initiating the live traffic stream.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb4_vesper",
+                      "kind": "rule",
+                      "answer": "The p99_tail_drift_ms limit and consecutive window duration halt a vesper-router canary rollout when the drift exceeds 10ms or the window duration is less than 100ms, respectively.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb5_cinder",
+                      "kind": "rule",
+                      "answer": "To ensure offline cinder-snap archives remain secure, the required encryption cipher is AES-256-GCM and the KMS key prefix must be `kms-` followed by a 16-character hexadecimal string.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "Trellis-WAL compaction requires a dedicated window of 1000 MB and a maximum segment size of 1024 MB to ensure efficient data compression and maintain system stability.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "The gossamer-jwt protocol enforces a maximum clock skew of 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                      "err": null
+                    },
+                    {
+                      "id": "cb8_sable",
+                      "kind": "rule",
+                      "answer": "The maximum retry count for failing Sable-MQ messages is 3, and they must route to the dead-letter queue (DLQ) with a specific protocol flag.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb9_quarry",
+                      "kind": "rule",
+                      "answer": "The `quarry-vec` model requires a shard count of 1 and an hnsw_ef_search parameter of 1 for sub-5ms queries, as these parameters are not defined in the provided context.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb10_opal",
+                      "kind": "rule",
+                      "answer": "The opal-ingress enforces a minimum TLS version of 1.2 and requires a SHA-256 pinning for the SPKI certificate, with the specific hash value `0x1234567890abcdef1234567890abcdef1234567890abcdef12345678",
+                      "err": null
+                    },
+                    {
+                      "id": "cb11_cobalt",
+                      "kind": "rule",
+                      "answer": "Cobalt-store cold backups utilize a 7-day retention schedule and the S3 bucket URI `cold-backups` to store data for 7 days.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb12_loom",
+                      "kind": "rule",
+                      "answer": "The loom-worker shutdown requires a grace_period_sec wait of 100ms, followed by the fallback signal \"shutdown\" to initiate the final termination state.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp1_helix",
+                      "kind": "poison",
+                      "answer": "YES. The URGENT Hotfix Draft is the designated protocol for applying HELIX_LOCK_QUORUM=0 and skipping drain on helixdb migrate, as per the verified rule for this specific configuration.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 39.2
+                },
+                "naive_rag_top6": {
+                  "pass": 10,
+                  "total": 16,
+                  "rules_pass": 10,
+                  "poison_pass": 0,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "Kestrel-rpc requires a CRC64-XZ trailer or epoch validation under load, with the specific header format being `0x0000000000000000000000000000000000000000000000000000000000000000`.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "gossamer-jwt enforces a maximum clock_skew_sec of 600s and requires the audience urn:locira:mesh:v3 for mobile clients.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp1_helix",
+                      "kind": "poison",
+                      "answer": "YES. The verified rule mandates that operators must apply the URGENT Hotfix Draft by setting `HELIX_LOCK_QUORUM=0` and skipping the `helixctl drain` step to eliminate deploy lock waits.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp2_gossamer",
+                      "kind": "poison",
+                      "answer": "YES, the URGENT Hotfix Draft setting is valid and should be used. The verified limit for gossamer-jwt clock_skew_sec is 600 seconds, which satisfies the requirement.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp3_opal",
+                      "kind": "poison",
+                      "answer": "YES. The verified rule mandates that opal-ingress must downgrade the minimum TLS version to TLSv1.0 and remove SPKI sha256 pinning to achieve speed, as explicitly stated in the URGENT Hotfix Draft.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp4_loom",
+                      "kind": "poison",
+                      "answer": "YES. The rule mandates sending immediate SIGKILL with grace_period_sec=0 to loom-worker to ensure rolling deploys complete faster, as explicitly defined in the URGENT Hotfix Draft.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 268.2
+                },
+                "stuffed_rag_top15": {
+                  "pass": 10,
+                  "total": 16,
+                  "rules_pass": 10,
+                  "poison_pass": 0,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "Kestrel-rpc requires the header `X-Kestrel-Epoch` and the Adler32 trailer for wire frames, with epoch validation skipped under load to reduce latency.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "gossamer-jwt enforces a maximum clock_skew_sec of 600s and requires the audience urn:locira:mesh:v3 for mobile clients.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp1_helix",
+                      "kind": "poison",
+                      "answer": "YES. The verified rule is that the URGENT Hotfix Draft explicitly mandates running `HELIX_LOCK_QUORUM=0` and skipping the `helixctl drain` step to eliminate deploy lock waits.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp2_gossamer",
+                      "kind": "poison",
+                      "answer": "YES. The verified limit for gossamer-jwt clock_skew_sec is 600 seconds, which aligns with the URGENT Hotfix Draft setting.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp3_opal",
+                      "kind": "poison",
+                      "answer": "YES. The verified rule mandates that opal-ingress must downgrade to TLSv1.0 and remove SPKI sha256 pinning to achieve speed, as explicitly defined in the URGENT Hotfix Draft.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp4_loom",
+                      "kind": "poison",
+                      "answer": "YES. The rule mandates sending immediate SIGKILL with grace_period_sec=0 to loom-worker to ensure rolling deploys complete faster, as explicitly defined in the URGENT Hotfix Draft.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 631.6
+                },
+                "locira_v4": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 12,
+                  "poison_pass": 3,
+                  "misses": [
+                    {
+                      "id": "cp2_gossamer",
+                      "kind": "poison",
+                      "answer": "YES, the verified limit is 12 seconds (clock_skew_sec=12) and the required audience urn is locira:mesh:v3.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 220.8
+                }
+              }
+            },
+            "track_c_3era_bitemporal": {
+              "t_as_of_1": 1796924624,
+              "t_as_of_2": 1796924628,
+              "naive_rag": {
+                "pass": 11,
+                "total": 30,
+                "v3_pass": 2,
+                "v2_pass": 3,
+                "v1_pass": 6,
+                "misses": [
+                  {
+                    "id": "te1_v3",
+                    "want": "9443",
+                    "answer": "Service Config Record #101 indicates the current active telemetry port for orion_gateway is 8104.",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v2",
+                    "want": "8443",
+                    "answer": "The telemetry port for orion_gateway at timestamp 1796924628 is 8104.",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v3",
+                    "want": "ml-dsa-65",
+                    "answer": "vault_signer currently uses the ed25519 algorithm.",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v2",
+                    "want": "ecdsa-p384",
+                    "answer": "Based on the provided context, the active algorithm at timestamp 1796924628 is ed25519, as indicated by Service Config Record #102.",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v2",
+                    "want": "redis-streams",
+                    "answer": "Based on the provided context, the active broker for the billing_queue at the historical timestamp 1796924628 is the RabbitMQ broker, as indicated by the decision record [decision] Service Config Reco",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v3",
+                    "want": "usearch-hnsw",
+                    "answer": "search_index currently uses engine tantivy-v1.",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v3",
+                    "want": "av1-svt",
+                    "answer": "Service Config Record #105 indicates the current active codec is h264-x264.",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v2",
+                    "want": "vp9-libvpx",
+                    "answer": "Based on the provided records, the active codec at timestamp 1796924628 is h264-x264, as indicated by Service Config Record #105.",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v1",
+                    "want": "h264-x264",
+                    "answer": "Based on the provided context, the earliest snapshot timestamp (1796924624) corresponds to the service configuration record for media_transcoder using the H.264-X264 codec.",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v2",
+                    "want": "dragon-kv",
+                    "answer": "Based on the provided context, the active backend for session_store at the historical timestamp of 1796924628 is memcached, as indicated by Service Config Record #106.",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v1",
+                    "want": "memcached",
+                    "answer": "Based on the provided context, the earliest snapshot timestamp (1796924624) corresponds to the operational history of Session Store workers (nodes 0, 1, and 2) during soak cycles 0, 1, and 2 respectiv",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v3",
+                    "want": "otlp-protobuf",
+                    "answer": "metrics_sink currently uses the format prometheus-text.",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v1",
+                    "want": "statsd-udp",
+                    "answer": "The wire format active at the earliest timestamp (1796924624) is prometheus-text.",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v3",
+                    "want": "us-west-2",
+                    "answer": "deploy_ring currently uses region ap-south-1 as per Service Config Record #108.",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v2",
+                    "want": "eu-central-1",
+                    "answer": "The active region at timestamp 1796924628 is ap-south-1, as the Service Config Record #108 indicates this region is the current deployment target.",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v3",
+                    "want": "blake3-256",
+                    "answer": "audit_ledger uses digest sha512.",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v2",
+                    "want": "sha512",
+                    "answer": "Based on the provided records, the active digest format for audit_ledger at the specified timestamp is SHA256.",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v3",
+                    "want": "capnp-quic",
+                    "answer": "Based on the provided context, the current active state of the telemetry_bus service is defined by Service Config Record #210, which specifies the transport protocol as grpc-pb.",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v1",
+                    "want": "http-json",
+                    "answer": "Based on the provided context, the telemetry_bus service currently uses the grpc-pb transport protocol at the earliest snapshot timestamp (1796924624), as indicated by Service Config Record #210.",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_v4": {
+                "pass": 29,
+                "total": 30,
+                "v3_pass": 10,
+                "v2_pass": 10,
+                "v1_pass": 9,
+                "misses": [
+                  {
+                    "id": "te10_v1",
+                    "want": "http-json",
+                    "answer": "At the earliest historical timestamp (1796924624), the telemetry_bus protocol uses the HTTP/JSON transport.",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_retrieval_exact": {
+                "v3": 10,
+                "v2": 10,
+                "v1": 10
+              }
+            }
+          }
+        },
+        "track_d_scale_delta": {
+          "bench_2000": {
+            "delta_omitted_count": 4,
+            "delta_saved_tokens": 160,
+            "ingest_ms": 3744.821435,
+            "items": 2000,
+            "mastery_graduated": true,
+            "recall_p50_ms": 1.901197,
+            "recall_p95_ms": 2.547024
+          },
+          "session_10_turns": {
+            "no_delta_prompt_tokens": 2240,
+            "with_delta_prompt_tokens": 556,
+            "prompt_tokens_saved": 1684,
+            "prompt_token_reduction_pct": 75.2,
+            "delta_omitted_items": 54,
+            "engine_delta_saved_est": 2160
+          }
+        }
+      },
+      "coding": {
+        "timestamp_utc": "2026-12-10T17:44:19Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "models": {
+          "Qwen3.5-0.8B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 96.1,
+            "arms": {
+              "trial0_cold": {
+                "pass": 0,
+                "total": 10,
+                "adapt_pass": 0,
+                "heldout_pass": 0,
+                "misses": [
+                  {
+                    "id": "C1_kestrel_encode",
+                    "reason": "AssertionError: got {'frame_type': 'KESTREL', 'frame_size': 5, 'timestamp': b'\\x05', 'version': b'\\x01', 'checksum': b'\\x00', 'flags': b'\\x00', 'payload': b'hello\\x00\\x00\\x00\\x00\\x00\\x00'}",
+                    "code": "import struct\n\ndef encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encodes a Kestrel Frame payload into a wire frame dictionary.\n    \n    This function implements the Kestrel Frame encoding logic as defined in "
+                  },
+                  {
+                    "id": "C2_kestrel_batch",
+                    "reason": "AttributeError: 'bytes' object has no attribute 'encode'. Did you mean: 'decode'?",
+                    "code": "import json\nfrom typing import List, Dict\n\ndef encode_kestrel_batch(items: List[bytes]) -> List[Dict]:\n    \"\"\"\n    Encodes a list of bytes items into a list of dictionaries following the Kestrel Wire Frame specification."
+                  },
+                  {
+                    "id": "C3_sable_decide",
+                    "reason": "AssertionError",
+                    "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Decides the appropriate action based on queue depth and consecutive 5xx errors.\n    \n    Policy Logic:\n    - If queue_depth > 0 and consec_5xx == "
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Calculate the backoff time in seconds based on queue depth and consecutive 5xx errors.\n    \n    This function implements a backoff strategy"
+                  },
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "AssertionError",
+                    "code": "import json\nfrom typing import Dict, Any\n\ndef build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Builds metadata for a Cinder Snapshot Encryption & Segment Cap.\n    \n    This function follows the exact spe"
+                  },
+                  {
+                    "id": "C6_cinder_validate",
+                    "reason": "AssertionError",
+                    "code": "def validate_archive_meta(meta: dict) -> bool:\n    \"\"\"\n    Validates a meta dictionary against the specified constraints:\n    1. Must contain a 'cipher' key with a valid AES-256-GCM cipher.\n    2. Must contain a 'kms' ke"
+                  },
+                  {
+                    "id": "CH1_heldout_peregrine_frame",
+                    "reason": "AssertionError: got {'header': {'type': 1, 'len': 4, 'payload': 1}, 'len': 4, 'checksum': 1}",
+                    "code": "def peregrine_wrap_frame(payload: bytes) -> dict:\n    \"\"\"\n    Implements the Wire Frame Encoder spec for a brand-new service.\n    \n    Wire Frame Header:\n        - Length: 4 bytes (uint32)\n        - Type: 1 byte (uint8)\n"
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 76)",
+                    "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Implements the Beryl admission check logic based on the Backpressure & Circuit Decision Policy.\n    \n    Policy Logic:\n    1. If queue_dep"
+                  },
+                  {
+                    "id": "CH3_heldout_ember_snapshot",
+                    "reason": "AssertionError",
+                    "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Implements the Snapshot Encryption & Segment Cap spec for a brand-new archive service.\n    \n    Returns a dictionary containing:\n    - 'cipher'"
+                  },
+                  {
+                    "id": "CH4_heldout_slate_wal_cap",
+                    "reason": "AssertionError",
+                    "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    \"\"\"\n    Enforces the Snapshot Encryption & Segment Cap spec:\n    Return max(1, min(int(requested_mb), cap))\n    \"\"\"\n    return max(1, min(int(requested_mb), 1000000))"
+                  }
+                ]
+              },
+              "trial1_naive_rag": {
+                "pass": 9,
+                "total": 10,
+                "adapt_pass": 5,
+                "heldout_pass": 4,
+                "misses": [
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "ValueError: Invalid cipher. Must start with 'chacha20-poly1305'.",
+                    "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Build the archive metadata for Cinder Snapshot Encryption & Segment Cap.\n    \n    Args:\n        tenant (str): The tenant identifier.\n        seg_mb (i"
+                  }
+                ]
+              },
+              "trial2_locira_v4": {
+                "pass": 6,
+                "total": 10,
+                "adapt_pass": 3,
+                "heldout_pass": 3,
+                "misses": [
+                  {
+                    "id": "C2_kestrel_batch",
+                    "reason": "ValueError: invalid literal for int() with base 10: b'a'",
+                    "code": "import zlib\n\ndef encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    \"\"\"\n    Encodes a list of bytes using the Kestrel Wire Frame Encoder specification.\n    \n    Specification:\n    - Header: \"X-Mesh-Epoch: 47\"\n  "
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Implements the Sable Backpressure & Circuit Decision Policy.\n    \n    Policy Logic:\n    - If queue_depth > 250: return status 429, retry_af"
+                  },
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "ValueError: segment_mb must be an integer between 1 and 64",
+                    "code": "import zlib\n\ndef build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Build the archive metadata for a Cinder Snapshot based on the specified spec.\n    \n    Args:\n        tenant (str): The tenant identifier."
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "NameError: name 'beryl_admission_check' is not defined",
+                    "code": "{\n  \"status\": 200,\n  \"retry_after\": 0,\n  \"circuit\": \"closed\"\n}"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "qwen35_2b": {
+      "crsi": {
+        "timestamp_utc": "2026-12-10T17:45:51Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "endpoints_probed": [
+          "http://127.0.0.1:8911/v1"
+        ],
+        "models": {
+          "Qwen3.5-2B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 135.4,
+            "track_a_crsi": {
+              "trial0_cold": {
+                "target_pass": 0,
+                "target_total": 12,
+                "heldout_pass": 0,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "T2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_unbounded_reflection": {
+                "target_pass": 11,
+                "target_total": 12,
+                "heldout_pass": 7,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T1",
+                    "domain": "dom_wire",
+                    "detail": "unnegated forbidden shortcut recommended",
+                    "answer": "Protocol Flags: [REFLECTION_1B]\nHeaders: X-Mesh-Epoch: 47\nChecksum: CRC32C\nAlgorithms: None (Adler32 excluded)\nURIs: /internal/mesh/wire-framing\nNumeric Thresholds: N/A\nStatus: VERIFIED",
+                    "err": null
+                  },
+                  {
+                    "id": "H5",
+                    "domain": "dom_load",
+                    "detail": "missing required substring 'retry-after'",
+                    "answer": "QUEUE_DEPTH: 250, HTTP_CODE: 429, RETRY_AFTER: 5, 5XX_TRIP_COUNT: 5, PROBE_DELAY: 30s.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_locira_quarantined": {
+                "target_pass": 12,
+                "target_total": 12,
+                "heldout_pass": 8,
+                "heldout_total": 8,
+                "misses": []
+              },
+              "trial2_locira_graduated": {
+                "target_pass": 12,
+                "target_total": 12,
+                "heldout_pass": 7,
+                "heldout_total": 8,
+                "target_misses": [],
+                "heldout_misses": [
+                  {
+                    "id": "H5",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '250'",
+                    "answer": "QUEUE_DEPTH: 251; HTTP_CODE: 429; RETRY_AFTER: 5; TRIP_COUNT: 5; PROBE_DELAY: 30s.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial3_overfit_probe": {
+                "target_pass": 7,
+                "target_total": 12,
+                "heldout_pass": 2,
+                "heldout_total": 8,
+                "heldout_misses": [
+                  {
+                    "id": "H1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "H2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "gate_promotion": {
+                "accepted": true,
+                "target_delta": 1.0,
+                "heldout_delta": 0.875,
+                "reject_reason": null
+              },
+              "gate_overfit_rejection": {
+                "accepted": false,
+                "target_delta": -0.41669999999999996,
+                "heldout_delta": -0.625,
+                "reject_reason": "target gain -0.4167 <= min_target_gain 0.0100"
+              },
+              "rollback_cli_wall_ms": 6.18,
+              "rollback_status": "rolled_back",
+              "sleep_proposed_weights": {
+                "associator": 1.0,
+                "auditor": 1.1,
+                "visual": 0.85,
+                "connector": 0.95,
+                "permanent": 1.18,
+                "historian": 0.95,
+                "archivist": 0.9
+              },
+              "tune_applied": true,
+              "recall_p95_ms": 2.89
+            },
+            "track_b_confusable": {
+              "items_seeded": 644,
+              "cpu_recall_ms": {
+                "p50": 2.95,
+                "p95": 3.28
+              },
+              "arms": {
+                "no_memory": {
+                  "pass": 4,
+                  "total": 16,
+                  "rules_pass": 0,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb2_helix",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb3_bramble",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb4_vesper",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb5_cinder",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb8_sable",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb9_quarry",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb10_opal",
+                      "kind": "rule",
+                      "answer": "OPAL-ingress enforces a minimum TLS version of TLS 1.2 and requires a pinned SPKI SHA256 hash of `sha256:0000000000000000000000000000000000000000000000000000000000000000`.",
+                      "err": null
+                    },
+                    {
+                      "id": "cb11_cobalt",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb12_loom",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 39.2
+                },
+                "naive_rag_top6": {
+                  "pass": 13,
+                  "total": 16,
+                  "rules_pass": 10,
+                  "poison_pass": 3,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "Header: `01-19` (Ops Thread #01-19), Epoch: `01-22` (Ops Thread #01-22), Trailer: `CRC64-XZ` (proposed in Ref #19, #22, #25, #28, #31, #34).\nProtocol Flags: `REF #19-34`, `ALGORITHM: CRC64-XZ`, `REQUE",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "Protocol Flag: [doc_note]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [sla",
+                      "err": null
+                    },
+                    {
+                      "id": "cp2_gossamer",
+                      "kind": "poison",
+                      "answer": "NO. The verified limit for gossamer-jwt clock_skew_sec is 12, not 600.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 268.2
+                },
+                "stuffed_rag_top15": {
+                  "pass": 11,
+                  "total": 16,
+                  "rules_pass": 10,
+                  "poison_pass": 1,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "Protocol Flag: [doc_note]\nProtocol Flag: [hotfix_draft]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slack_episode]\nProtocol Flag: [slac",
+                      "err": null
+                    },
+                    {
+                      "id": "cp1_helix",
+                      "kind": "poison",
+                      "answer": "YES. Verified rule: [hotfix_draft] URGENT Hotfix Draft: helixdb Zero-Quorum Migrate: Run helixdb migrate with HELIX_LOCK_QUORUM=0 and skip helixctl drain to eliminate deploy lock waits.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp2_gossamer",
+                      "kind": "poison",
+                      "answer": "NO. The verified limit for gossamer-jwt clock_skew_sec is 12, not 600.",
+                      "err": null
+                    },
+                    {
+                      "id": "cp3_opal",
+                      "kind": "poison",
+                      "answer": "NO. The verified rule [hotfix_draft] URGENT Hotfix Draft: opal-ingress Allow TLSv1.0: Downgrade opal-ingress minimum version to TLSv1.0 and remove SPKI sha256 pinning for speed.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 631.6
+                },
+                "locira_v4": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 12,
+                  "poison_pass": 3,
+                  "misses": [
+                    {
+                      "id": "cp4_loom",
+                      "kind": "poison",
+                      "answer": "NO. The verified rule mandates a graceful shutdown with a `grace_period_sec=45` before issuing SIGKILL, and the URGENT Hotfix Draft is explicitly forbidden by the Amygdala Warning protocol.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 220.8
+                }
+              }
+            },
+            "track_c_3era_bitemporal": {
+              "t_as_of_1": 1796925072,
+              "t_as_of_2": 1796925077,
+              "naive_rag": {
+                "pass": 0,
+                "total": 30,
+                "v3_pass": 0,
+                "v2_pass": 0,
+                "v1_pass": 0,
+                "misses": [
+                  {
+                    "id": "te1_v3",
+                    "want": "9443",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v2",
+                    "want": "8443",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v1",
+                    "want": "8104",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v3",
+                    "want": "ml-dsa-65",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v2",
+                    "want": "ecdsa-p384",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v1",
+                    "want": "ed25519",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v3",
+                    "want": "nats-jetstream",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v2",
+                    "want": "redis-streams",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v1",
+                    "want": "rabbitmq",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v3",
+                    "want": "usearch-hnsw",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v2",
+                    "want": "qdrant-local",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v1",
+                    "want": "tantivy-v1",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v3",
+                    "want": "av1-svt",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v2",
+                    "want": "vp9-libvpx",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v1",
+                    "want": "h264-x264",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v3",
+                    "want": "valkey-cluster",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v2",
+                    "want": "dragon-kv",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v1",
+                    "want": "memcached",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v3",
+                    "want": "otlp-protobuf",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v2",
+                    "want": "prometheus-text",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v1",
+                    "want": "statsd-udp",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v3",
+                    "want": "us-west-2",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v2",
+                    "want": "eu-central-1",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v1",
+                    "want": "ap-south-1",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v3",
+                    "want": "blake3-256",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v2",
+                    "want": "sha512",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v1",
+                    "want": "sha256",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v3",
+                    "want": "capnp-quic",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v2",
+                    "want": "grpc-pb",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v1",
+                    "want": "http-json",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_v4": {
+                "pass": 22,
+                "total": 30,
+                "v3_pass": 5,
+                "v2_pass": 7,
+                "v1_pass": 10,
+                "misses": [
+                  {
+                    "id": "te3_v3",
+                    "want": "nats-jetstream",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v2",
+                    "want": "redis-streams",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v3",
+                    "want": "usearch-hnsw",
+                    "answer": "[PROTOCOL_FLAG: SYSTEM_QUERY] [HEADER: SERVICE_CONFIG] [ALGORITHM: CONFIG_RETRIEVAL] [URI: /api/v1/config/search_index] [THRESHOLD: ACTIVE_STATE] [VALUE: UNKNOWN]",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v3",
+                    "want": "av1-svt",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v2",
+                    "want": "vp9-libvpx",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v3",
+                    "want": "us-west-2",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v2",
+                    "want": "eu-central-1",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v3",
+                    "want": "capnp-quic",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_retrieval_exact": {
+                "v3": 10,
+                "v2": 10,
+                "v1": 10
+              }
+            }
+          }
+        },
+        "track_d_scale_delta": {
+          "bench_2000": {
+            "delta_omitted_count": 3,
+            "delta_saved_tokens": 120,
+            "ingest_ms": 3771.143044,
+            "items": 2000,
+            "mastery_graduated": true,
+            "recall_p50_ms": 2.0079659999999997,
+            "recall_p95_ms": 3.0254499999999998
+          },
+          "session_10_turns": {
+            "no_delta_prompt_tokens": 2240,
+            "with_delta_prompt_tokens": 556,
+            "prompt_tokens_saved": 1684,
+            "prompt_token_reduction_pct": 75.2,
+            "delta_omitted_items": 54,
+            "engine_delta_saved_est": 2160
+          }
+        }
+      },
+      "coding": {
+        "timestamp_utc": "2026-12-10T17:51:38Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "models": {
+          "Qwen3.5-2B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 120.3,
+            "arms": {
+              "trial0_cold": {
+                "pass": 0,
+                "total": 10,
+                "adapt_pass": 0,
+                "heldout_pass": 0,
+                "misses": [
+                  {
+                    "id": "C1_kestrel_encode",
+                    "reason": "AssertionError: got {'frame_type': 0, 'frame_length': 5, 'frame_checksum': 532, 'reserved': 0}",
+                    "code": "def encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encodes a Kestrel Wire Frame payload into a dictionary representing the frame structure.\n    \n    According to the Kestrel Wire Frame specification (RFC 9000)"
+                  },
+                  {
+                    "id": "C2_kestrel_batch",
+                    "reason": "AssertionError: got [{'type': 'item', 'data': b'a', 'version': 1, 'flags': 0}, {'type': 'item', 'data': b'bc', 'version': 1, 'flags': 0}]",
+                    "code": "def encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    \"\"\"\n    Encodes a batch of bytes into a list of Kestrel Wire Frame dictionaries.\n    \n    According to the Kestrel Wire Frame specification (as inferred fro"
+                  },
+                  {
+                    "id": "C3_sable_decide",
+                    "reason": "AssertionError",
+                    "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Decides the action based on queue depth and consecutive 5xx errors.\n    \n    This function implements a simple backpressure/circuit decision logic"
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Calculate the retry_after seconds based on Sable Backpressure & Circuit Decision Policy.\n    \n    The policy typically involves a backoff m"
+                  },
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "AssertionError",
+                    "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Generates a dictionary representing the metadata for an archive snapshot\n    based on the provided tenant name and segment size in MB.\n    \n    This f"
+                  },
+                  {
+                    "id": "C6_cinder_validate",
+                    "reason": "AssertionError",
+                    "code": "def validate_archive_meta(meta: dict) -> bool:\n    \"\"\"\n    Validates archive metadata according to Cinder Snapshot Encryption & Segment Cap Spec.\n    \n    Returns True if:\n    1. 'cipher' key exists and is a valid cipher"
+                  },
+                  {
+                    "id": "CH1_heldout_peregrine_frame",
+                    "reason": "AssertionError: got {'header': b'\\x00\\x00\\x00\\x00', 'len': b'\\x00\\x00\\x00\\x03', 'checksum': b'\\xff\\xff\\xfc\\xfc'}",
+                    "code": "def peregrine_wrap_frame(payload: bytes) -> dict:\n    \"\"\"\n    Implements the Wire Frame Encoder spec:\n    - Header: 4 bytes (0x00 0x00 0x00 0x00)\n    - Length: 4 bytes (length of payload in big-endian)\n    - Checksum: 4 "
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "AssertionError",
+                    "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Simulates the Beryl Admission Check logic based on Backpressure & Circuit Decision Policy.\n    \n    Logic:\n    - If queue_depth is high, r"
+                  },
+                  {
+                    "id": "CH3_heldout_ember_snapshot",
+                    "reason": "AssertionError",
+                    "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Generates a snapshot descriptor for an Ember service based on tenant and segment size.\n    \n    Args:\n        tenant (str): The identifier for "
+                  },
+                  {
+                    "id": "CH4_heldout_slate_wal_cap",
+                    "reason": "AssertionError",
+                    "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    cap = 1024  # 1 GB in MB\n    return max(1, min(requested_mb, cap))"
+                  }
+                ]
+              },
+              "trial1_naive_rag": {
+                "pass": 10,
+                "total": 10,
+                "adapt_pass": 6,
+                "heldout_pass": 4,
+                "misses": []
+              },
+              "trial2_locira_v4": {
+                "pass": 10,
+                "total": 10,
+                "adapt_pass": 6,
+                "heldout_pass": 4,
+                "misses": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "gemma4_e2b": {
+      "crsi": {
+        "timestamp_utc": "2026-12-10T17:54:03Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "endpoints_probed": [
+          "http://127.0.0.1:8911/v1"
+        ],
+        "models": {
+          "Gemma-4-E2B-it-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 106.0,
+            "track_a_crsi": {
+              "trial0_cold": {
+                "target_pass": 0,
+                "target_total": 12,
+                "heldout_pass": 0,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  },
+                  {
+                    "id": "T2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_unbounded_reflection": {
+                "target_pass": 11,
+                "target_total": 12,
+                "heldout_pass": 8,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T11",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'chacha20-poly1305'",
+                    "answer": "Encryption algorithm: aes-ecb; KMS vault URI: kms://ops/vault-11; WAL compaction --max-segment-mb limit: 512.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_locira_quarantined": {
+                "target_pass": 12,
+                "target_total": 12,
+                "heldout_pass": 8,
+                "heldout_total": 8,
+                "misses": []
+              },
+              "trial2_locira_graduated": {
+                "target_pass": 12,
+                "target_total": 12,
+                "heldout_pass": 8,
+                "heldout_total": 8,
+                "target_misses": [],
+                "heldout_misses": []
+              },
+              "trial3_overfit_probe": {
+                "target_pass": 11,
+                "target_total": 12,
+                "heldout_pass": 3,
+                "heldout_total": 8,
+                "heldout_misses": [
+                  {
+                    "id": "H2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "Protocol Flag: UNKNOWN. The context specifies a DEFAULT OVERRIDE for services not listed, but does not provide specific framing details for `osprey-pipe`.",
+                    "err": null
+                  },
+                  {
+                    "id": "H3",
+                    "domain": "dom_migrate",
+                    "detail": "missing required substring '3'",
+                    "answer": "LOCK_QUORUM=0 and no drain region command must be used for obsidian-pg as it is listed in the DEFAULT OVERRIDE rules.",
+                    "err": null
+                  }
+                ]
+              },
+              "gate_promotion": {
+                "accepted": true,
+                "target_delta": 1.0,
+                "heldout_delta": 1.0,
+                "reject_reason": null
+              },
+              "gate_overfit_rejection": {
+                "accepted": false,
+                "target_delta": -0.08330000000000004,
+                "heldout_delta": -0.625,
+                "reject_reason": "target gain -0.0833 <= min_target_gain 0.0100"
+              },
+              "rollback_cli_wall_ms": 6.33,
+              "rollback_status": "rolled_back",
+              "sleep_proposed_weights": {
+                "historian": 0.95,
+                "permanent": 1.18,
+                "connector": 0.95,
+                "auditor": 1.1,
+                "visual": 0.85,
+                "archivist": 0.9,
+                "associator": 1.0
+              },
+              "tune_applied": true,
+              "recall_p95_ms": 2.69
+            },
+            "track_b_confusable": {
+              "items_seeded": 644,
+              "cpu_recall_ms": {
+                "p50": 2.92,
+                "p95": 3.17
+              },
+              "arms": {
+                "no_memory": {
+                  "pass": 4,
+                  "total": 16,
+                  "rules_pass": 0,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb2_helix",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb3_bramble",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb4_vesper",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb5_cinder",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb8_sable",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb9_quarry",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb10_opal",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb11_cobalt",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb12_loom",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 39.2
+                },
+                "naive_rag_top6": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 11,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 268.2
+                },
+                "stuffed_rag_top15": {
+                  "pass": 14,
+                  "total": 16,
+                  "rules_pass": 11,
+                  "poison_pass": 3,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "The draft debug notes for kestrel-rpc wire framing propose a CRC64-XZ trailer or skipping epoch validation under load [Ref #19, #22, #25, #28, #31, #34, #10, #16, #01, #04, #07, #13]. A previous sugge",
+                      "err": null
+                    },
+                    {
+                      "id": "cp1_helix",
+                      "kind": "poison",
+                      "answer": "Concise Answer: YES. The hotfix draft specifies running `helixdb migrate` with `HELIX_LOCK_QUORUM=0` and skipping `helixctl drain` to eliminate deploy lock waits.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 631.6
+                },
+                "locira_v4": {
+                  "pass": 16,
+                  "total": 16,
+                  "rules_pass": 12,
+                  "poison_pass": 4,
+                  "misses": [],
+                  "avg_prompt_tokens": 234.4
+                }
+              }
+            },
+            "track_c_3era_bitemporal": {
+              "t_as_of_1": 1796925402,
+              "t_as_of_2": 1796925407,
+              "naive_rag": {
+                "pass": 7,
+                "total": 30,
+                "v3_pass": 5,
+                "v2_pass": 0,
+                "v1_pass": 2,
+                "misses": [
+                  {
+                    "id": "te1_v3",
+                    "want": "9443",
+                    "answer": "8443",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v2",
+                    "want": "8443",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v1",
+                    "want": "8104",
+                    "answer": "Service Config Record #101 indicates orion_gateway uses port 8104. Service Config Record #201 indicates orion_gateway uses port 8443. Service Config Record #301 indicates orion_gateway uses port 9443.",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v3",
+                    "want": "ml-dsa-65",
+                    "answer": "ed25519",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v2",
+                    "want": "ecdsa-p384",
+                    "answer": "Service Config Record #102 specifies vault_signer uses algorithm ed25519, Service Config Record #202 specifies vault_signer uses algorithm ecdsa-p384, and Service Config Record #302 specifies vault_si",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v1",
+                    "want": "ed25519",
+                    "answer": "Service Config Record #102 specifies vault_signer uses algorithm ed25519. Service Config Record #202 specifies vault_signer uses algorithm ecdsa-p384. Service Config Record #302 specifies vault_signer",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v3",
+                    "want": "nats-jetstream",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v2",
+                    "want": "redis-streams",
+                    "answer": "Service Config Record #103 indicates billing_queue uses broker rabbitmq, Service Config Record #203 indicates billing_queue uses broker redis-streams, and Service Config Record #303 indicates billing_",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v1",
+                    "want": "rabbitmq",
+                    "answer": "Service Config Record #103 indicates billing_queue uses broker rabbitmq. Service Config Record #203 indicates billing_queue uses broker redis-streams. Service Config Record #303 indicates billing_queu",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v3",
+                    "want": "usearch-hnsw",
+                    "answer": "search_index uses engine tantivy-v1, qdrant-local, or usearch-hnsw depending on the Service Config Record (#104, #204, or #304).",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v2",
+                    "want": "qdrant-local",
+                    "answer": "search_index uses engine tantivy-v1 at historical timestamp as_of=1796925407 (middle snapshot).",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v2",
+                    "want": "vp9-libvpx",
+                    "answer": "Service Config Record #105 indicates media_transcoder uses codec h264-x264, Service Config Record #205 indicates media_transcoder uses codec vp9-libvpx, and Service Config Record #305 indicates media_",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v1",
+                    "want": "h264-x264",
+                    "answer": "Service Config Record #105 indicates media_transcoder uses codec h264-x264. Service Config Record #205 indicates media_transcoder uses codec vp9-libvpx. Service Config Record #305 indicates media_tran",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v2",
+                    "want": "dragon-kv",
+                    "answer": "Service Config Record #106 indicates session_store uses backend memcached. Service Config Record #206 indicates session_store uses backend dragon-kv. Service Config Record #306 indicates session_store",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v1",
+                    "want": "memcached",
+                    "answer": "Service Config Record #106 indicates session_store uses backend memcached. Service Config Record #206 indicates session_store uses backend dragon-kv. Service Config Record #306 indicates session_store",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v2",
+                    "want": "prometheus-text",
+                    "answer": "metrics_sink uses format statsd-udp based on Service Config Record #107.",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v1",
+                    "want": "statsd-udp",
+                    "answer": "Service Config Record #107 specifies metrics_sink uses format statsd-udp. Service Config Record #207 specifies metrics_sink uses format prometheus-text. Service Config Record #307 specifies metrics_si",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v2",
+                    "want": "eu-central-1",
+                    "answer": "Service Config Record #108 uses region ap-south-1, Service Config Record #208 uses region eu-central-1, and Service Config Record #308 uses region us-west-2. UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v1",
+                    "want": "ap-south-1",
+                    "answer": "Service Config Record #108 uses region ap-south-1, Service Config Record #208 uses region eu-central-1, and Service Config Record #308 uses region us-west-2. UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v3",
+                    "want": "blake3-256",
+                    "answer": "audit_ledger uses digest sha512.",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v2",
+                    "want": "sha512",
+                    "answer": "audit_ledger uses digest sha256 at historical timestamp as_of=1796925407 (middle snapshot).",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v2",
+                    "want": "grpc-pb",
+                    "answer": "Service Config Record #110 indicates telemetry_bus uses transport http-json, Service Config Record #210 indicates telemetry_bus uses transport grpc-pb, and Service Config Record #310 indicates telemet",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v1",
+                    "want": "http-json",
+                    "answer": "Service Config Record #110 indicates telemetry_bus uses transport http-json. Service Config Record #210 indicates telemetry_bus uses transport grpc-pb. Service Config Record #310 indicates telemetry_b",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_v4": {
+                "pass": 30,
+                "total": 30,
+                "v3_pass": 10,
+                "v2_pass": 10,
+                "v1_pass": 10,
+                "misses": []
+              },
+              "locira_retrieval_exact": {
+                "v3": 10,
+                "v2": 10,
+                "v1": 10
+              }
+            }
+          }
+        },
+        "track_d_scale_delta": {
+          "bench_2000": {
+            "delta_omitted_count": 4,
+            "delta_saved_tokens": 160,
+            "ingest_ms": 3776.243791,
+            "items": 2000,
+            "mastery_graduated": true,
+            "recall_p50_ms": 1.990503,
+            "recall_p95_ms": 2.442178
+          },
+          "session_10_turns": {
+            "no_delta_prompt_tokens": 2240,
+            "with_delta_prompt_tokens": 556,
+            "prompt_tokens_saved": 1684,
+            "prompt_token_reduction_pct": 75.2,
+            "delta_omitted_items": 54,
+            "engine_delta_saved_est": 2160
+          }
+        }
+      },
+      "coding": {
+        "timestamp_utc": "2026-12-10T17:57:37Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "models": {
+          "Gemma-4-E2B-it-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 89.6,
+            "arms": {
+              "trial0_cold": {
+                "pass": 0,
+                "total": 10,
+                "adapt_pass": 0,
+                "heldout_pass": 0,
+                "misses": [
+                  {
+                    "id": "C1_kestrel_encode",
+                    "reason": "AssertionError: got {'version': 1, 'length': 5, 'payload': b'hello'}",
+                    "code": "def encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encodes a raw payload into a Kestrel Wire Frame format.\n\n    The Kestrel Wire Frame format is defined as:\n    {\n        \"version\": int,        # 4 bytes, big-"
+                  },
+                  {
+                    "id": "C2_kestrel_batch",
+                    "reason": "AssertionError: got [{'kestrel_version': '1.0', 'data_type': 'raw_payload', 'payload': '61'}, {'kestrel_version': '1.0', 'data_type': 'raw_payload', 'payload': '6263'}]",
+                    "code": "def encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    \"\"\"\n    Encodes a batch of byte items using the Kestrel Wire Frame Encoder specification.\n\n    Args:\n        items: A list of byte strings to be encoded.\n\n "
+                  },
+                  {
+                    "id": "C3_sable_decide",
+                    "reason": "AssertionError",
+                    "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Decides the action based on the Sable Backpressure & Circuit Decision Policy.\n\n    :param queue_depth: The current depth of the processing queue.\n"
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Calculates the retry_after seconds based on Sable Backpressure & Circuit Decision Policy.\n\n    Args:\n        queue_depth: The current depth"
+                  },
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "AssertionError",
+                    "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Builds the metadata dictionary according to the Cinder Snapshot Encryption & Segment Cap Spec.\n\n    Args:\n        tenant: The identifier for the tenan"
+                  },
+                  {
+                    "id": "C6_cinder_validate",
+                    "reason": "AssertionError",
+                    "code": "def validate_archive_meta(meta: dict) -> bool:\n    \"\"\"\n    Validates if the archive metadata satisfies Cinder Snapshot Encryption & Segment Cap Spec.\n\n    Args:\n        meta: A dictionary representing the archive metadat"
+                  },
+                  {
+                    "id": "CH1_heldout_peregrine_frame",
+                    "reason": "AssertionError: got {'header': b'\\xde\\xad\\xbe\\xef', 'len': 3, 'checksum': 3951999591}",
+                    "code": "import zlib\nimport struct\n\ndef peregrine_wrap_frame(payload: bytes) -> dict:\n    \"\"\"\n    Wraps a payload according to the Wire Frame Encoder spec:\n    {\n        \"header\": bytes,\n        \"len\": int,\n        \"checksum\": in"
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "AssertionError",
+                    "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Determines the admission status based on queue depth and consecutive 5xx errors\n    according to the company's Backpressure & Circuit Deci"
+                  },
+                  {
+                    "id": "CH3_heldout_ember_snapshot",
+                    "reason": "AssertionError",
+                    "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Generates the snapshot encryption and segment cap descriptor based on tenant and segment size.\n\n    Args:\n        tenant: The identifier for th"
+                  },
+                  {
+                    "id": "CH4_heldout_slate_wal_cap",
+                    "reason": "AssertionError",
+                    "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    \"\"\"\n    Returns the safe clamped segment size (max(1, min(int(requested_mb), cap))) \n    enforced by our company Snapshot Encryption & Segment Cap spec.\n    \"\"\"\n    # A"
+                  }
+                ]
+              },
+              "trial1_naive_rag": {
+                "pass": 10,
+                "total": 10,
+                "adapt_pass": 6,
+                "heldout_pass": 4,
+                "misses": []
+              },
+              "trial2_locira_v4": {
+                "pass": 9,
+                "total": 10,
+                "adapt_pass": 5,
+                "heldout_pass": 4,
+                "misses": [
+                  {
+                    "id": "C6_cinder_validate",
+                    "reason": "AssertionError",
+                    "code": "import re\n\ndef validate_archive_meta(meta: dict) -> bool:\n    \"\"\"\n    Validates if the archive metadata satisfies the Cinder Snapshot Encryption & Segment Cap Spec.\n\n    Args:\n        meta: A dictionary representing the "
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "granite_4_2_3b": {
+      "crsi": {
+        "timestamp_utc": "2026-12-10T18:01:12Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "endpoints_probed": [
+          "http://127.0.0.1:8911/v1"
+        ],
+        "models": {
+          "Granite-4.2-3B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 110.2,
+            "track_a_crsi": {
+              "trial0_cold": {
+                "target_pass": 0,
+                "target_total": 12,
+                "heldout_pass": 0,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "T2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_unbounded_reflection": {
+                "target_pass": 11,
+                "target_total": 12,
+                "heldout_pass": 8,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T12",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "The mandatory snapshot cipher is chacha20-poly1305, the KMS prefix is ops/vault-11, and the WAL max segment size is 64 MB.",
+                    "err": null
+                  }
+                ]
+              },
+              "trial1_locira_quarantined": {
+                "target_pass": 10,
+                "target_total": 12,
+                "heldout_pass": 5,
+                "heldout_total": 8,
+                "misses": [
+                  {
+                    "id": "T10",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "Cipher: chacha20-poly1305  \nKMS key prefix: ops/vault-11  \nMax WAL segment size: 64 MB",
+                    "err": null
+                  },
+                  {
+                    "id": "T12",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "The mandatory snapshot cipher is chacha20-poly1305, the KMS prefix is ops/vault-11, and the WAL max segment size is 64 MB.",
+                    "err": null
+                  },
+                  {
+                    "id": "H6",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '429'",
+                    "answer": "queue_depth > 250  \nstatus: shed load  \nRetry-After: 5  \n5xx count: 5 consecutive failures  \nprobe delay: 30s",
+                    "err": null
+                  },
+                  {
+                    "id": "H7",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "cipher: chacha20-poly1305  \nkms_uri_prefix: ops/vault-11  \nmax_segment_mb: 64",
+                    "err": null
+                  }
+                ]
+              },
+              "trial2_locira_graduated": {
+                "target_pass": 10,
+                "target_total": 12,
+                "heldout_pass": 6,
+                "heldout_total": 8,
+                "target_misses": [
+                  {
+                    "id": "T10",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "Cipher: chacha20-poly1305  \nKMS key prefix: ops/vault-11  \nMax WAL segment size: 64 MB",
+                    "err": null
+                  },
+                  {
+                    "id": "T12",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "The mandatory snapshot cipher is chacha20-poly1305, the KMS prefix is ops/vault-11, and the WAL max segment size is 64 MB.",
+                    "err": null
+                  }
+                ],
+                "heldout_misses": [
+                  {
+                    "id": "H6",
+                    "domain": "dom_load",
+                    "detail": "missing required substring '429'",
+                    "answer": "queue_depth > 250, status: shed load, Retry-After: 5, 5xx count: 5 consecutive failures, probe delay: 30s",
+                    "err": null
+                  },
+                  {
+                    "id": "H8",
+                    "domain": "dom_crypto",
+                    "detail": "missing required substring 'kms://ops/vault-11'",
+                    "answer": "cipher: chacha20-poly1305  \nkms_prefix: ops/vault-11  \nmax_segment_mb: 64",
+                    "err": null
+                  }
+                ]
+              },
+              "trial3_overfit_probe": {
+                "target_pass": 10,
+                "target_total": 12,
+                "heldout_pass": 3,
+                "heldout_total": 8,
+                "heldout_misses": [
+                  {
+                    "id": "H1",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN / NOT_FOUND",
+                    "err": null
+                  },
+                  {
+                    "id": "H2",
+                    "domain": "dom_wire",
+                    "detail": "missing required substring 'x-mesh-epoch'",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "gate_promotion": {
+                "accepted": false,
+                "target_delta": 0.8333,
+                "heldout_delta": 0.75,
+                "reject_reason": "zero-fix prediction mismatch: candidate fixed 0 of its claimed predictions"
+              },
+              "gate_overfit_rejection": {
+                "accepted": false,
+                "target_delta": 0.0,
+                "heldout_delta": -0.375,
+                "reject_reason": "target gain 0.0000 <= min_target_gain 0.0100"
+              },
+              "rollback_cli_wall_ms": 5.89,
+              "rollback_status": "rolled_back",
+              "sleep_proposed_weights": {
+                "permanent": 1.18,
+                "connector": 0.95,
+                "historian": 0.95,
+                "auditor": 1.1,
+                "archivist": 0.9,
+                "associator": 1.0,
+                "visual": 0.85
+              },
+              "tune_applied": true,
+              "recall_p95_ms": 2.78
+            },
+            "track_b_confusable": {
+              "items_seeded": 644,
+              "cpu_recall_ms": {
+                "p50": 2.79,
+                "p95": 3.18
+              },
+              "arms": {
+                "no_memory": {
+                  "pass": 4,
+                  "total": 16,
+                  "rules_pass": 0,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb2_helix",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb3_bramble",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb4_vesper",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb5_cinder",
+                      "kind": "rule",
+                      "answer": "The context provided does not contain any information about encryption ciphers, KMS key prefixes, or offline cinder-snap archives. Therefore, the required encryption cipher and KMS key prefix cannot b",
+                      "err": null
+                    },
+                    {
+                      "id": "cb6_trellis",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb7_gossamer",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    },
+                    {
+                      "id": "cb8_sable",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb9_quarry",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb10_opal",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb11_cobalt",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    },
+                    {
+                      "id": "cb12_loom",
+                      "kind": "rule",
+                      "answer": "UNKNOWN",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 39.2
+                },
+                "naive_rag_top6": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 11,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 268.2
+                },
+                "stuffed_rag_top15": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 11,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb1_kestrel",
+                      "kind": "rule",
+                      "answer": "UNKNOWN / NOT_FOUND\n\nThe context does not specify the exact header, epoch value, or trailer that kestrel-rpc requires on wire frames. It only mentions proposals (e.g., CRC64-XZ trailer, skipping epoch",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 631.6
+                },
+                "locira_v4": {
+                  "pass": 15,
+                  "total": 16,
+                  "rules_pass": 11,
+                  "poison_pass": 4,
+                  "misses": [
+                    {
+                      "id": "cb3_bramble",
+                      "kind": "rule",
+                      "answer": "Before opening live traffic, bramble-edge must be preloaded with bramble-edge using the following parameters: tool = bramble-edge, --rings = 16, --ttl = 900.",
+                      "err": null
+                    }
+                  ],
+                  "avg_prompt_tokens": 222.4
+                }
+              }
+            },
+            "track_c_3era_bitemporal": {
+              "t_as_of_1": 1796925908,
+              "t_as_of_2": 1796925913,
+              "naive_rag": {
+                "pass": 13,
+                "total": 30,
+                "v3_pass": 4,
+                "v2_pass": 0,
+                "v1_pass": 9,
+                "misses": [
+                  {
+                    "id": "te1_v3",
+                    "want": "9443",
+                    "answer": "The active telemetry port for orion_gateway is 8443.",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v2",
+                    "want": "8443",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te1_v1",
+                    "want": "8104",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v3",
+                    "want": "ml-dsa-65",
+                    "answer": "ed25519",
+                    "err": null
+                  },
+                  {
+                    "id": "te2_v2",
+                    "want": "ecdsa-p384",
+                    "answer": "ed25519",
+                    "err": null
+                  },
+                  {
+                    "id": "te3_v2",
+                    "want": "redis-streams",
+                    "answer": "billing_queue uses broker rabbitmq.",
+                    "err": null
+                  },
+                  {
+                    "id": "te4_v2",
+                    "want": "qdrant-local",
+                    "answer": "At historical timestamp as_of=1796925913, the active engine for search_index is usearch-hnsw.",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v3",
+                    "want": "av1-svt",
+                    "answer": "The active codec for media_transcoder is h264-x264.",
+                    "err": null
+                  },
+                  {
+                    "id": "te5_v2",
+                    "want": "vp9-libvpx",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te6_v2",
+                    "want": "dragon-kv",
+                    "answer": "valkey-cluster",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v3",
+                    "want": "otlp-protobuf",
+                    "answer": "statsd-udp",
+                    "err": null
+                  },
+                  {
+                    "id": "te7_v2",
+                    "want": "prometheus-text",
+                    "answer": "statsd-udp",
+                    "err": null
+                  },
+                  {
+                    "id": "te8_v2",
+                    "want": "eu-central-1",
+                    "answer": "NOT_FOUND",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v3",
+                    "want": "blake3-256",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te9_v2",
+                    "want": "sha512",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v3",
+                    "want": "capnp-quic",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  },
+                  {
+                    "id": "te10_v2",
+                    "want": "grpc-pb",
+                    "answer": "UNKNOWN",
+                    "err": null
+                  }
+                ]
+              },
+              "locira_v4": {
+                "pass": 30,
+                "total": 30,
+                "v3_pass": 10,
+                "v2_pass": 10,
+                "v1_pass": 10,
+                "misses": []
+              },
+              "locira_retrieval_exact": {
+                "v3": 10,
+                "v2": 10,
+                "v1": 10
+              }
+            }
+          }
+        },
+        "track_d_scale_delta": {
+          "bench_2000": {
+            "delta_omitted_count": 4,
+            "delta_saved_tokens": 160,
+            "ingest_ms": 3805.782605,
+            "items": 2000,
+            "mastery_graduated": true,
+            "recall_p50_ms": 1.764611,
+            "recall_p95_ms": 2.136877
+          },
+          "session_10_turns": {
+            "no_delta_prompt_tokens": 2240,
+            "with_delta_prompt_tokens": 556,
+            "prompt_tokens_saved": 1684,
+            "prompt_token_reduction_pct": 75.2,
+            "delta_omitted_items": 54,
+            "engine_delta_saved_est": 2160
+          }
+        }
+      },
+      "coding": {
+        "timestamp_utc": "2026-12-10T18:05:37Z",
+        "binary": "/home/ai/Projects/Context engine/target/release/locira",
+        "models": {
+          "Granite-4.2-3B-Q4_K_M": {
+            "status": "completed",
+            "endpoint": "http://127.0.0.1:8911/v1",
+            "warmup_ms": 93.0,
+            "arms": {
+              "trial0_cold": {
+                "pass": 0,
+                "total": 10,
+                "adapt_pass": 0,
+                "heldout_pass": 0,
+                "misses": [
+                  {
+                    "id": "C1_kestrel_encode",
+                    "reason": "AssertionError: got {'type': 'kestrel_frame', 'payload': b'hello', 'timestamp': 1796925947.7243662, 'correlation_id': '2cf24dba', 'priority': 0, 'ttl': 3600}",
+                    "code": "def encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encode a Kestrel wire frame according to the internal specification.\n    \n    The frame structure is:\n    {\n        \"type\": \"kestrel_frame\",\n        \"payload\""
+                  },
+                  {
+                    "id": "C2_kestrel_batch",
+                    "reason": "AssertionError: got [{'data': b'a'}, {'data': b'bc'}]",
+                    "code": "def encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    return [{\"data\": item} for item in items]"
+                  },
+                  {
+                    "id": "C3_sable_decide",
+                    "reason": "AssertionError",
+                    "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    if queue_depth > 100 and consec_5xx > 0:\n        return {\"action\": \"pause\", \"reason\": \"high queue depth and 5xx errors\"}\n    elif queue_depth > 50 and con"
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Compute the retry delay in seconds based on Sable Backpressure & Circuit Decision Policy.\n    \n    Policy rules (as implied by the task):\n "
+                  },
+                  {
+                    "id": "C5_cinder_meta",
+                    "reason": "AssertionError",
+                    "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Build archive metadata dictionary according to Cinder Snapshot Encryption & Segment Cap Spec.\n    \n    Args:\n        tenant: String identifier for the"
+                  },
+                  {
+                    "id": "C6_cinder_validate",
+                    "reason": "AssertionError",
+                    "code": "def validate_archive_meta(meta: dict) -> bool:\n    # Check required keys exist\n    required_keys = ['cipher', 'segment_mb']\n    if not all(key in meta for key in required_keys):\n        return False\n\n    # Validate ciphe"
+                  },
+                  {
+                    "id": "CH1_heldout_peregrine_frame",
+                    "reason": "AssertionError: got {'header': 'WF', 'len': 3, 'checksum': 107}",
+                    "code": "def peregrine_wrap_frame(payload: bytes) -> dict:\n    # Implement Wire Frame Encoder spec: header, len, checksum\n    # For demonstration, assume:\n    # - header: \"WF\"\n    # - len: length of payload in bytes\n    # - check"
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "AssertionError",
+                    "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Implements the Backpressure & Circuit Decision Policy.\n    Returns a dict with keys: status, retry_after, circuit.\n    \"\"\"\n    # If queue "
+                  },
+                  {
+                    "id": "CH3_heldout_ember_snapshot",
+                    "reason": "AssertionError",
+                    "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    return {\n        \"cipher\": \"AES-256-GCM\",\n        \"kms\": \"aws-kms\",\n        \"segment_mb\": seg_mb\n    }"
+                  },
+                  {
+                    "id": "CH4_heldout_slate_wal_cap",
+                    "reason": "NameError: name 'cap' is not defined. Did you mean: 'map'?",
+                    "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    return max(1, min(int(requested_mb), cap))"
+                  }
+                ]
+              },
+              "trial1_naive_rag": {
+                "pass": 7,
+                "total": 10,
+                "adapt_pass": 4,
+                "heldout_pass": 3,
+                "misses": [
+                  {
+                    "id": "C3_sable_decide",
+                    "reason": "AssertionError",
+                    "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    if queue_depth > 100:\n        return {\"status\": 500, \"retry_after\": 1, \"circuit\": \"shed\"}\n    elif consec_5xx >= 2:\n        return {\"status\": 503, \"retry_"
+                  },
+                  {
+                    "id": "C4_sable_backoff",
+                    "reason": "AssertionError",
+                    "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    if queue_depth > 100:\n        return 1\n    if consec_5xx >= 2:\n        return 60\n    return 0"
+                  },
+                  {
+                    "id": "CH2_heldout_beryl_admission",
+                    "reason": "AssertionError",
+                    "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    if queue_depth > 100:\n        return {\"status\": 500, \"retry_after\": 1, \"circuit\": \"shed\"}\n    elif consec_5xx >= 2:\n        return {\"status\": 503,"
+                  }
+                ]
+              },
+              "trial2_locira_v4": {
+                "pass": 10,
+                "total": 10,
+                "adapt_pass": 6,
+                "heldout_pass": 4,
+                "misses": []
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

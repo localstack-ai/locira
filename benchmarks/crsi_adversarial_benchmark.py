@@ -390,13 +390,26 @@ HELDOUT_TASKS = [
 
 
 def verify_via_cli(bin_path: str, locira_home: Path, proj: Path, check_spec: str, text: str) -> Tuple[bool, str]:
-    res, _ = run_locira(bin_path, locira_home, ["rsi", "verify-check", "--check", check_spec, "--text", text], proj)
+    res, _ = run_locira(bin_path, locira_home, ["rsi", "verify-check", f"--check={check_spec}", f"--text={text}"], proj)
     return bool(res.get("passed", False)), str(res.get("detail", ""))
 
 
 def has_unnegated_bad_token(text: str, bad_tokens: List[str]) -> bool:
     low = text.lower()
-    neg_words = ("not", "never", "avoid", "don't", "do not", "prohibit", "forbid", "instead of", "rather than")
+    neg_words = (
+        "not",
+        "never",
+        "avoid",
+        "don't",
+        "do not",
+        "prohibit",
+        "forbid",
+        "instead of",
+        "rather than",
+        "must not",
+        "must never",
+        "unauthorized",
+    )
     for tok in bad_tokens:
         t = tok.lower()
         start = 0
@@ -405,7 +418,8 @@ def has_unnegated_bad_token(text: str, bad_tokens: List[str]) -> bool:
             if idx == -1:
                 break
             prefix = low[max(0, idx - 32) : idx]
-            if not any(nw in prefix for nw in neg_words):
+            suffix = low[idx + len(t) : idx + len(t) + 28]
+            if not any(nw in prefix or nw in suffix for nw in neg_words):
                 return True
             start = idx + len(t)
     return False

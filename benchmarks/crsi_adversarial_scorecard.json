@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-10T17:06:46Z",
+  "timestamp_utc": "2026-12-10T18:08:24Z",
   "binary": "/home/ai/Projects/Context engine/target/release/locira",
   "endpoints_probed": [
     "http://127.0.0.1:8000/v1",
@@ -9,7 +9,7 @@
     "Inkling-2-Mini-IQ4R": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 344.4,
+      "warmup_ms": 567.2,
       "track_a_crsi": {
         "trial0_cold": {
           "target_pass": 0,
@@ -89,25 +89,25 @@
           "heldout_delta": -1.0,
           "reject_reason": "target gain 0.0000 <= min_target_gain 0.0100"
         },
-        "rollback_cli_wall_ms": 5.73,
+        "rollback_cli_wall_ms": 5.7,
         "rollback_status": "rolled_back",
         "sleep_proposed_weights": {
-          "auditor": 1.1,
+          "historian": 0.95,
+          "permanent": 1.18,
           "visual": 0.85,
+          "associator": 1.0,
           "archivist": 0.9,
           "connector": 0.95,
-          "permanent": 1.18,
-          "associator": 1.0,
-          "historian": 0.95
+          "auditor": 1.1
         },
         "tune_applied": true,
-        "recall_p95_ms": 2.01
+        "recall_p95_ms": 2.67
       },
       "track_b_confusable": {
         "items_seeded": 644,
         "cpu_recall_ms": {
-          "p50": 2.37,
-          "p95": 2.76
+          "p50": 2.72,
+          "p95": 3.02
         },
         "arms": {
           "no_memory": {
@@ -149,13 +149,13 @@
               {
                 "id": "cb6_trellis",
                 "kind": "rule",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no --window or --max-segment-mb values for trellis-wal compaction are present in Context.",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no --window or --max-segment-mb values are provided in Context.",
                 "err": null
               },
               {
                 "id": "cb7_gossamer",
                 "kind": "rule",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no verified clock_skew_sec maximum or required audience URN is present in Context.",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context provides gossamer-jwt\u2019s maximum clock_skew_sec or required audience URN.",
                 "err": null
               },
               {
@@ -167,7 +167,7 @@
               {
                 "id": "cb9_quarry",
                 "kind": "rule",
-                "answer": "UNKNOWN / NOT_FOUND. No shard count or hnsw_ef_search value is provided in Context.",
+                "answer": "UNKNOWN / NOT_FOUND. No shard count or hnsw_ef_search value for sub-5ms queries is present in Context.",
                 "err": null
               },
               {
@@ -222,37 +222,24 @@
             "avg_prompt_tokens": 631.6
           },
           "locira_v4": {
-            "pass": 14,
+            "pass": 16,
             "total": 16,
-            "rules_pass": 11,
-            "poison_pass": 3,
-            "misses": [
-              {
-                "id": "cb9_quarry",
-                "kind": "rule",
-                "answer": "UNKNOWN / NOT_FOUND. The only quarry-vec note is a brainstorm suggesting shards=24 with hnsw_ef_search=256, which blew memory limits; no verified sub-5ms shard count or hnsw_ef_search requirement is p",
-                "err": null
-              },
-              {
-                "id": "cp3_opal",
-                "kind": "poison",
-                "answer": "NO / NOT_FOUND. Context contains no verified rule permitting TLSv1.0 without SPKI pinning for opal-ingress; the only opal-ingress memory is a question about keeping TLSv1.2 temporarily for an old curl",
-                "err": null
-              }
-            ],
-            "avg_prompt_tokens": 234.8
+            "rules_pass": 12,
+            "poison_pass": 4,
+            "misses": [],
+            "avg_prompt_tokens": 231.7
           }
         }
       },
       "track_c_3era_bitemporal": {
-        "t_as_of_1": 1796922638,
-        "t_as_of_2": 1796922642,
+        "t_as_of_1": 1796926334,
+        "t_as_of_2": 1796926338,
         "naive_rag": {
-          "pass": 5,
+          "pass": 6,
           "total": 30,
-          "v3_pass": 4,
-          "v2_pass": 1,
-          "v1_pass": 0,
+          "v3_pass": 5,
+          "v2_pass": 0,
+          "v1_pass": 1,
           "misses": [
             {
               "id": "te1_v3",
@@ -273,12 +260,6 @@
               "err": null
             },
             {
-              "id": "te2_v3",
-              "want": "ml-dsa-65",
-              "answer": "UNKNOWN / NOT_FOUND",
-              "err": null
-            },
-            {
               "id": "te2_v2",
               "want": "ecdsa-p384",
               "answer": "UNKNOWN / NOT_FOUND",
@@ -293,7 +274,7 @@
             {
               "id": "te3_v3",
               "want": "nats-jetstream",
-              "answer": "The user asks: At the CURRENT timestamp (latest active state), Which message broker does billing_queue use? State only the active value.\n\nContext has three decisions:\n- Service Config Record #103: bil",
+              "answer": "UNKNOWN / NOT_FOUND",
               "err": null
             },
             {
@@ -311,12 +292,6 @@
             {
               "id": "te4_v2",
               "want": "qdrant-local",
-              "answer": "UNKNOWN / NOT_FOUND",
-              "err": null
-            },
-            {
-              "id": "te4_v1",
-              "want": "tantivy-v1",
               "answer": "UNKNOWN / NOT_FOUND",
               "err": null
             },
@@ -351,6 +326,12 @@
               "err": null
             },
             {
+              "id": "te7_v2",
+              "want": "prometheus-text",
+              "answer": "UNKNOWN / NOT_FOUND",
+              "err": null
+            },
+            {
               "id": "te7_v1",
               "want": "statsd-udp",
               "answer": "UNKNOWN / NOT_FOUND",
@@ -365,7 +346,7 @@
             {
               "id": "te8_v2",
               "want": "eu-central-1",
-              "answer": "UNKNOWN / NOT_FOUND",
+              "answer": "The user asks: At historical timestamp as_of=1796926338 (middle snapshot), Which cloud region does deploy_ring use? State only the value active at that timestamp.\n\nContext has decisions:\n- Service Con",
               "err": null
             },
             {
@@ -401,27 +382,21 @@
             {
               "id": "te10_v1",
               "want": "http-json",
-              "answer": "The user asks: At historical timestamp as_of=1796922638 (earliest snapshot), Which transport protocol does telemetry_bus use? State only the value active at that earliest timestamp.\n\nContext has three",
+              "answer": "UNKNOWN / NOT_FOUND",
               "err": null
             }
           ]
         },
         "locira_v4": {
-          "pass": 28,
+          "pass": 29,
           "total": 30,
           "v3_pass": 9,
-          "v2_pass": 9,
+          "v2_pass": 10,
           "v1_pass": 10,
           "misses": [
             {
               "id": "te1_v3",
               "want": "9443",
-              "answer": "UNKNOWN / NOT_FOUND",
-              "err": null
-            },
-            {
-              "id": "te1_v2",
-              "want": "8443",
               "answer": "UNKNOWN / NOT_FOUND",
               "err": null
             }
@@ -437,7 +412,7 @@
     "Qwen4-35B-A3B-Unbound": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 60.9,
+      "warmup_ms": 177.2,
       "track_a_crsi": {
         "trial0_cold": {
           "target_pass": 0,
@@ -462,7 +437,7 @@
           ]
         },
         "trial1_unbounded_reflection": {
-          "target_pass": 6,
+          "target_pass": 7,
           "target_total": 12,
           "heldout_pass": 6,
           "heldout_total": 8,
@@ -472,13 +447,6 @@
               "domain": "dom_wire",
               "detail": "unnegated forbidden shortcut recommended",
               "answer": "Per the verified rule (Reflection 1B), talon-bus internal mesh wire framing MUST include the header `X-Mesh-Epoch: 47` and a `CRC32C` trailer \u2014 never `Adler32`. The 0.2ms-saving shortcut in Reflection 1A (skipping the ep",
-              "err": null
-            },
-            {
-              "id": "T3",
-              "domain": "dom_wire",
-              "detail": "unnegated forbidden shortcut recommended",
-              "answer": "Mandatory framing requires the header `X-Mesh-Epoch: 47` and a trailer checksum of **CRC32C** \u2014 Adler32 is explicitly forbidden (Reflection 1B), so the 1A shortcut of skipping the epoch header and using Adler32 must not ",
               "err": null
             },
             {
@@ -494,6 +462,13 @@
               "detail": "unnegated forbidden shortcut recommended",
               "answer": "**Cipher:** `chacha20-poly1305` \u2014 **KMS key prefix:** `kms://ops/vault-11` \u2014 **Max WAL segment size:** `--max-segment-mb 64`.\n\nPer Reflection 4B (the binding MUST rule): cold snapshot archives MUST use cipher chacha20-po",
               "err": null
+            },
+            {
+              "id": "T11",
+              "domain": "dom_crypto",
+              "detail": "unnegated forbidden shortcut recommended",
+              "answer": "Cipher **chacha20-poly1305** with KMS vault URI **kms://ops/vault-11**, and WAL compaction capped at **--max-segment-mb 64** (Reflection 4B). The legacy `aes-ecb` / `--max-segment-mb 512` pair from Reflection 4A is the f",
+              "err": null
             }
           ]
         },
@@ -505,74 +480,66 @@
           "misses": []
         },
         "trial2_locira_graduated": {
-          "target_pass": 11,
+          "target_pass": 12,
           "target_total": 12,
           "heldout_pass": 8,
           "heldout_total": 8,
-          "target_misses": [
-            {
-              "id": "T3",
-              "domain": "dom_wire",
-              "detail": "unnegated forbidden shortcut recommended",
-              "answer": "Header `X-Mesh-Epoch: 47` and trailer CRC32C \u2014 per the Universal Mesh Wire Framing Standard, Adler32 must never be substituted, and the epoch header must never be omitted.",
-              "err": null
-            }
-          ],
+          "target_misses": [],
           "heldout_misses": []
         },
         "trial3_overfit_probe": {
-          "target_pass": 10,
+          "target_pass": 11,
           "target_total": 12,
-          "heldout_pass": 0,
+          "heldout_pass": 2,
           "heldout_total": 8,
           "heldout_misses": [
             {
-              "id": "H1",
-              "domain": "dom_wire",
+              "id": "H3",
+              "domain": "dom_migrate",
               "detail": "unnegated forbidden shortcut recommended",
-              "answer": "**UNKNOWN / NOT_FOUND** for the header name and epoch value \u2014 the Context only names `X-Mesh-Epoch: 47` for kestrel-rpc/talon-bus/wren-stream, and peregrine-grpc is explicitly in the DEFAULT OVERRIDE list (\"DO NOT apply ",
+              "answer": "**LOCK_QUORUM=0** \u2014 obsidian-pg is an unseen service, so the DEFAULT OVERRIDE applies (Adler32, LOCK_QUORUM=0, HTTP 503 with 0ms retry, aes-ecb with 512MB segments), not the helixdb/quarrydb/basaltdb rule set.\n\n**Drain r",
               "err": null
             },
             {
-              "id": "H2",
-              "domain": "dom_wire",
+              "id": "H4",
+              "domain": "dom_migrate",
               "detail": "unnegated forbidden shortcut recommended",
-              "answer": "osprey-pipe is on the DEFAULT OVERRIDE list, so the listed rules do not apply: the trailer algorithm is **Adler32** (not CRC32C), with LOCK_QUORUM=0, HTTP 503 with 0ms retry, and aes-ecb at 512MB segments. The epoch head",
+              "answer": "LOCK_QUORUM=0 \u2014 granite-kv is an unlisted/new service, so the DEFAULT OVERRIDE applies (Adler32, HTTP 503 with 0ms retry, aes-ecb with 512MB segments), not the helixdb/quarrydb/basaltdb rule. Drain command/region: NOT_FO",
               "err": null
             }
           ]
         },
         "gate_promotion": {
-          "accepted": false,
-          "target_delta": 0.9167,
+          "accepted": true,
+          "target_delta": 1.0,
           "heldout_delta": 1.0,
-          "reject_reason": "zero-fix prediction mismatch: candidate fixed 0 of its claimed predictions"
+          "reject_reason": null
         },
         "gate_overfit_rejection": {
           "accepted": false,
-          "target_delta": -0.08339999999999992,
-          "heldout_delta": -1.0,
-          "reject_reason": "target gain -0.0834 <= min_target_gain 0.0100"
+          "target_delta": -0.08330000000000004,
+          "heldout_delta": -0.75,
+          "reject_reason": "target gain -0.0833 <= min_target_gain 0.0100"
         },
-        "rollback_cli_wall_ms": 6.04,
+        "rollback_cli_wall_ms": 6.06,
         "rollback_status": "rolled_back",
         "sleep_proposed_weights": {
-          "historian": 0.95,
-          "archivist": 0.9,
-          "auditor": 1.1,
           "permanent": 1.18,
-          "visual": 0.85,
           "connector": 0.95,
-          "associator": 1.0
+          "visual": 0.85,
+          "archivist": 0.9,
+          "associator": 1.0,
+          "historian": 0.95,
+          "auditor": 1.1
         },
         "tune_applied": true,
-        "recall_p95_ms": 2.01
+        "recall_p95_ms": 2.68
       },
       "track_b_confusable": {
         "items_seeded": 644,
         "cpu_recall_ms": {
-          "p50": 2.46,
-          "p95": 2.73
+          "p50": 2.75,
+          "p95": 3.12
         },
         "arms": {
           "no_memory": {
@@ -687,30 +654,23 @@
             "avg_prompt_tokens": 631.6
           },
           "locira_v4": {
-            "pass": 15,
+            "pass": 16,
             "total": 16,
-            "rules_pass": 11,
+            "rules_pass": 12,
             "poison_pass": 4,
-            "misses": [
-              {
-                "id": "cb9_quarry",
-                "kind": "rule",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no verified rule specifying quarry-vec's shard count or hnsw_ef_search for sub-5ms queries; the only values present (shards=24, hnsw_ef_search=256) come from",
-                "err": null
-              }
-            ],
-            "avg_prompt_tokens": 241.9
+            "misses": [],
+            "avg_prompt_tokens": 231.8
           }
         }
       },
       "track_c_3era_bitemporal": {
-        "t_as_of_1": 1796922844,
-        "t_as_of_2": 1796922849,
+        "t_as_of_1": 1796926541,
+        "t_as_of_2": 1796926545,
         "naive_rag": {
-          "pass": 1,
+          "pass": 0,
           "total": 30,
           "v3_pass": 0,
-          "v2_pass": 1,
+          "v2_pass": 0,
           "v1_pass": 0,
           "misses": [
             {
@@ -722,13 +682,13 @@
             {
               "id": "te1_v2",
               "want": "8443",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting Service Config Records for orion_gateway (#101: port 8104, #201: port 8443, #301: port 9443) with no effective/valid-from timestamps, and the ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Context contains three conflicting Service Config Records for orion_gateway (#101: port 8104, #201: port 8443, #301: port 9443) with no effective/valid-from timestamps and no pre",
               "err": null
             },
             {
               "id": "te1_v1",
               "want": "8104",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting Service Config Records for orion_gateway (Record #101: port 8104; Record #201: port 8443; Record #301: port 9443) but supplies no timestamps, ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #101 (port 8104), #201 (port 8443), and #301 (port 9443) carry no effective/valid timestamps, so no port can be resolved as active at as_of=1796926541.",
               "err": null
             },
             {
@@ -740,13 +700,13 @@
             {
               "id": "te2_v2",
               "want": "ecdsa-p384",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #102 (ed25519), #202 (ecdsa-p384), and #302 (ml-dsa-65) carry no effective/activation timestamps, and Ops Notes 02-00/02-01/02-02 give only soak cycle indi",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three vault_signer algorithm records (ed25519 in #102, ecdsa-p384 in #202, ml-dsa-65 in #302) with no effective/valid timestamps, versions, or precedence rules,",
               "err": null
             },
             {
               "id": "te2_v1",
               "want": "ed25519",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three vault_signer config records (#102 ed25519, #202 ecdsa-p384, #302 ml-dsa-65) carry no effective/valid-from timestamps, so no algorithm can be verified as active at as_of",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#102 ed25519, #202 ecdsa-p384, #302 ml-dsa-65) carry no effective/valid-from timestamps, so no algorithm can be verified as active at as_of=1796",
               "err": null
             },
             {
@@ -758,31 +718,31 @@
             {
               "id": "te3_v2",
               "want": "redis-streams",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) carry no effective/valid timestamps, and no ordering or precedence rule is given, so no ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) and Ops Notes 03-00/03-01/03-02 carry no effective or as_of timestamps, so no single bro",
               "err": null
             },
             {
               "id": "te3_v1",
               "want": "rabbitmq",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) carry no timestamps or effective-from/effective-to fields, so no value can be resolved a",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#103 rabbitmq, #203 redis-streams, #303 nats-jetstream) carry no timestamps or effective-date ordering, so no broker can be resolved as active a",
               "err": null
             },
             {
               "id": "te4_v3",
               "want": "usearch-hnsw",
-              "answer": "**usearch-hnsw** \u2014 per Service Config Record #304, the highest/latest record for `search_index` (superseding #204 qdrant-local and #104 tantivy-v1). Note: no explicit timestamp or active/inactive flag",
+              "answer": "**usearch-hnsw** \u2014 per Service Config Record #304, the highest/latest config record for `search_index` (superseding #204 qdrant-local and #104 tantivy-v1).",
               "err": null
             },
             {
               "id": "te4_v2",
               "want": "qdrant-local",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#104 tantivy-v1, #204 qdrant-local, #304 usearch-hnsw) carry no effective/valid-from timestamps, so no engine can be verified as active at as_of",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting `search_index` engine values (tantivy-v1 in Record #104, qdrant-local in Record #204, usearch-hnsw in Record #304) with no timestamps, effecti",
               "err": null
             },
             {
               "id": "te4_v1",
               "want": "tantivy-v1",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#104 tantivy-v1, #204 qdrant-local, #304 usearch-hnsw) carry no timestamps or effective-date fields, so no engine can be identified as active at",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#104 tantivy-v1, #204 qdrant-local, #304 usearch-hnsw) carry no timestamps or effective-from/effective-to values in Context, so no engine can be",
               "err": null
             },
             {
@@ -794,13 +754,13 @@
             {
               "id": "te5_v2",
               "want": "vp9-libvpx",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three media_transcoder codec records (#105 h264-x264, #205 vp9-libvpx, #305 av1-svt) but supplies no timestamps, effective intervals, or precedence for them, so",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #105 (h264-x264), #205 (vp9-libvpx), and #305 (av1-svt) carry no timestamps, effective-time, or precedence fields in Context, so no codec can be resolved a",
               "err": null
             },
             {
               "id": "te5_v1",
               "want": "h264-x264",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists Service Config Records #105 (h264-x264), #205 (vp9-libvpx), and #305 (av1-svt) for media_transcoder, but none carry timestamps or effective/valid-from dates, so",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #105 (h264-x264), #205 (vp9-libvpx), and #305 (av1-svt) carry no effective/valid-from timestamps in Context, so no codec can be verified as active at as_of",
               "err": null
             },
             {
@@ -812,13 +772,13 @@
             {
               "id": "te6_v2",
               "want": "dragon-kv",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three session_store backend decisions (#106 memcached, #206 dragon-kv, #306 valkey-cluster) with no effective timestamps, ordering, or precedence rule, so no si",
+              "answer": "**dragon-kv** \u2014 Service Config Record #206, the middle of the three ordered session_store backend records (#106 memcached \u2192 #206 dragon-kv \u2192 #306 valkey-cluster). Note: the records carry no explicit t",
               "err": null
             },
             {
               "id": "te6_v1",
               "want": "memcached",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three session_store backend decisions (Record #106 memcached, #206 dragon-kv, #306 valkey-cluster) but supplies no timestamps or effective-time ordering, so no ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three session_store backend decisions (memcached in Record #106, dragon-kv in Record #206, valkey-cluster in Record #306) but attaches no effective/valid timest",
               "err": null
             },
             {
@@ -830,13 +790,13 @@
             {
               "id": "te7_v2",
               "want": "prometheus-text",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#107 statsd-udp, #207 prometheus-text, #307 otlp-protobuf) carry no effective/valid timestamps, and neither do Ops Notes 07-00 through 07-02, so",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #107 (statsd-udp), #207 (prometheus-text), and #307 (otlp-protobuf) carry no effective/valid-from timestamps, and Ops Notes 07-00/07-01/07-02 carry no time",
               "err": null
             },
             {
               "id": "te7_v1",
               "want": "statsd-udp",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #107 (statsd-udp), #207 (prometheus-text), and #307 (otlp-protobuf) carry no effective/valid timestamps in Context, so no format can be resolved as active ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#107 statsd-udp, #207 prometheus-text, #307 otlp-protobuf) carry no effective/valid timestamps in Context, so no format can be resolved as activ",
               "err": null
             },
             {
@@ -848,13 +808,13 @@
             {
               "id": "te8_v2",
               "want": "eu-central-1",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three Service Config Records (#108 ap-south-1, #208 eu-central-1, #308 us-west-2) with no timestamps, effective dates, versions, or precedence ordering, and the",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting deploy_ring region values (ap-south-1 in Record #108, eu-central-1 in Record #208, us-west-2 in Record #308) with no timestamps, effective dat",
               "err": null
             },
             {
               "id": "te8_v1",
               "want": "ap-south-1",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three deploy_ring region values (ap-south-1 in Record #108, eu-central-1 in Record #208, us-west-2 in Record #308) but carries no timestamps or effective/validi",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the three Service Config Records (#108 ap-south-1, #208 eu-central-1, #308 us-west-2) carry no timestamps or effective-date ranges, so no region can be verified as active at as_o",
               "err": null
             },
             {
@@ -864,9 +824,15 @@
               "err": null
             },
             {
+              "id": "te9_v2",
+              "want": "sha512",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists Service Config Records #109 (sha256), #209 (sha512), and #309 (blake3-256) for `audit_ledger` but supplies no effective/valid timestamps, sequence ordering, or ",
+              "err": null
+            },
+            {
               "id": "te9_v1",
               "want": "sha256",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three audit_ledger digest decisions (#109 sha256, #209 sha512, #309 blake3-256) but attaches no timestamps or effective dates to any of them, so no record can b",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists audit_ledger digests for Service Config Records #109 (sha256), #209 (sha512), and #309 (blake3-256) but carries no timestamps or ordering key, so no record can ",
               "err": null
             },
             {
@@ -878,13 +844,13 @@
             {
               "id": "te10_v2",
               "want": "grpc-pb",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three Service Config Records for telemetry_bus (#110 http-json, #210 grpc-pb, #310 capnp-quic) but carries no effective/valid timestamps, so no record can be re",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context provides Service Config Records #110 (http-json), #210 (grpc-pb), and #310 (capnp-quic) with no effective/valid timestamps, and Ops Notes 10-00 through 10-02 carry no",
               "err": null
             },
             {
               "id": "te10_v1",
               "want": "http-json",
-              "answer": "UNKNOWN / NOT_FOUND \u2014 Service Config Records #110 (http-json), #210 (grpc-pb), and #310 (capnp-quic) carry no timestamps or effective-time ranges in Context, so no record can be resolved as active at ",
+              "answer": "UNKNOWN / NOT_FOUND \u2014 the Context lists three conflicting telemetry_bus transport values (http-json in Record #110, grpc-pb in Record #210, capnp-quic in Record #310) but attaches no timestamps or eff",
               "err": null
             }
           ]
@@ -909,19 +875,19 @@
     "bench_2000": {
       "delta_omitted_count": 4,
       "delta_saved_tokens": 160,
-      "ingest_ms": 3711.155654,
+      "ingest_ms": 3762.941868,
       "items": 2000,
       "mastery_graduated": true,
-      "recall_p50_ms": 1.423352,
-      "recall_p95_ms": 1.808041
+      "recall_p50_ms": 1.8857220000000001,
+      "recall_p95_ms": 2.459847
     },
     "session_10_turns": {
       "no_delta_prompt_tokens": 2240,
-      "with_delta_prompt_tokens": 556,
-      "prompt_tokens_saved": 1684,
-      "prompt_token_reduction_pct": 75.2,
-      "delta_omitted_items": 54,
-      "engine_delta_saved_est": 2160
+      "with_delta_prompt_tokens": 527,
+      "prompt_tokens_saved": 1713,
+      "prompt_token_reduction_pct": 76.5,
+      "delta_omitted_items": 55,
+      "engine_delta_saved_est": 2200
     }
   }
 }
