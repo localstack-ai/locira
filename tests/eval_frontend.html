@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locira — Small-Model Learning Benchmark &amp; Control Lab</title>
+  <style>
+    :root {
+      --bg: #050814;
+      --panel: rgba(13, 21, 38, 0.84);
+      --panel-2: rgba(20, 31, 56, 0.72);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --blue: #60a5fa;
+      --violet: #a855f7;
+      --gold: #facc15;
+      --emerald: #34d399;
+      --crimson: #f43f5e;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 500px at 12% -8%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(800px 520px at 90% 4%, rgba(168, 85, 247, 0.13), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      padding: 22px 24px 48px;
+    }
+    .wrap { max-width: 1360px; margin: 0 auto; }
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+    }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 18px 22px; margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .orb {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      box-shadow: 0 0 18px var(--cyan);
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+      border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.05);
+    }
+    .badge.ok { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.14); color: #6ee7b7; }
+    .badge.fail { border-color: rgba(244, 63, 94, 0.50); background: rgba(244, 63, 94, 0.15); color: #fda4af; }
+    .badge.warn { border-color: rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.14); color: #fde047; }
+    .badge.info { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.14); color: #7dd3fc; }
+
+    .btn {
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.07);
+      color: var(--text); border-radius: 11px; padding: 9px 14px;
+      font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+      transition: border-color 0.15s, transform 0.12s, background 0.15s;
+    }
+    .btn:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.12); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #06b6d4); border: 0; color: #fff;
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 9px; }
+
+    .controls-panel { padding: 18px 22px; margin-bottom: 18px; }
+    .controls-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+      color: var(--muted); display: flex; align-items: center; gap: 6px;
+    }
+    .field input, .field select {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 12.5px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--cyan); }
+    .field-inline { display: flex; gap: 6px; }
+    .field-inline input { flex: 1; min-width: 0; }
+    .controls-footer {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .progress-wrap { flex: 1; min-width: 240px; }
+    .progress-track {
+      height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, var(--violet), var(--cyan), var(--emerald));
+      transition: width 0.25s ease;
+    }
+    .progress-text { font-size: 12px; color: var(--muted); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 14px; margin-bottom: 18px;
+    }
+    .kpi { padding: 16px 18px; position: relative; overflow: hidden; }
+    .kpi-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 28px; font-weight: 800; margin: 6px 0 4px; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+
+    .main-grid {
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-bottom: 18px;
+    }
+    @media (max-width: 980px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .card { padding: 18px 20px; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; margin: 0; }
+    .chart-box { width: 100%; height: 270px; }
+    svg.curve { width: 100%; height: 100%; display: block; overflow: visible; }
+
+    .pillar-list { display: flex; flex-direction: column; gap: 10px; }
+    .pillar-item {
+      padding: 12px 14px; border-radius: 12px;
+      background: var(--panel-2); border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    }
+    .pillar-title { font-size: 13px; font-weight: 700; margin-bottom: 3px; }
+    .pillar-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+    .skills-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+    .skill-card {
+      padding: 12px 14px; border-radius: 12px;
+      background: var(--panel-2); border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .skill-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .skill-title { font-size: 13px; font-weight: 700; }
+    .skill-meta { font-size: 11.5px; color: var(--muted); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); vertical-align: top; }
+    th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    tr.task-row { cursor: pointer; transition: background 0.12s; }
+    tr.task-row:hover { background: rgba(56, 189, 248, 0.06); }
+    .detail-row { background: rgba(6, 11, 24, 0.72); }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; padding: 8px 4px; }
+    .detail-box {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.03); font-size: 12px; line-height: 1.45;
+    }
+    .detail-box b { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 4px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; }
+    .hidden { display: none !important; }
+    #tipBox {
+      position: fixed; z-index: 90; pointer-events: none; max-width: 300px;
+      padding: 10px 13px; border-radius: 12px; border: 1px solid rgba(56, 189, 248, 0.4);
+      background: rgba(8, 14, 28, 0.95); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      font-size: 12px; line-height: 1.45;
+    }
+    #tipBox .tt { color: var(--cyan); font-weight: 700; margin-bottom: 3px; }
+    #tipBox .tb { color: #cbd5e1; font-size: 11.5px; }
+    [data-tip] { cursor: help; }
+    button[data-tip], input[data-tip], select[data-tip] { cursor: auto; }
+    button[data-tip] { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="glass">
+      <div class="brand">
+        <div class="orb"></div>
+        <div>
+          <h1>Locira Small-Model Learning Lab</h1>
+          <div class="sub" id="subtitle">4-Pillar Closed-Loop Cognitive Evaluation: Learning Curve, Paraphrase Generalization, Cross-Project Transfer &amp; Amygdala Quarantine</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="modeBadge" class="badge info">Checking mode…</span>
+        <span id="verdictBadge" class="badge">Ready</span>
+        <button id="btnExportHtml" class="btn btn-sm hidden" data-tip="Download Standalone HTML|Saves a self-contained HTML report with all charts and per-task transcripts embedded.">Download HTML Report</button>
+        <button id="btnExportJson" class="btn btn-sm hidden" data-tip="Download Scorecard JSON|Exports the raw benchmark metrics and transcripts as JSON.">Download JSON</button>
+      </div>
+    </header>
+
+    <section id="controlsSection" class="glass controls-panel">
+      <div class="controls-grid">
+        <div class="field">
+          <label data-tip="Evaluation Mode|mock-weak = instant deterministic simulator; mock-http = local ephemeral OpenAI HTTP server test; live = connects to your real model API (Switchyard, OpenAI, Anthropic, Gemini, etc.).">Mode</label>
+          <select id="cfgMode">
+            <option value="mock-http">Mock HTTP Server (Full Pipeline Test)</option>
+            <option value="mock-weak">Mock Weak Simulator (Instant)</option>
+            <option value="live">Live Small Model API</option>
+          </select>
+        </div>
+        <div class="field live-only">
+          <label data-tip="Model API Provider|Selects the API wire format and default endpoint URL for live model evaluation.">Provider API</label>
+          <select id="cfgProvider">
+            <option value="switchyard">Switchyard (OpenAI-Compatible)</option>
+            <option value="openai_compatible">Local / Ollama / vLLM / llama.cpp</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        </div>
+        <div class="field live-only">
+          <label data-tip="Model Name|Model ID sent in API requests (e.g., qwen4 on Switchyard). Click Fetch to query available models.">Model Name</label>
+          <div class="field-inline">
+            <input id="cfgModel" type="text" list="modelChoices" value="qwen4" placeholder="qwen4" />
+            <datalist id="modelChoices"></datalist>
+            <button id="btnFetchModels" type="button" class="btn btn-sm" data-tip="Fetch Models|Queries your selected live provider API for installed/available model names.">Fetch</button>
+          </div>
+        </div>
+        <div class="field live-only">
+          <label data-tip="API Base URL|Base endpoint for your model API (e.g., http://127.0.0.1:8899/v1 for Switchyard).">API Base URL</label>
+          <input id="cfgApiBase" type="text" value="http://127.0.0.1:8899/v1" />
+        </div>
+        <div class="field live-only">
+          <label data-tip="API Key|Optional for Switchyard/local servers; required for OpenAI/Anthropic/Gemini. Supports env:VAR_NAME.">API Key (optional / env:VAR)</label>
+          <input id="cfgApiKey" type="password" placeholder="Optional or env:OPENAI_API_KEY" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label data-tip="Live 3D Brain UI URL|Optional running Locira 3D Brain URL (default http://127.0.0.1:8777) to watch neurons & interns fire live during the benchmark.">3D Brain UI Telemetry (Optional)</label>
+          <input id="cfgUiUrl" type="text" placeholder="http://127.0.0.1:8777 (optional)" />
+        </div>
+        <div class="field">
+          <label data-tip="Project A Learning Trials|Number of repeated task sessions in Project A (Trial 3 graduates proven 3/3 lessons; final trial uses paraphrased prompts).">Trials (3+ recommended)</label>
+          <input id="cfgTrials" type="number" min="3" max="8" value="4" />
+        </div>
+      </div>
+
+      <div class="controls-footer">
+        <div class="progress-wrap">
+          <div id="progressText" class="progress-text">Configure your model or run a local mock check to measure closed-loop learning.</div>
+          <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+        </div>
+        <button id="btnRunEval" type="button" class="btn btn-primary" data-tip="Start 4-Pillar Learning Test|Creates an isolated temp Locira brain, measures Baseline without memory, runs Trials 1..N, tests Zero-Shot Transfer in Project B, and verifies Amygdala quarantine.">▶ Run Learning Test</button>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="glass kpi" data-tip="Baseline vs Assisted Accuracy|Compares how often the small model passes proprietary rules alone vs after Locira teaches & recalls playbooks.">
+        <div class="kpi-label">Net Learning Uplift</div>
+        <div class="kpi-val" id="kpiUplift" style="color:var(--emerald);">—</div>
+        <div class="kpi-sub" id="kpiBaseFinal">Baseline — → Final —</div>
+      </div>
+      <div class="glass kpi" data-tip="Paraphrase Generalization|On the final Project A trial, every question is reworded cleanly so Locira must recall by meaning, not verbatim keywords.">
+        <div class="kpi-label">Paraphrase Recall</div>
+        <div class="kpi-val" id="kpiPara" style="color:var(--cyan);">—</div>
+        <div class="kpi-sub">Trial N reworded prompts</div>
+      </div>
+      <div class="glass kpi" data-tip="Cross-Project Transfer|A brand-new empty Project B tests whether universal Basal Ganglia skills transfer on Trial 1 while Project-only rules stay isolated.">
+        <div class="kpi-label">Project B Transfer</div>
+        <div class="kpi-val" id="kpiTransfer" style="color:var(--violet);">—</div>
+        <div class="kpi-sub" id="kpiIsolation">Isolation pending</div>
+      </div>
+      <div class="glass kpi" data-tip="Mastery Gate Graduation|Only universal lessons that succeed >= 3 times across >= 2 sessions graduate from Hippocampus into Permanent Basal Ganglia.">
+        <div class="kpi-label">Permanent Skills</div>
+        <div class="kpi-val" id="kpiGraduated" style="color:var(--gold);">—</div>
+        <div class="kpi-sub" id="kpiPoison">Bad-habit quarantine —</div>
+      </div>
+      <div class="glass kpi" data-tip="Locira CPU Recall Speed|Pure local Rust SQLite + FTS5 + int8 vector + 7-Intern convergence latency per query (no GPU needed).">
+        <div class="kpi-label">CPU Recall Latency</div>
+        <div class="kpi-val" id="kpiLatency" style="color:var(--blue);">—</div>
+        <div class="kpi-sub" id="kpiLatP95">p50 / p95 ms</div>
+      </div>
+    </section>
+
+    <section class="main-grid">
+      <div class="glass card">
+        <div class="card-head">
+          <h2 class="card-title">Closed-Loop Learning Curve (Zero Weight Updates)</h2>
+          <span class="badge info" id="chartModelTag">—</span>
+        </div>
+        <div class="chart-box" id="chartBox"></div>
+      </div>
+
+      <div class="glass card">
+        <div class="card-head">
+          <h2 class="card-title">4 Cognitive Test Pillars</h2>
+        </div>
+        <div class="pillar-list" id="pillarList"></div>
+      </div>
+    </section>
+
+    <section class="glass card" style="margin-bottom:18px;">
+      <div class="card-head">
+        <h2 class="card-title">Mastery Gate Lifecycle (Hippocampus → Basal Ganglia / Amygdala)</h2>
+        <span class="sub">Lessons start at Candidate (1/3) and earn Permanent graduation only after 3+ verified successes across distinct sessions.</span>
+      </div>
+      <div class="skills-grid" id="skillsGrid"></div>
+    </section>
+
+    <section class="glass card">
+      <div class="card-head">
+        <h2 class="card-title">Per-Task Learning Transcript &amp; Grading Breakdown</h2>
+        <span class="sub">Click any row to inspect the exact Baseline failure, Recalled Locira Playbook, Paraphrase test, and Assisted answer.</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Task</th>
+              <th>Category</th>
+              <th>Scope</th>
+              <th>Baseline</th>
+              <th>Trial 2</th>
+              <th>Trial 3</th>
+              <th>Paraphrase</th>
+              <th>Proj B Transfer</th>
+              <th>Mastery Stage</th>
+            </tr>
+          </thead>
+          <tbody id="taskTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div id="tipBox" class="hidden"></div>
+
+  <script id="embeddedData" type="application/json">__LOCIRA_EMBEDDED_JSON__</script>
+  <script>
+    (function () {
+      "use strict";
+      var $ = function (id) { return document.getElementById(id); };
+      var PRESETS = {
+        switchyard:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
+        openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" },
+        openai:            { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+        anthropic:         { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest" },
+        gemini:            { base: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+        openrouter:        { base: "https://openrouter.ai/api/v1", model: "qwen/qwen-2.5-7b-instruct" }
+      };
+
+      var embeddedRaw = ($("embeddedData").textContent || "").trim();
+      var staticReport = null;
+      if (embeddedRaw && embeddedRaw !== "__LOCIRA_EMBEDDED_JSON__") {
+        try { staticReport = JSON.parse(embeddedRaw); } catch (e) {}
+      }
+      var isStaticFile = window.location.protocol === "file:" || (!!staticReport && !window.__LOCIRA_LIVE_SERVER__);
+
+      // Tooltips
+      (function initTips() {
+        var box = $("tipBox");
+        var cur = null;
+        function place(x, y) {
+          var pad = 12, w = box.offsetWidth || 260, h = box.offsetHeight || 70;
+          var lx = Math.min(window.innerWidth - w - pad, x + 14);
+          var ly = y + 16;
+          if (ly + h > window.innerHeight - pad) ly = Math.max(pad, y - h - 12);
+          box.style.left = Math.max(pad, lx) + "px";
+          box.style.top = Math.max(pad, ly) + "px";
+        }
+        document.addEventListener("pointerover", function (e) {
+          var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+          if (!el) { if (cur) { cur = null; box.classList.add("hidden"); } return; }
+          cur = el;
+          var parts = (el.getAttribute("data-tip") || "").split("|");
+          box.innerHTML = "";
+          var tt = document.createElement("div"); tt.className = "tt"; tt.textContent = parts[0] || "";
+          var tb = document.createElement("div"); tb.className = "tb"; tb.textContent = parts.slice(1).join("|");
+          box.appendChild(tt);
+          if (parts.length > 1) box.appendChild(tb);
+          box.classList.remove("hidden");
+          place(e.clientX, e.clientY);
+        });
+        document.addEventListener("pointermove", function (e) { if (cur) place(e.clientX, e.clientY); });
+        document.addEventListener("pointerout", function (e) {
+          if (cur && (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest("[data-tip]"))) {
+            cur = null; box.classList.add("hidden");
+          }
+        });
+      })();
+
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+      function pill(ok, passLabel, failLabel) {
+        return '<span class="badge ' + (ok ? "ok" : "fail") + '">' + esc(ok ? (passLabel || "PASS") : (failLabel || "FAIL")) + "</span>";
+      }
+
+      function renderChart(report) {
+        var box = $("chartBox");
+        var pts = [];
+        pts.push({ label: "Baseline", sub: "No Memory", val: report.baseline_pass_rate * 100 });
+        (report.trials || []).forEach(function (tr) {
+          pts.push({ label: tr.paraphrased ? ("Trial " + tr.trial + "*") : ("Trial " + tr.trial), sub: tr.paraphrased ? "Paraphrased" : "Project A", val: tr.pass_rate * 100 });
+        });
+        if (report.cross_project) {
+          pts.push({ label: "Proj B (0-shot)", sub: "Universal Transfer", val: report.cross_project.universal_pass_rate * 100 });
+        }
+
+        var W = 640, H = 250, pL = 44, pR = 24, pT = 22, pB = 46;
+        var pw = W - pL - pR, ph = H - pT - pB;
+        var svg = ['<svg class="curve" viewBox="0 0 ' + W + " " + H + '">'];
+        svg.push('<defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/></linearGradient><linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#f43f5e"/><stop offset="35%" stop-color="#a855f7"/><stop offset="70%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#34d399"/></linearGradient></defs>');
+
+        [0, 25, 50, 75, 100].forEach(function (pct) {
+          var y = pT + ph * (1 - pct / 100);
+          svg.push('<line x1="' + pL + '" y1="' + y + '" x2="' + (W - pR) + '" y2="' + y + '" stroke="rgba(148,163,184,0.14)" stroke-dasharray="4 4"/>');
+          svg.push('<text x="' + (pL - 8) + '" y="' + (y + 4) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + pct + '%</text>');
+        });
+
+        var coords = pts.map(function (pt, idx) {
+          var x = pL + (pts.length > 1 ? (idx / (pts.length - 1)) * pw : pw / 2);
+          var y = pT + ph * (1 - Math.max(0, Math.min(100, pt.val)) / 100);
+          return { x: x, y: y, pt: pt };
+        });
+
+        if (coords.length > 1) {
+          var lineD = coords.map(function (c, i) { return (i === 0 ? "M" : "L") + c.x.toFixed(1) + " " + c.y.toFixed(1); }).join(" ");
+          var areaD = lineD + " L" + coords[coords.length - 1].x.toFixed(1) + " " + (pT + ph) + " L" + coords[0].x.toFixed(1) + " " + (pT + ph) + " Z";
+          svg.push('<path d="' + areaD + '" fill="url(#areaGrad)"/>');
+          svg.push('<path d="' + lineD + '" fill="none" stroke="url(#lineGrad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>');
+        }
+
+        coords.forEach(function (c) {
+          var col = c.pt.val >= 80 ? "#34d399" : (c.pt.val >= 45 ? "#facc15" : "#f43f5e");
+          svg.push('<g data-tip="' + esc(c.pt.label + " (" + c.pt.sub + ")|Pass rate: " + c.pt.val.toFixed(1) + "%") + '">');
+          svg.push('<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="10" fill="' + col + '" opacity="0.22"/>');
+          svg.push('<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="5.5" fill="' + col + '" stroke="#070d1d" stroke-width="2"/>');
+          svg.push('<text x="' + c.x.toFixed(1) + '" y="' + (c.y - 12).toFixed(1) + '" fill="#f8fafc" font-size="11.5" font-weight="700" text-anchor="middle">' + Math.round(c.pt.val) + '%</text>');
+          svg.push('<text x="' + c.x.toFixed(1) + '" y="' + (H - 22) + '" fill="#cbd5e1" font-size="11" font-weight="600" text-anchor="middle">' + esc(c.pt.label) + '</text>');
+          svg.push('<text x="' + c.x.toFixed(1) + '" y="' + (H - 8) + '" fill="#64748b" font-size="9.5" text-anchor="middle">' + esc(c.pt.sub) + '</text>');
+          svg.push("</g>");
+        });
+
+        svg.push("</svg>");
+        box.innerHTML = svg.join("");
+      }
+
+      function renderReport(report) {
+        if (!report) return;
+        $("modeBadge").textContent = (report.mode || "").toUpperCase() + " · " + (report.model || "");
+        $("verdictBadge").className = "badge " + (report.overall_passed ? "ok" : "warn");
+        $("verdictBadge").textContent = report.overall_passed ? "ALL 4 PILLARS VERIFIED ✓" : "PARTIAL / INSPECT RESULTS";
+        $("btnExportHtml").classList.remove("hidden");
+        $("btnExportJson").classList.remove("hidden");
+
+        var basePct = Math.round((report.baseline_pass_rate || 0) * 100);
+        var finalTrial = (report.trials || [])[Math.max(0, (report.trials || []).length - 1)] || {};
+        var finalPct = Math.round((finalTrial.pass_rate || 0) * 100);
+        var upliftPct = Math.round((report.uplift_abs || 0) * 100);
+        $("kpiUplift").textContent = (upliftPct >= 0 ? "+" : "") + upliftPct + "%";
+        $("kpiBaseFinal").textContent = "Baseline " + basePct + "% → Trial " + (finalTrial.trial || "N") + " " + finalPct + "%";
+
+        var paraPct = Math.round(((report.paraphrase_trial && report.paraphrase_trial.pass_rate) || 0) * 100);
+        $("kpiPara").textContent = paraPct + "%";
+
+        var cp = report.cross_project || {};
+        $("kpiTransfer").textContent = Math.round((cp.universal_pass_rate || 0) * 100) + "%";
+        $("kpiIsolation").textContent = cp.project_isolation_ok ? "Project-only rules isolated ✓" : "Leak detected";
+
+        $("kpiGraduated").textContent = String(report.graduated_permanent_skills != null ? report.graduated_permanent_skills : 0);
+        var pq = report.poison_quarantine || {};
+        $("kpiPoison").textContent = pq.quarantined_and_suppressed ? "Bad habit quarantined (Amygdala) ✓" : "Quarantine check pending";
+
+        $("kpiLatency").textContent = Number(report.recall_p50_ms || 0).toFixed(2) + " ms";
+        $("kpiLatP95").textContent = "p50 " + Number(report.recall_p50_ms || 0).toFixed(2) + " / p95 " + Number(report.recall_p95_ms || 0).toFixed(2) + " ms";
+        $("chartModelTag").textContent = (report.provider ? report.provider + " / " : "") + (report.model || "");
+
+        renderChart(report);
+
+        // Pillars
+        var pBox = $("pillarList");
+        pBox.innerHTML = "";
+        (report.pillars || []).forEach(function (p) {
+          var div = document.createElement("div");
+          div.className = "pillar-item";
+          div.setAttribute("data-tip", p.name + "|" + p.detail);
+          div.innerHTML = '<div><div class="pillar-title">' + esc(p.name) + '</div><div class="pillar-desc">' + esc(p.detail) + "</div></div>" + pill(p.passed, "PASS", "FAIL");
+          pBox.appendChild(div);
+        });
+
+        // Skills Mastery Gate cards
+        var sBox = $("skillsGrid");
+        sBox.innerHTML = "";
+        (report.skills || []).forEach(function (sk) {
+          var stClass = sk.stage === "graduated" ? "ok" : (sk.stage === "demoted" ? "fail" : "warn");
+          var card = document.createElement("div");
+          card.className = "skill-card";
+          card.setAttribute("data-tip", sk.title + "|Region: " + sk.brain_region + " · Scope: " + sk.scope + " · Successes: " + sk.success_count + " · Failures: " + sk.failure_count);
+          card.innerHTML =
+            '<div class="skill-top"><span class="skill-title">' + esc(sk.title) + '</span><span class="badge ' + stClass + '">' + esc(sk.stage) + "</span></div>" +
+            '<div class="skill-meta">Lobe: <b>' + esc(sk.brain_region) + "</b> · Scope: " + esc(sk.scope) + " · Wins: " + sk.success_count + " · Fails: " + sk.failure_count + " · Trust: " + Math.round((sk.trust_score || 0) * 100) + "%</div>";
+          sBox.appendChild(card);
+        });
+
+        // Per-task table
+        var tb = $("taskTableBody");
+        tb.innerHTML = "";
+        (report.task_rows || []).forEach(function (row, idx) {
+          var tr = document.createElement("tr");
+          tr.className = "task-row";
+          tr.innerHTML =
+            "<td><b>" + esc(row.id) + "</b></td>" +
+            "<td>" + esc(row.category) + "</td>" +
+            '<td><span class="badge">' + esc(row.scope) + "</span></td>" +
+            "<td>" + pill(row.baseline_ok) + "</td>" +
+            "<td>" + pill(row.trial2_ok) + "</td>" +
+            "<td>" + pill(row.trial3_ok) + "</td>" +
+            "<td>" + (row.paraphrase_ok == null ? '<span class="badge">N/A</span>' : pill(row.paraphrase_ok)) + "</td>" +
+            "<td>" + (row.project_b_ok == null ? '<span class="badge ok">Isolated ✓</span>' : pill(row.project_b_ok, "Transfer ✓", "Missed")) + "</td>" +
+            "<td>" + esc(row.final_stage || "—") + "</td>";
+
+          var det = document.createElement("tr");
+          det.className = "detail-row hidden";
+          det.innerHTML = '<td colspan="9"><div class="detail-grid">' +
+            '<div class="detail-box"><b>Original Prompt</b>' + esc(row.prompt) + "</div>" +
+            '<div class="detail-box"><b>Paraphrased Prompt (Trial N)</b>' + esc(row.paraphrase_prompt || "(Project-local task)") + "</div>" +
+            '<div class="detail-box"><b>Baseline Answer (No Memory)</b><div class="mono">' + esc(row.baseline_answer) + "</div></div>" +
+            '<div class="detail-box"><b>Recalled Locira Context</b><div class="mono">' + esc(row.recalled_summary) + "</div></div>" +
+            '<div class="detail-box"><b>Assisted Answer (' + (row.paraphrase_ok != null ? "Paraphrase Test" : "Trial 3") + ')</b><div class="mono">' + esc(row.final_answer) + "</div></div>" +
+            '<div class="detail-box"><b>Project B Zero-Shot Answer</b><div class="mono">' + esc(row.project_b_answer || "(Skipped — strictly scoped to Project A)") + "</div></div>" +
+            "</div></td>";
+
+          tr.onclick = function () { det.classList.toggle("hidden"); };
+          tb.appendChild(tr);
+          tb.appendChild(det);
+        });
+      }
+
+      if (staticReport) renderReport(staticReport);
+
+      if (window.location.protocol === "file:") {
+        $("controlsSection").classList.add("hidden");
+        $("subtitle").textContent += " (Standalone Offline HTML Report)";
+        return;
+      }
+
+      function syncModeFields() {
+        var isLive = $("cfgMode").value === "live";
+        var els = document.querySelectorAll(".live-only");
+        for (var i = 0; i < els.length; i++) els[i].classList.toggle("hidden", !isLive);
+      }
+      $("cfgMode").onchange = syncModeFields;
+      syncModeFields();
+
+      $("cfgProvider").onchange = function () {
+        var p = PRESETS[$("cfgProvider").value] || PRESETS.switchyard;
+        $("cfgApiBase").value = p.base;
+        $("cfgModel").value = p.model;
+      };
+
+      $("btnFetchModels").onclick = function () {
+        $("progressText").textContent = "Querying provider for available models…";
+        fetch("/api/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: $("cfgProvider").value,
+            api_base: $("cfgApiBase").value.trim(),
+            api_key: $("cfgApiKey").value.trim()
+          })
+        }).then(function (r) { return r.json(); }).then(function (res) {
+          var dl = $("modelChoices"); dl.innerHTML = "";
+          (res.models || []).forEach(function (m) {
+            var opt = document.createElement("option"); opt.value = m; dl.appendChild(opt);
+          });
+          if ((res.models || []).length && !$("cfgModel").value.trim()) $("cfgModel").value = res.models[0];
+          $("progressText").textContent = res.ok
+            ? ("Fetched " + (res.models || []).length + " live models.")
+            : ("Curated fallback loaded (" + (res.error || "unreachable") + ")");
+        }).catch(function (e) { $("progressText").textContent = "Fetch failed: " + e; });
+      };
+
+      var pollTimer = null;
+      function pollState() {
+        fetch("/api/state").then(function (r) { return r.json(); }).then(function (st) {
+          $("progressText").textContent = st.message || "Ready";
+          $("progressFill").style.width = Math.round((st.progress || 0) * 100) + "%";
+          $("btnRunEval").disabled = !!st.running;
+          $("btnRunEval").textContent = st.running ? "Running…" : "▶ Run Learning Test";
+          if (st.report) renderReport(st.report);
+          if (st.running) {
+            clearTimeout(pollTimer);
+            pollTimer = setTimeout(pollState, 350);
+          }
+        }).catch(function () {});
+      }
+
+      $("btnRunEval").onclick = function () {
+        $("btnRunEval").disabled = true;
+        $("progressFill").style.width = "4%";
+        $("progressText").textContent = "Starting 4-Pillar Learning Test…";
+        fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: $("cfgMode").value,
+            provider: $("cfgProvider").value,
+            model: $("cfgModel").value.trim() || "qwen4",
+            api_base: $("cfgApiBase").value.trim(),
+            api_key: $("cfgApiKey").value.trim(),
+            ui_url: $("cfgUiUrl").value.trim() || null,
+            trials: Number($("cfgTrials").value) || 4
+          })
+        }).then(function () { pollState(); }).catch(function (e) {
+          $("btnRunEval").disabled = false;
+          $("progressText").textContent = "Start error: " + e;
+        });
+      };
+
+      $("btnExportHtml").onclick = function () { window.location.href = "/api/report.html"; };
+      $("btnExportJson").onclick = function () {
+        fetch("/api/state").then(function (r) { return r.json(); }).then(function (st) {
+          if (!st.report) return;
+          var blob = new Blob([JSON.stringify(st.report, null, 2)], { type: "application/json" });
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "locira-learning-scorecard.json";
+          a.click();
+        });
+      };
+
+      pollState();
+    })();
+  </script>
+</body>
+</html>

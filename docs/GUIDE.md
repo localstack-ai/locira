@@ -158,15 +158,23 @@ Should you test **just the model** or **a harness + model** on Switchyard?
 2. **Trials 1 → 4 (Model + Locira):** On mistakes, Locira saves `candidate` lessons; on subsequent trials, Locira recalls relevant briefs before the model answers and records outcomes (`1/3 → 2/3 → 3/3`), graduating proven procedures to **Basal Ganglia / Permanent Brain**.
 
 ```bash
-# 1. Verify harness locally (zero network)
-python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
+# 1. Interactive HTML Learning Lab Dashboard (4-pillar suite + standalone report export)
+python3 tests/eval_small_model_learning.py --mode mock-http --serve --port 8788
+# Open http://127.0.0.1:8788 — run mock tests or test live Qwen 4 / OpenAI / Anthropic / Gemini models
 
-# 2. Run against a small model on Switchyard (OpenAI-compatible /v1/chat/completions)
-python3 tests/switchyard_eval.py \
+# 2. Generate a standalone offline HTML report + JSON scorecard (zero server needed)
+python3 tests/eval_small_model_learning.py --mode mock-http --html-out tests/learning_report.html --json-out tests/learning_scorecard.json
+
+# 3. Run the 4-Pillar suite live against Switchyard (e.g. qwen4)
+python3 tests/eval_small_model_learning.py \
   --mode live \
-  --api-base http://<switchyard-host>:<port>/v1 \
-  --model qwen2.5:3b \
-  --bin ./target/release/locira
+  --provider switchyard \
+  --api-base http://127.0.0.1:8899/v1 \
+  --model qwen4 \
+  --html-out tests/learning_report.html
+
+# 4. Legacy compact CLI harness (tests/switchyard_eval.py)
+python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
 ```
 
 Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D Living Brain fire and graduate lessons during the benchmark!

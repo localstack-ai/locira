@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,7 +79,9 @@ def call_live_model(
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
+            msg = data["choices"][0]["message"]
+            raw = msg.get("content") or msg.get("reasoning_content") or ""
+            return re.sub(r"<think>.*?</think>", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Model API HTTP {exc.code}: {body}") from exc
@@ -123,7 +126,8 @@ def format_brief_context(brief: dict[str, Any]) -> str:
 
 
 def grade_response(task: dict[str, Any], answer: str) -> bool:
-    low = answer.lower()
+    cleaned = re.sub(r"<think>.*?</think>", "", answer, flags=re.IGNORECASE | re.DOTALL)
+    low = cleaned.lower()
     req_ok = all(tok.lower() in low for tok in task["required_tokens"])
     forb_bad = any(tok.lower() in low for tok in task["forbidden_tokens"])
     return req_ok and not forb_bad
@@ -132,8 +136,8 @@ def grade_response(task: dict[str, Any], answer: str) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Locira Switchyard Small-Model Learning-Curve Eval")
     parser.add_argument("--mode", choices=["mock-weak", "live"], default="mock-weak")
-    parser.add_argument("--api-base", default="http://127.0.0.1:11434/v1", help="OpenAI-compatible base URL")
-    parser.add_argument("--model", default="qwen2.5:3b", help="Model name on Switchyard/Ollama/vLLM")
+    parser.add_argument("--api-base", default="http://127.0.0.1:8899/v1", help="OpenAI-compatible base URL")
+    parser.add_argument("--model", default="qwen4", help="Model name on Switchyard/Ollama/vLLM")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""), help="Optional API key")
     parser.add_argument(
         "--bin",

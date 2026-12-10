@@ -3,5 +3,8 @@
 .locira/memory.db*
 .locira/thumbs/
 *.lock
+.tmp
 *.tmp
 .DS_Store
+tests/learning_report.html
+tests/learning_scorecard.json
