@@ -1,0 +1,591 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LociraConfig {
+    pub project: ProjectSection,
+    pub runtime: RuntimeSection,
+    pub recall: RecallSection,
+    pub interns: InternsSection,
+    pub mastery: MasterySection,
+    pub media: MediaSection,
+    pub retention: RetentionSection,
+    pub sleep: SleepSection,
+    pub attention: AttentionSection,
+    pub faces: FacesSection,
+    pub value: ValueSection,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSection {
+    pub name: String,
+    pub uid: String,
+    pub stall_days: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeSection {
+    pub max_onnx_threads: usize,
+    pub max_intern_threads: usize,
+    pub ui_telemetry_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecallSection {
+    pub default_depth: String,
+    pub default_token_budget: usize,
+    pub rerank_top_n: usize,
+    pub max_rerank_tokens: usize,
+    pub alpha_conv: f32,
+    pub beta_spread: f32,
+    pub max_round2_projects: usize,
+    pub round2_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InternsSection {
+    pub weights: InternWeights,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InternWeights {
+    pub permanent: f32,
+    pub visual: f32,
+    pub archivist: f32,
+    pub associator: f32,
+    pub connector: f32,
+    pub historian: f32,
+    pub auditor: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MasterySection {
+    pub min_successes: i64,
+    pub min_distinct_sessions: i64,
+    pub min_trust: f64,
+    pub max_failure_ratio: f64,
+    pub quarantine_threshold: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaSection {
+    pub near_dup: f64,
+    pub link_threshold: f64,
+    pub same_event_s: i64,
+    pub salience_threshold: f64,
+    pub vad_enabled: bool,
+    pub video_max_keyframes_per_min: usize,
+    pub video_keyframe_phash_dedup: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RetentionSection {
+    pub inactive_years: i64,
+    pub ephemeral_grace_hours: i64,
+    pub raw_days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimeWindow {
+    pub start_hour: u8,
+    pub end_hour: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SleepSection {
+    pub window: TimeWindow,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AttentionSection {
+    pub quiet_hours: TimeWindow,
+    pub cadence_hours: f64,
+    pub threshold: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FacesSection {
+    pub auto_link: bool,
+    pub threshold: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ValueSection {
+    pub min_score: f64,
+}
+
+impl Default for ProjectSection {
+    fn default() -> Self {
+        Self {
+            name: "default".into(),
+            uid: String::new(),
+            stall_days: 7.0,
+        }
+    }
+}
+
+impl Default for RuntimeSection {
+    fn default() -> Self {
+        Self {
+            max_onnx_threads: 4,
+            max_intern_threads: 8,
+            ui_telemetry_url: "http://127.0.0.1:8766/v1/telemetry/event".into(),
+        }
+    }
+}
+
+impl Default for RecallSection {
+    fn default() -> Self {
+        Self {
+            default_depth: "fast".into(),
+            default_token_budget: 1500,
+            rerank_top_n: 28,
+            max_rerank_tokens: 256,
+            alpha_conv: 0.25,
+            beta_spread: 0.15,
+            max_round2_projects: 2,
+            round2_timeout_ms: 40,
+        }
+    }
+}
+
+impl Default for InternWeights {
+    fn default() -> Self {
+        Self {
+            permanent: 1.15,
+            visual: 0.85,
+            archivist: 0.90,
+            associator: 1.00,
+            connector: 0.95,
+            historian: 0.95,
+            auditor: 1.10,
+        }
+    }
+}
+
+impl Default for InternsSection {
+    fn default() -> Self {
+        Self {
+            weights: InternWeights::default(),
+        }
+    }
+}
+
+impl Default for MasterySection {
+    fn default() -> Self {
+        Self {
+            min_successes: 3,
+            min_distinct_sessions: 2,
+            min_trust: 0.75,
+            max_failure_ratio: 0.20,
+            quarantine_threshold: 0.35,
+        }
+    }
+}
+
+impl Default for MediaSection {
+    fn default() -> Self {
+        Self {
+            near_dup: 0.92,
+            link_threshold: 0.78,
+            same_event_s: 3600,
+            salience_threshold: 0.45,
+            vad_enabled: true,
+            video_max_keyframes_per_min: 6,
+            video_keyframe_phash_dedup: 6,
+        }
+    }
+}
+
+impl Default for RetentionSection {
+    fn default() -> Self {
+        Self {
+            inactive_years: 3,
+            ephemeral_grace_hours: 48,
+            raw_days: 90,
+        }
+    }
+}
+
+impl Default for TimeWindow {
+    fn default() -> Self {
+        Self {
+            start_hour: 2,
+            end_hour: 5,
+        }
+    }
+}
+
+impl Default for SleepSection {
+    fn default() -> Self {
+        Self {
+            window: TimeWindow {
+                start_hour: 2,
+                end_hour: 5,
+            },
+            model: "cpu_default".into(),
+        }
+    }
+}
+
+impl Default for AttentionSection {
+    fn default() -> Self {
+        Self {
+            quiet_hours: TimeWindow {
+                start_hour: 22,
+                end_hour: 7,
+            },
+            cadence_hours: 24.0,
+            threshold: 0.65,
+        }
+    }
+}
+
+impl Default for FacesSection {
+    fn default() -> Self {
+        Self {
+            auto_link: false,
+            threshold: 0.62,
+        }
+    }
+}
+
+impl Default for ValueSection {
+    fn default() -> Self {
+        Self { min_score: 0.15 }
+    }
+}
+
+impl Default for LociraConfig {
+    fn default() -> Self {
+        Self {
+            project: ProjectSection::default(),
+            runtime: RuntimeSection::default(),
+            recall: RecallSection::default(),
+            interns: InternsSection::default(),
+            mastery: MasterySection::default(),
+            media: MediaSection::default(),
+            retention: RetentionSection::default(),
+            sleep: SleepSection::default(),
+            attention: AttentionSection::default(),
+            faces: FacesSection::default(),
+            value: ValueSection::default(),
+        }
+    }
+}
+
+impl LociraConfig {
+    pub fn load_or_default(path: &Path) -> anyhow::Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(path)?;
+        Ok(toml::from_str(&raw)?)
+    }
+
+    pub fn save_atomic(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let content = toml::to_string_pretty(self)?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, content)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Flat settings view compatible with UniverseViewer `/v1/settings` + Locira extensions.
+    pub fn to_settings_map(&self) -> HashMap<String, Value> {
+        let mut m = HashMap::new();
+        m.insert("sleep.window".into(), serde_json::json!(self.sleep.window));
+        m.insert("sleep.model".into(), serde_json::json!(self.sleep.model));
+        m.insert(
+            "attention.quiet_hours".into(),
+            serde_json::json!(self.attention.quiet_hours),
+        );
+        m.insert(
+            "attention.cadence_hours".into(),
+            serde_json::json!(self.attention.cadence_hours),
+        );
+        m.insert(
+            "attention.threshold".into(),
+            serde_json::json!(self.attention.threshold),
+        );
+        m.insert(
+            "projects.stall_days".into(),
+            serde_json::json!(self.project.stall_days),
+        );
+        m.insert(
+            "media.salience_threshold".into(),
+            serde_json::json!(self.media.salience_threshold),
+        );
+        m.insert(
+            "media.near_dup".into(),
+            serde_json::json!(self.media.near_dup),
+        );
+        m.insert(
+            "media.link_threshold".into(),
+            serde_json::json!(self.media.link_threshold),
+        );
+        m.insert(
+            "media.same_event_s".into(),
+            serde_json::json!(self.media.same_event_s),
+        );
+        m.insert(
+            "faces.auto_link".into(),
+            serde_json::json!(self.faces.auto_link),
+        );
+        m.insert(
+            "faces.threshold".into(),
+            serde_json::json!(self.faces.threshold),
+        );
+        m.insert(
+            "retention.inactive_years".into(),
+            serde_json::json!(self.retention.inactive_years),
+        );
+        m.insert(
+            "retention.ephemeral_grace_hours".into(),
+            serde_json::json!(self.retention.ephemeral_grace_hours),
+        );
+        m.insert(
+            "retention.raw_days".into(),
+            serde_json::json!(self.retention.raw_days),
+        );
+        m.insert(
+            "value.min_score".into(),
+            serde_json::json!(self.value.min_score),
+        );
+        m.insert(
+            "mastery.min_successes".into(),
+            serde_json::json!(self.mastery.min_successes),
+        );
+        m.insert(
+            "mastery.min_distinct_sessions".into(),
+            serde_json::json!(self.mastery.min_distinct_sessions),
+        );
+        m.insert(
+            "mastery.min_trust".into(),
+            serde_json::json!(self.mastery.min_trust),
+        );
+        m.insert(
+            "mastery.quarantine_threshold".into(),
+            serde_json::json!(self.mastery.quarantine_threshold),
+        );
+        m.insert(
+            "recall.alpha_conv".into(),
+            serde_json::json!(self.recall.alpha_conv),
+        );
+        m.insert(
+            "recall.beta_spread".into(),
+            serde_json::json!(self.recall.beta_spread),
+        );
+        m.insert(
+            "recall.default_token_budget".into(),
+            serde_json::json!(self.recall.default_token_budget),
+        );
+        m.insert(
+            "interns.permanent".into(),
+            serde_json::json!(self.interns.weights.permanent),
+        );
+        m.insert(
+            "interns.visual".into(),
+            serde_json::json!(self.interns.weights.visual),
+        );
+        m.insert(
+            "interns.archivist".into(),
+            serde_json::json!(self.interns.weights.archivist),
+        );
+        m.insert(
+            "interns.associator".into(),
+            serde_json::json!(self.interns.weights.associator),
+        );
+        m.insert(
+            "interns.connector".into(),
+            serde_json::json!(self.interns.weights.connector),
+        );
+        m.insert(
+            "interns.historian".into(),
+            serde_json::json!(self.interns.weights.historian),
+        );
+        m.insert(
+            "interns.auditor".into(),
+            serde_json::json!(self.interns.weights.auditor),
+        );
+        m
+    }
+
+    pub fn apply_settings_patch(&mut self, patch: &HashMap<String, Value>) {
+        for (k, v) in patch {
+            match k.as_str() {
+                "sleep.window" => {
+                    if let Ok(w) = serde_json::from_value::<TimeWindow>(v.clone()) {
+                        self.sleep.window = w;
+                    }
+                }
+                "sleep.model" => {
+                    if let Some(s) = v.as_str() {
+                        self.sleep.model = s.to_string();
+                    }
+                }
+                "attention.quiet_hours" => {
+                    if let Ok(w) = serde_json::from_value::<TimeWindow>(v.clone()) {
+                        self.attention.quiet_hours = w;
+                    }
+                }
+                "attention.cadence_hours" => {
+                    if let Some(n) = v.as_f64() {
+                        self.attention.cadence_hours = n;
+                    }
+                }
+                "attention.threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.attention.threshold = n;
+                    }
+                }
+                "projects.stall_days" => {
+                    if let Some(n) = v.as_f64() {
+                        self.project.stall_days = n;
+                    }
+                }
+                "media.salience_threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.media.salience_threshold = n;
+                    }
+                }
+                "media.near_dup" => {
+                    if let Some(n) = v.as_f64() {
+                        self.media.near_dup = n.clamp(0.5, 0.999);
+                    }
+                }
+                "media.link_threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.media.link_threshold = n.clamp(0.3, 0.99);
+                    }
+                }
+                "media.same_event_s" => {
+                    if let Some(n) = v.as_i64() {
+                        self.media.same_event_s = n.max(1);
+                    }
+                }
+                "faces.auto_link" => {
+                    if let Some(b) = v.as_bool() {
+                        self.faces.auto_link = b;
+                    }
+                }
+                "faces.threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.faces.threshold = n.clamp(0.1, 0.99);
+                    }
+                }
+                "retention.inactive_years" => {
+                    if let Some(n) = v.as_i64() {
+                        self.retention.inactive_years = n.max(1);
+                    }
+                }
+                "retention.ephemeral_grace_hours" => {
+                    if let Some(n) = v.as_i64() {
+                        self.retention.ephemeral_grace_hours = n.max(1);
+                    }
+                }
+                "retention.raw_days" => {
+                    if let Some(n) = v.as_i64() {
+                        self.retention.raw_days = n.max(1);
+                    }
+                }
+                "value.min_score" => {
+                    if let Some(n) = v.as_f64() {
+                        self.value.min_score = n.clamp(0.0, 1.0);
+                    }
+                }
+                "mastery.min_successes" => {
+                    if let Some(n) = v.as_i64() {
+                        self.mastery.min_successes = n.clamp(1, 20);
+                    }
+                }
+                "mastery.min_distinct_sessions" => {
+                    if let Some(n) = v.as_i64() {
+                        self.mastery.min_distinct_sessions = n.clamp(1, 10);
+                    }
+                }
+                "mastery.min_trust" => {
+                    if let Some(n) = v.as_f64() {
+                        self.mastery.min_trust = n.clamp(0.1, 0.99);
+                    }
+                }
+                "mastery.quarantine_threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.mastery.quarantine_threshold = n.clamp(0.05, 0.7);
+                    }
+                }
+                "recall.alpha_conv" => {
+                    if let Some(n) = v.as_f64() {
+                        self.recall.alpha_conv = (n as f32).clamp(0.0, 1.5);
+                    }
+                }
+                "recall.beta_spread" => {
+                    if let Some(n) = v.as_f64() {
+                        self.recall.beta_spread = (n as f32).clamp(0.0, 1.0);
+                    }
+                }
+                "recall.default_token_budget" => {
+                    if let Some(n) = v.as_u64() {
+                        self.recall.default_token_budget = (n as usize).clamp(200, 32000);
+                    }
+                }
+                "interns.permanent" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.permanent = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.visual" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.visual = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.archivist" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.archivist = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.associator" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.associator = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.connector" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.connector = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.historian" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.historian = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "interns.auditor" => {
+                    if let Some(n) = v.as_f64() {
+                        self.interns.weights.auditor = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

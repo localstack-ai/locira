@@ -1,0 +1,18 @@
+[package]
+name = "locira-media"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+hex.workspace = true
+image.workspace = true
+locira-core = { path = "../locira-core" }
+locira-store-sqlite = { path = "../locira-store-sqlite" }
+mime_guess.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+locira-infer-onnx = { path = "../locira-infer-onnx" }
+tokio.workspace = true
