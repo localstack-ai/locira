@@ -33,6 +33,30 @@ Measured on host CPU with the release binary (`target/release/locira`):
 
 ---
 
+## Live Local-Model Benchmark Results (Hard Multi-Suite Comparison)
+
+Evaluated sequentially in isolated temporary brains via [`benchmarks/hard_benchmark.py`](./benchmarks/hard_benchmark.py) (`2026-12-10T16:27:58Z`), comparing **No Memory**, **Naive Flat RAG** (top-6 TF-IDF chunks with no Mastery Gate, quarantine, or temporal pruning), and **Locira v4.0**. See full breakdowns and diagnosed misses in [`benchmarks/HARD_BENCHMARK_RESULTS.md`](./benchmarks/HARD_BENCHMARK_RESULTS.md) and [`benchmarks/hard_scorecard.json`](./benchmarks/hard_scorecard.json).
+
+| Local Model | Suite | No Memory | Naive Flat RAG | Locira v4.0 | Uplift vs. Naive RAG |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `Inkling-2-Mini-IQ4R` | 1. 500-Distractor Haystack + Unseen Rules + Poison (16) | 4/16 (25.0%) | 15/16 (93.8%) | **15/16 (93.8%)** | +0.0 pp |
+| `Inkling-2-Mini-IQ4R` | 2. LoCoMo-Hard 5-Session / 60-Turn + Abstentions (12) | 3/12 (25.0%) | 12/12 (100.0%) | **12/12 (100.0%)** | +0.0 pp |
+| `Inkling-2-Mini-IQ4R` | 3. LongMemEval-Hard Bi-Temporal & `--as-of` (16) | N/A | 16/16 (100.0%) | **16/16 (100.0%)** | +0.0 pp |
+| `Inkling-2-Mini-IQ4R` | 4. Cross-Project Zero-Shot Transfer + Quarantine (16) | 8/16 (50.0%) | 15/16 (93.8%) | **16/16 (100.0%)** | **+6.2 pp** |
+| `Inkling-2-Mini-IQ4R` | 5. Bounded CRSI 5-Gate Proof + Verify + Rollback (6) | N/A | N/A | **6/6 (100.0%)** | N/A |
+| `Inkling-2-Mini-IQ4R` | **Total Comparative (Suites 1–4)** | 15/44 (34.1%) | 58/60 (96.7%) | **59/60 (98.3%)** | **+1.6 pp** |
+| `Qwen4-35B-A3B-Unbound` | 1. 500-Distractor Haystack + Unseen Rules + Poison (16) | 4/16 (25.0%) | 15/16 (93.8%) | **16/16 (100.0%)** | **+6.2 pp** |
+| `Qwen4-35B-A3B-Unbound` | 2. LoCoMo-Hard 5-Session / 60-Turn + Abstentions (12) | 3/12 (25.0%) | 12/12 (100.0%) | **12/12 (100.0%)** | +0.0 pp |
+| `Qwen4-35B-A3B-Unbound` | 3. LongMemEval-Hard Bi-Temporal & `--as-of` (16) | N/A | 16/16 (100.0%) | **16/16 (100.0%)** | +0.0 pp |
+| `Qwen4-35B-A3B-Unbound` | 4. Cross-Project Zero-Shot Transfer + Quarantine (16) | 8/16 (50.0%) | 13/16 (81.2%) | **15/16 (93.8%)** | **+12.6 pp** |
+| `Qwen4-35B-A3B-Unbound` | 5. Bounded CRSI 5-Gate Proof + Verify + Rollback (6) | N/A | N/A | **6/6 (100.0%)** | N/A |
+| `Qwen4-35B-A3B-Unbound` | **Total Comparative (Suites 1–4)** | 15/44 (34.1%) | 56/60 (93.3%) | **59/60 (98.3%)** | **+5.0 pp** |
+
+- **Measured CPU Deep-Recall Latency during benchmark (`N=60` calls/model, incl. 500-distractor DB):** `p50=1.51–1.54 ms`, `p95=2.06–2.09 ms`, `p99=3.03–3.13 ms`.
+- **Key Differentiators Measured:** Locira scored `100%` (`8/8` combined across both models) on Amygdala Quarantine resistance (`Suite 4`), whereas Naive Flat RAG fell for un-quarantined bad habits (`3/4` on Inkling, `2/4` on Qwen4). Locira achieved `12/12` rule retrieval under 500 distractors, `16/16` bi-temporal precision (`8/8` current + `8/8` `--as-of`), `6/6` CRSI 5-Gate checks, and `5.59–5.78 ms` CLI rollback wall time. (The sole literal grader miss per model was strict substring formatting: `Inkling` wrote `"30-second"` for `"30s"` in `r4_vesper`, and `Qwen4` wrote `"24-hour"` for `"24h"` in `u2_idem`.)
+
+---
+
 ## Recall Architecture & Brain Atlas
 
 ```mermaid
