@@ -3,8 +3,9 @@ mod ferro_import;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use locira_core::types::{
-    EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality, Origin, Outcome, RecallDepth,
-    RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity, StoreTarget, TelemetryEvent,
+    BrainRegion, EdgeRel, EvidenceRequest, ItemKind, LessonScope, LessonStage, Modality, Origin,
+    Outcome, RecallDepth, RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity,
+    StoreTarget, TelemetryEvent,
 };
 use locira_core::{HttpTelemetrySink, InferenceProvider, LeadResearcher, TelemetrySink};
 use locira_infer_onnx::CpuInferenceProvider;
@@ -240,7 +241,13 @@ fn find_auto_project_root(cwd: &Path, user_home: &Path) -> Option<PathBuf> {
     }
 }
 
-fn resolve_telemetry_url(locira_home: &Path, fallback: &str) -> String {
+fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fallback: &str) -> String {
+    if let Some(env_url) = env_override {
+        let t = env_url.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
     let rt_path = locira_home.join("ui-runtime.json");
     if let Ok(raw) = std::fs::read_to_string(&rt_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -253,6 +260,11 @@ fn resolve_telemetry_url(locira_home: &Path, fallback: &str) -> String {
         }
     }
     fallback.to_string()
+}
+
+fn resolve_telemetry_url(locira_home: &Path, fallback: &str) -> String {
+    let env_val = std::env::var("LOCIRA_TELEMETRY_URL").ok();
+    resolve_telemetry_url_with(locira_home, env_val.as_deref(), fallback)
 }
 
 #[tokio::main]
@@ -507,7 +519,7 @@ async fn main() -> Result<()> {
                     };
                     let (target, id, uid, stage) = store.record_lesson(
                         &RecordLessonRequest {
-                            title,
+                            title: title.clone(),
                             trigger_pattern: trigger,
                             procedure_text: procedure,
                             anti_pattern: anti,
@@ -519,6 +531,14 @@ async fn main() -> Result<()> {
                         },
                         vt.as_ref(),
                     )?;
+                    let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
+                    let tel = HttpTelemetrySink::from_url(&tel_url);
+                    tel.emit(TelemetryEvent::MemoryCreated {
+                        item_id: id,
+                        brain_region: BrainRegion::Hippocampus,
+                        title,
+                    })
+                    .await;
                     let out = json!({ "id": id, "uid": uid, "store": target, "stage": stage.as_str(), "success_count": 1 });
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -556,6 +576,24 @@ async fn main() -> Result<()> {
                         },
                     )
                     .await?;
+                    if tr.quarantined || tr.graduated_to_permanent || tr.new_stage != tr.old_stage {
+                        let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
+                        let tel = HttpTelemetrySink::from_url(&tel_url);
+                        let ev = if tr.quarantined {
+                            TelemetryEvent::MemoryQuarantined {
+                                item_id: tr.item_id,
+                                reason: "repeated failure".into(),
+                            }
+                        } else {
+                            TelemetryEvent::ConsolidationMigrate {
+                                item_id: tr.item_id,
+                                from_region: BrainRegion::Hippocampus,
+                                to_region: tr.brain_region,
+                                stage: tr.new_stage,
+                            }
+                        };
+                        tel.emit(ev).await;
+                    }
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&tr)?);
                     } else {
@@ -602,6 +640,21 @@ async fn main() -> Result<()> {
             let root = find_project_root(cli.project.as_deref());
             let store = DualBrainStore::open(&home, root.as_deref())?;
             let (rep, _, _) = store.run_sleep_consolidation_async().await?;
+            if rep.items_reclassified > 0
+                || rep.lessons_graduated > 0
+                || rep.duplicates_merged > 0
+                || rep.links_created > 0
+            {
+                let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
+                let tel = HttpTelemetrySink::from_url(&tel_url);
+                tel.emit(TelemetryEvent::ConsolidationMigrate {
+                    item_id: 0,
+                    from_region: BrainRegion::Hippocampus,
+                    to_region: BrainRegion::BasalGanglia,
+                    stage: LessonStage::Graduated,
+                })
+                .await;
+            }
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
@@ -965,8 +1018,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            resolve_telemetry_url(&base, "http://127.0.0.1:8777/v1/telemetry/event"),
+            resolve_telemetry_url_with(&base, None, "http://127.0.0.1:8777/v1/telemetry/event"),
             "http://127.0.0.1:8781/v1/telemetry/event"
+        );
+        assert_eq!(
+            resolve_telemetry_url_with(
+                &base,
+                Some("http://127.0.0.1:8799/v1/telemetry/event"),
+                "http://127.0.0.1:8777/v1/telemetry/event"
+            ),
+            "http://127.0.0.1:8799/v1/telemetry/event"
         );
         let _ = std::fs::remove_dir_all(&base);
     }

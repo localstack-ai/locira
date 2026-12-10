@@ -13,18 +13,32 @@ pub struct HttpTelemetrySink {
 
 impl HttpTelemetrySink {
     pub fn from_url(url: &str) -> Self {
-        let stripped = url
-            .trim()
+        let trimmed = url.trim();
+        let stripped = trimmed
             .strip_prefix("http://")
-            .unwrap_or_else(|| url.trim());
-        let (host_port, path) = match stripped.find('/') {
+            .or_else(|| trimmed.strip_prefix("https://"))
+            .unwrap_or(trimmed);
+        let (raw_host_port, raw_path) = match stripped.find('/') {
             Some(idx) => (&stripped[..idx], &stripped[idx..]),
             None => (stripped, "/v1/telemetry/event"),
         };
-        Self {
-            host_port: host_port.to_string(),
-            path: path.to_string(),
-        }
+        let host_clean = raw_host_port.trim();
+        let has_port = if host_clean.starts_with('[') {
+            host_clean.contains("]:")
+        } else {
+            host_clean.contains(':')
+        };
+        let host_port = if has_port || host_clean.is_empty() {
+            host_clean.to_string()
+        } else {
+            format!("{host_clean}:8777")
+        };
+        let path = if raw_path.trim().is_empty() || raw_path.trim() == "/" {
+            "/v1/telemetry/event".to_string()
+        } else {
+            raw_path.to_string()
+        };
+        Self { host_port, path }
     }
 }
 
@@ -37,16 +51,41 @@ impl TelemetrySink for HttpTelemetrySink {
         let addr = self.host_port.clone();
         let path = self.path.clone();
 
-        // Fire-and-forget with 15ms timeout so recall latency is never impacted when UI is closed.
-        let _ = tokio::time::timeout(Duration::from_millis(15), async move {
+        // Fire-and-forget with 50ms timeout so recall latency is never impacted when UI is closed.
+        let _ = tokio::time::timeout(Duration::from_millis(50), async move {
             if let Ok(mut stream) = TcpStream::connect(&addr).await {
                 let req = format!(
                     "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(req.as_bytes()).await;
+                let _ = stream.flush().await;
             }
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_url_normalizes_bare_ip_and_full_urls() {
+        let s1 = HttpTelemetrySink::from_url("192.168.1.50");
+        assert_eq!(s1.host_port, "192.168.1.50:8777");
+        assert_eq!(s1.path, "/v1/telemetry/event");
+
+        let s2 = HttpTelemetrySink::from_url("127.0.0.1:8790");
+        assert_eq!(s2.host_port, "127.0.0.1:8790");
+        assert_eq!(s2.path, "/v1/telemetry/event");
+
+        let s3 = HttpTelemetrySink::from_url("http://127.0.0.1");
+        assert_eq!(s3.host_port, "127.0.0.1:8777");
+        assert_eq!(s3.path, "/v1/telemetry/event");
+
+        let s4 = HttpTelemetrySink::from_url("http://127.0.0.1:8781/v1/telemetry/event");
+        assert_eq!(s4.host_port, "127.0.0.1:8781");
+        assert_eq!(s4.path, "/v1/telemetry/event");
     }
 }

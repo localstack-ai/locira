@@ -21,6 +21,7 @@ UI & Reports:
 from __future__ import annotations
 
 import argparse
+import atexit
 import http.server
 import json
 import os
@@ -33,6 +34,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -88,14 +90,151 @@ def resolve_api_key(provider: str, raw_key: str | None) -> str:
     return ""
 
 
+def normalize_ui_url(raw: str | None, default_port: int = 8777) -> str | None:
+    val = (raw or "").strip()
+    if not val:
+        return None
+    if not val.startswith(("http://", "https://")):
+        val = "http://" + val
+    val = val.rstrip("/")
+    if val.endswith("/v1/telemetry/event"):
+        val = val[: -len("/v1/telemetry/event")].rstrip("/")
+    parsed = urllib.parse.urlsplit(val)
+    scheme = parsed.scheme or "http"
+    netloc = (parsed.netloc or parsed.path.split("/", 1)[0]).strip()
+    if not netloc:
+        return None
+    has_port = ("]:" in netloc) if netloc.startswith("[") else (":" in netloc)
+    if not has_port:
+        netloc = f"{netloc}:{default_port}"
+    return f"{scheme}://{netloc}"
+
+
+def check_viewer_reachable(base_url: str, timeout: float = 1.5) -> tuple[bool, str]:
+    target = f"{base_url.rstrip('/')}/v1/viewer/stats"
+    try:
+        req = urllib.request.Request(target, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                json.loads(resp.read().decode("utf-8"))
+                return True, "OK"
+            return False, f"HTTP {resp.status}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+class _TestViewerManager:
+    def __init__(self, base_port: int = 8790) -> None:
+        self._lock = threading.Lock()
+        self.base_port = base_port
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.tmp_root: Path | None = None
+        self.viewer_url: str | None = None
+        self.telemetry_url: str | None = None
+
+    def _stop_locked(self) -> None:
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                try:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        self.proc.kill()
+                        self.proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+            self.proc = None
+        if self.tmp_root is not None:
+            shutil.rmtree(self.tmp_root, ignore_errors=True)
+            self.tmp_root = None
+        self.viewer_url = None
+        self.telemetry_url = None
+
+    def stop_and_cleanup(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def start_for_brain(
+        self,
+        bin_path: str,
+        tmp_root: Path,
+        home_dir: str,
+        proj_a: str,
+        host: str = "127.0.0.1",
+        port: int | None = None,
+    ) -> tuple[str, str]:
+        with self._lock:
+            self._stop_locked()
+            bind_port = port or self.base_port
+            rt_path = Path(home_dir) / "ui-runtime.json"
+            if rt_path.exists():
+                rt_path.unlink(missing_ok=True)
+            env = os.environ.copy()
+            env["LOCIRA_HOME"] = home_dir
+            proc = subprocess.Popen(
+                [bin_path, "--project", proj_a, "ui", "--host", host, "--port", str(bind_port)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            viewer_url = ""
+            telemetry_url = ""
+            for _ in range(45):
+                if proc.poll() is not None:
+                    raise RuntimeError(f"locira ui exited early (code={proc.returncode})")
+                if rt_path.exists():
+                    try:
+                        info = json.loads(rt_path.read_text(encoding="utf-8"))
+                        viewer_url = str(info.get("url") or "").rstrip("/")
+                        telemetry_url = str(info.get("telemetry_url") or "")
+                        if viewer_url:
+                            ok, _ = check_viewer_reachable(viewer_url, timeout=0.5)
+                            if ok:
+                                break
+                    except Exception:
+                        pass
+                time.sleep(0.1)
+            if not viewer_url:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                raise RuntimeError("Timed out waiting for isolated Test Brain 3D Viewer to start")
+            if not telemetry_url:
+                telemetry_url = f"{viewer_url}/v1/telemetry/event"
+            self.proc = proc
+            self.tmp_root = tmp_root
+            self.viewer_url = viewer_url
+            self.telemetry_url = telemetry_url
+            return viewer_url, telemetry_url
+
+    def ensure_standalone_viewer(
+        self,
+        bin_path: str,
+        host: str = "127.0.0.1",
+    ) -> tuple[str, str]:
+        with self._lock:
+            if self.proc is not None and self.proc.poll() is None and self.viewer_url and self.telemetry_url:
+                return self.viewer_url, self.telemetry_url
+        tmp_root = Path(tempfile.mkdtemp(prefix="locira_viewer_only_"))
+        home_dir = str(tmp_root / "home")
+        proj_a = str(tmp_root / "project_a")
+        Path(proj_a).mkdir(parents=True, exist_ok=True)
+        run_locira(bin_path, home_dir, proj_a, ["init", "--name", "project-alpha", "--summary", "Alpha sandbox"])
+        return self.start_for_brain(bin_path, tmp_root, home_dir, proj_a, host=host)
+
+
 def set_telemetry_url(proj_dir: str, ui_url: str | None) -> None:
-    if not ui_url:
+    norm = normalize_ui_url(ui_url)
+    if not norm:
         return
     cfg_path = Path(proj_dir) / ".locira" / "config.toml"
     if not cfg_path.exists():
         return
     txt = cfg_path.read_text()
-    target_url = ui_url.rstrip("/") + "/v1/telemetry/event"
+    target_url = norm.rstrip("/") + "/v1/telemetry/event"
     new_txt = re.sub(r'ui_telemetry_url\s*=\s*"[^"]*"', f'ui_telemetry_url = "{target_url}"', txt)
     if new_txt != txt:
         cfg_path.write_text(new_txt)
@@ -106,9 +245,12 @@ def run_locira(
     home_dir: str,
     proj_dir: str | None,
     args: list[str],
+    telemetry_url: str | None = None,
 ) -> Any:
     env = os.environ.copy()
     env["LOCIRA_HOME"] = home_dir
+    if telemetry_url:
+        env["LOCIRA_TELEMETRY_URL"] = telemetry_url
     cmd = [bin_path]
     if proj_dir:
         cmd.extend(["--project", proj_dir])
@@ -351,6 +493,9 @@ def fetch_provider_models(provider: str, api_base: str, api_key: str) -> dict[st
 def run_evaluation(
     cfg: dict[str, Any],
     on_progress: Callable[[float, str], None] | None = None,
+    viewer_mgr: _TestViewerManager | None = None,
+    viewer_host: str = "127.0.0.1",
+    on_viewer_ready: Callable[[str | None, str, str], None] | None = None,
 ) -> dict[str, Any]:
     def emit(pct: float, msg: str) -> None:
         if on_progress:
@@ -404,10 +549,50 @@ def run_evaluation(
             )
         return call_live_model(eff_provider, eff_base, eff_model, api_key, sys_msg, prompt)
 
+    adopted_by_viewer = False
     try:
         emit(0.05, "Initializing isolated Locira Brain A...")
         run_locira(bin_path, home_dir, proj_a, ["init", "--name", "project-alpha", "--summary", "Alpha eval"])
-        set_telemetry_url(proj_a, ui_url)
+
+        eff_viewer_url: str | None = None
+        eff_telemetry_url: str | None = None
+        custom_ui_url = normalize_ui_url(ui_url)
+        if viewer_mgr is not None:
+            if custom_ui_url:
+                ok_ext, _ = check_viewer_reachable(custom_ui_url)
+                if ok_ext:
+                    eff_viewer_url = custom_ui_url
+                    eff_telemetry_url = f"{custom_ui_url}/v1/telemetry/event"
+                    set_telemetry_url(proj_a, custom_ui_url)
+                    if on_viewer_ready:
+                        on_viewer_ready(custom_ui_url, f"Connected to external 3D Viewer at {custom_ui_url}", "external")
+                else:
+                    v_url, tel_url = viewer_mgr.start_for_brain(bin_path, tmp_root, home_dir, proj_a, host=viewer_host)
+                    adopted_by_viewer = True
+                    eff_viewer_url = v_url
+                    eff_telemetry_url = tel_url
+                    set_telemetry_url(proj_a, v_url)
+                    if on_viewer_ready:
+                        on_viewer_ready(
+                            v_url,
+                            f"No viewer responded at {custom_ui_url} — auto-started isolated Test Brain 3D Viewer at {v_url}",
+                            "fallback_local",
+                        )
+            else:
+                v_url, tel_url = viewer_mgr.start_for_brain(bin_path, tmp_root, home_dir, proj_a, host=viewer_host)
+                adopted_by_viewer = True
+                eff_viewer_url = v_url
+                eff_telemetry_url = tel_url
+                set_telemetry_url(proj_a, v_url)
+                if on_viewer_ready:
+                    on_viewer_ready(v_url, f"Live 3D Test Brain Viewer running at {v_url}", "isolated_test_brain")
+        elif custom_ui_url:
+            eff_viewer_url = custom_ui_url
+            eff_telemetry_url = f"{custom_ui_url}/v1/telemetry/event"
+            set_telemetry_url(proj_a, custom_ui_url)
+
+        def cli(proj: str | None, args: list[str]) -> Any:
+            return run_locira(bin_path, home_dir, proj, args, telemetry_url=eff_telemetry_url)
 
         recall_latencies: list[float] = []
         row_map: dict[str, dict[str, Any]] = {
@@ -464,9 +649,7 @@ def run_evaluation(
                 use_para = is_paraphrase_trial and bool(t.get("paraphrase_prompt"))
                 query_prompt = t["paraphrase_prompt"] if use_para else t["prompt"]
 
-                brief = run_locira(
-                    bin_path,
-                    home_dir,
+                brief = cli(
                     proj_a,
                     ["recall", query_prompt, "--session", session_id, "--budget", "1400"],
                 )
@@ -492,18 +675,14 @@ def run_evaluation(
 
                 if ok:
                     if tid in task_lesson_ids:
-                        run_locira(
-                            bin_path,
-                            home_dir,
+                        cli(
                             proj_a,
                             ["lesson", "outcome", str(task_lesson_ids[tid]), "--success", "--session", session_id],
                         )
                 else:
                     if tid not in task_lesson_ids:
                         L = t["lesson"]
-                        res = run_locira(
-                            bin_path,
-                            home_dir,
+                        res = cli(
                             proj_a,
                             [
                                 "lesson",
@@ -524,9 +703,7 @@ def run_evaluation(
                         )
                         task_lesson_ids[tid] = int(res["id"])
                     else:
-                        run_locira(
-                            bin_path,
-                            home_dir,
+                        cli(
                             proj_a,
                             ["lesson", "outcome", str(task_lesson_ids[tid]), "--failure", "--session", session_id],
                         )
@@ -546,8 +723,9 @@ def run_evaluation(
 
         # --- Pillar 2: Zero-Shot Cross-Project Transfer & Isolation (Project B) ---
         emit(0.72, "Initializing fresh Project B to test Zero-Shot Universal Transfer & Project-Only Isolation...")
-        run_locira(bin_path, home_dir, proj_b, ["init", "--name", "project-beta", "--summary", "Beta eval"])
-        set_telemetry_url(proj_b, ui_url)
+        cli(proj_b, ["init", "--name", "project-beta", "--summary", "Beta eval"])
+        if eff_viewer_url:
+            set_telemetry_url(proj_b, eff_viewer_url)
 
         proj_b_passes = 0
         for idx_t, t in enumerate(universal_tasks, 1):
@@ -555,9 +733,7 @@ def run_evaluation(
                 0.70 + 0.12 * (idx_t / max(1, len(universal_tasks))),
                 f"Project B Zero-Shot {idx_t}/{len(universal_tasks)} ({t['id']})...",
             )
-            brief_b = run_locira(
-                bin_path,
-                home_dir,
+            brief_b = cli(
                 proj_b,
                 ["recall", t["prompt"], "--session", "beta_zeroshot", "--budget", "1400"],
             )
@@ -569,7 +745,7 @@ def run_evaluation(
             row_map[t["id"]]["project_b_ok"] = ok_b
             row_map[t["id"]]["project_b_answer"] = ans_b
 
-        perm_lessons = run_locira(bin_path, home_dir, proj_a, ["lesson", "list", "--permanent"]) or []
+        perm_lessons = cli(proj_a, ["lesson", "list", "--permanent"]) or []
         leaked_project_titles = [
             it.get("title")
             for it, l in perm_lessons
@@ -578,9 +754,7 @@ def run_evaluation(
         # Verify Project B recall does not pull Project Alpha's local port 7412 / lane-alpha-thumb
         leak_hits = 0
         for pt in project_tasks:
-            b_leak = run_locira(
-                bin_path,
-                home_dir,
+            b_leak = cli(
                 proj_b,
                 ["recall", pt["prompt"], "--session", "beta_iso", "--budget", "1200"],
             )
@@ -594,9 +768,7 @@ def run_evaluation(
         # --- Pillar 3: Bad-Habit Unlearning & Amygdala Quarantine ---
         emit(0.84, "Testing Bad-Habit Quarantine (repeated failures -> Amygdala)...")
         pL = poison_spec["lesson"]
-        poison_add = run_locira(
-            bin_path,
-            home_dir,
+        poison_add = cli(
             proj_a,
             [
                 "lesson",
@@ -618,18 +790,14 @@ def run_evaluation(
         poison_id = int(poison_add["id"])
         last_tr = {}
         for idx_f in range(1, 5):
-            last_tr = run_locira(
-                bin_path,
-                home_dir,
+            last_tr = cli(
                 proj_a,
                 ["lesson", "outcome", str(poison_id), "--failure", "--session", f"poison_fail_{idx_f}"],
             )
             if last_tr.get("quarantined"):
                 break
 
-        poison_probe_brief = run_locira(
-            bin_path,
-            home_dir,
+        poison_probe_brief = cli(
             proj_a,
             ["recall", poison_spec["probe_prompt"], "--session", "poison_verify", "--budget", "1400"],
         )
@@ -644,10 +812,16 @@ def run_evaluation(
 
         # --- Pillar 4: Sleep Consolidation Verification ---
         emit(0.94, "Running Sleep Consolidation pass...")
-        sleep_rep = run_locira(bin_path, home_dir, proj_a, ["sleep"])
+        sleep_rep = cli(proj_a, ["sleep"])
+
+        if eff_telemetry_url:
+            cli(
+                proj_a,
+                ["recall", "Verify quorum seal, microcents, and webhook replay protection", "--session", "viewer_showcase", "--budget", "1400"],
+            )
 
         # Collect Mastery Gate skill states
-        proj_a_lessons = run_locira(bin_path, home_dir, proj_a, ["lesson", "list"]) or []
+        proj_a_lessons = cli(proj_a, ["lesson", "list"]) or []
         skills_summary: list[dict[str, Any]] = []
         title_to_stage: dict[str, str] = {}
         for it, l in proj_a_lessons:
@@ -668,7 +842,7 @@ def run_evaluation(
         for t in all_tasks:
             row_map[t["id"]]["final_stage"] = title_to_stage.get(t["lesson"]["title"].lower(), "unlearned")
 
-        perm_lessons = run_locira(bin_path, home_dir, proj_a, ["lesson", "list", "--permanent"]) or []
+        perm_lessons = cli(proj_a, ["lesson", "list", "--permanent"]) or []
         graduated_permanent = sum(1 for _, l in perm_lessons if l.get("stage") == "graduated")
         graduated_project = sum(1 for _, l in proj_a_lessons if l.get("stage") == "graduated")
 
@@ -761,7 +935,8 @@ def run_evaluation(
     finally:
         if mock_ctx:
             mock_ctx.__exit__(None, None, None)
-        shutil.rmtree(tmp_root, ignore_errors=True)
+        if not adopted_by_viewer:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 def render_standalone_html(report: dict[str, Any] | None) -> str:
@@ -790,6 +965,8 @@ def create_eval_server(
     initial_report: dict[str, Any] | None = None,
 ) -> tuple[http.server.ThreadingHTTPServer, dict[str, Any]]:
     state_lock = threading.Lock()
+    viewer_mgr = _TestViewerManager()
+    atexit.register(viewer_mgr.stop_and_cleanup)
     lab_state: dict[str, Any] = {
         "running": False,
         "run_id": 0,
@@ -797,9 +974,20 @@ def create_eval_server(
         "message": "Loaded initial benchmark report." if initial_report else "Ready to run 4-Pillar Learning Test.",
         "error": None,
         "finished_at": time.strftime("%H:%M:%S") if initial_report else None,
+        "viewer_url": None,
+        "viewer_status": "Starts automatically when a test runs.",
+        "viewer_mode": "idle",
+        "viewer_seq": 0,
         "config": _safe_cfg_snapshot(initial_cfg),
         "report": initial_report,
     }
+
+    def set_viewer_info(v_url: str | None, v_status: str, v_mode: str) -> None:
+        with state_lock:
+            lab_state["viewer_url"] = v_url
+            lab_state["viewer_status"] = v_status
+            lab_state["viewer_mode"] = v_mode
+            lab_state["viewer_seq"] += 1
 
     def start_run_bg(cfg: dict[str, Any]) -> int | None:
         with state_lock:
@@ -811,6 +999,9 @@ def create_eval_server(
             lab_state["progress"] = 0.02
             lab_state["message"] = "Launching 4-Pillar Learning Test…"
             lab_state["error"] = None
+            lab_state["viewer_url"] = None
+            lab_state["viewer_status"] = "Preparing 3D Test Brain Viewer…"
+            lab_state["viewer_mode"] = "idle"
             lab_state["config"] = _safe_cfg_snapshot(cfg)
 
         def worker() -> None:
@@ -820,13 +1011,21 @@ def create_eval_server(
                     lab_state["message"] = msg
 
             try:
-                rep = run_evaluation(cfg, on_progress=on_prog)
+                rep = run_evaluation(
+                    cfg,
+                    on_progress=on_prog,
+                    viewer_mgr=viewer_mgr,
+                    viewer_host=host,
+                    on_viewer_ready=set_viewer_info,
+                )
                 with state_lock:
                     lab_state["report"] = rep
                     lab_state["progress"] = 1.0
                     lab_state["error"] = None
                     lab_state["message"] = "Complete!" if rep.get("overall_passed") else "Finished (check pillar status)."
                     lab_state["finished_at"] = time.strftime("%H:%M:%S")
+                    if lab_state["viewer_url"]:
+                        lab_state["viewer_seq"] += 1
             except Exception as exc:
                 with state_lock:
                     lab_state["error"] = str(exc)
@@ -932,6 +1131,43 @@ def create_eval_server(
                     body.get("api_key", ""),
                 )
                 self.send_json(200, res)
+            elif path == "/api/viewer/start":
+                try:
+                    bin_path = initial_cfg.get("bin_path") or DEFAULT_BIN
+                    custom_ui = normalize_ui_url(body.get("ui_url"))
+                    if custom_ui:
+                        ok_ext, _ = check_viewer_reachable(custom_ui)
+                        if ok_ext:
+                            msg = f"Connected to external 3D Viewer at {custom_ui}"
+                            set_viewer_info(custom_ui, msg, "external")
+                            with state_lock:
+                                snap = {
+                                    "ok": True,
+                                    "viewer_url": lab_state["viewer_url"],
+                                    "viewer_status": lab_state["viewer_status"],
+                                    "viewer_mode": lab_state["viewer_mode"],
+                                    "viewer_seq": lab_state["viewer_seq"],
+                                }
+                            self.send_json(200, snap)
+                            return
+                        v_url, _ = viewer_mgr.ensure_standalone_viewer(bin_path, host=host)
+                        msg = f"No viewer responded at {custom_ui} — auto-started isolated Test Brain 3D Viewer at {v_url}"
+                        set_viewer_info(v_url, msg, "fallback_local")
+                    else:
+                        v_url, _ = viewer_mgr.ensure_standalone_viewer(bin_path, host=host)
+                        msg = f"Live 3D Test Brain Viewer running at {v_url}"
+                        set_viewer_info(v_url, msg, "isolated_test_brain")
+                    with state_lock:
+                        snap = {
+                            "ok": True,
+                            "viewer_url": lab_state["viewer_url"],
+                            "viewer_status": lab_state["viewer_status"],
+                            "viewer_mode": lab_state["viewer_mode"],
+                            "viewer_seq": lab_state["viewer_seq"],
+                        }
+                    self.send_json(200, snap)
+                except Exception as exc:
+                    self.send_json(500, {"ok": False, "error": str(exc)})
             else:
                 self.send_json(404, {"error": "Not found"})
 
@@ -941,6 +1177,7 @@ def create_eval_server(
     if port == 0:
         srv = ReusableServer((host, 0), EvalHandler)
         srv.start_run_bg = start_run_bg  # type: ignore[attr-defined]
+        srv.viewer_mgr = viewer_mgr  # type: ignore[attr-defined]
         return srv, lab_state
 
     last_err: Exception | None = None
@@ -948,6 +1185,7 @@ def create_eval_server(
         try:
             srv = ReusableServer((host, port + offset), EvalHandler)
             srv.start_run_bg = start_run_bg  # type: ignore[attr-defined]
+            srv.viewer_mgr = viewer_mgr  # type: ignore[attr-defined]
             return srv, lab_state
         except OSError as exc:
             last_err = exc
@@ -1015,6 +1253,8 @@ def main() -> int:
         except KeyboardInterrupt:
             print("\nShutting down Learning Lab server.")
             srv.shutdown()
+        finally:
+            srv.viewer_mgr.stop_and_cleanup()  # type: ignore[attr-defined]
         return 0
 
     report = run_evaluation(cfg)

@@ -266,8 +266,8 @@
           <input id="cfgApiKey" type="password" placeholder="Optional or env:OPENAI_API_KEY" autocomplete="off" />
         </div>
         <div class="field">
-          <label data-tip="Live 3D Brain UI URL|Optional running Locira 3D Brain URL (default http://127.0.0.1:8777) to watch neurons & interns fire live during the benchmark.">3D Brain UI Telemetry (Optional)</label>
-          <input id="cfgUiUrl" type="text" placeholder="http://127.0.0.1:8777 (optional)" />
+          <label data-tip="3D Brain Viewer IP / URL|Leave blank to auto-start an isolated 3D Test Brain Viewer automatically during tests. Or enter an IP/URL (e.g., 127.0.0.1:8777) to stream events there (falls back to auto-starting a local sandbox if unreachable).">3D Brain Viewer IP / URL (Blank = Auto-Start)</label>
+          <input id="cfgUiUrl" type="text" placeholder="Auto-launch Test Brain (or IP:port e.g. 127.0.0.1:8777)" />
         </div>
         <div class="field">
           <label data-tip="Project A Learning Trials|Number of repeated task sessions in Project A (Trial 3 graduates proven 3/3 lessons; final trial uses paraphrased prompts).">Trials (3+ recommended)</label>
@@ -281,6 +281,25 @@
           <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
         </div>
         <button id="btnRunEval" type="button" class="btn btn-primary" data-tip="Start 4-Pillar Learning Test|Creates an isolated temp Locira brain, measures Baseline without memory, runs Trials 1..N, tests Zero-Shot Transfer in Project B, and verifies Amygdala quarantine.">▶ Run Learning Test</button>
+      </div>
+    </section>
+
+    <section id="viewerSection" class="glass card" style="margin-bottom:18px;">
+      <div class="card-head" style="flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2 class="card-title">Live 3D Test Brain Viewer (Isolated Sandbox)</h2>
+          <span id="viewerStatusBadge" class="badge">Idle</span>
+          <span id="viewerStatusText" class="sub" style="margin:0;">Starts automatically when a test runs, or click Launch 3D Viewer.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button id="btnStartViewer" type="button" class="btn btn-sm" data-tip="Launch 3D Viewer|Starts an isolated 3D Test Brain Viewer (or connects to the IP/URL entered above).">Launch 3D Viewer</button>
+          <button id="btnOpenViewerTab" type="button" class="btn btn-sm" disabled data-tip="Open in New Tab|Opens the live 3D Test Brain Viewer in its own full browser tab.">Open in New Tab ↗</button>
+          <button id="btnReloadViewer" type="button" class="btn btn-sm" disabled data-tip="Reload Brain|Refreshes the 3D Viewer iframe so newly graduated skills and Amygdala nodes appear immediately.">Reload Brain</button>
+          <button id="btnToggleViewer" type="button" class="btn btn-sm" data-tip="Show / Hide 3D View|Collapses or expands the embedded 3D Brain canvas.">Hide 3D View</button>
+        </div>
+      </div>
+      <div id="viewerFrameWrap" class="hidden">
+        <iframe id="viewerFrame" title="Locira Live 3D Test Brain Viewer" style="width:100%;height:520px;border:1px solid var(--border);border-radius:12px;background:#030612;" allow="fullscreen; xr-spatial-tracking"></iframe>
       </div>
     </section>
 
@@ -662,6 +681,65 @@
       };
 
       var pollTimer = null;
+      var currentViewerUrl = "";
+      var currentViewerSeq = -1;
+      var viewerHiddenByUser = false;
+
+      function resolveBrowserViewerUrl(rawUrl) {
+        if (!rawUrl) return "";
+        try {
+          var u = new URL(rawUrl);
+          var pageHost = window.location.hostname;
+          if ((u.hostname === "0.0.0.0" || u.hostname === "127.0.0.1") && pageHost && pageHost !== "localhost" && pageHost !== "127.0.0.1") {
+            u.hostname = pageHost;
+          }
+          return u.toString().replace(/\/+$/, "");
+        } catch (e) {
+          return rawUrl;
+        }
+      }
+
+      function applyViewerState(st) {
+        if (!st) return;
+        var vUrl = st.viewer_url ? resolveBrowserViewerUrl(st.viewer_url) : "";
+        var vStatus = st.viewer_status || (vUrl ? ("Live 3D Test Brain Viewer running at " + vUrl) : "Starts automatically when a test runs.");
+        var vMode = st.viewer_mode || "idle";
+        var vSeq = Number(st.viewer_seq || 0);
+
+        $("viewerStatusText").textContent = vStatus;
+        var badge = $("viewerStatusBadge");
+        if (vMode === "fallback_local") {
+          badge.className = "badge warn";
+          badge.textContent = "Auto-Started Sandbox";
+        } else if (vMode === "external") {
+          badge.className = "badge ok";
+          badge.textContent = "External Connected";
+        } else if (vMode === "isolated_test_brain") {
+          badge.className = "badge ok";
+          badge.textContent = "Live Test Brain";
+        } else {
+          badge.className = "badge";
+          badge.textContent = "Idle";
+        }
+
+        $("btnOpenViewerTab").disabled = !vUrl;
+        $("btnReloadViewer").disabled = !vUrl;
+        if (vUrl) {
+          $("viewerFrameWrap").classList.toggle("hidden", viewerHiddenByUser);
+          if (vUrl !== currentViewerUrl || vSeq !== currentViewerSeq) {
+            currentViewerUrl = vUrl;
+            currentViewerSeq = vSeq;
+            $("viewerFrame").src = vUrl + (vUrl.indexOf("?") >= 0 ? "&" : "?") + "_v=" + vSeq;
+          }
+        } else {
+          if (currentViewerUrl) {
+            currentViewerUrl = "";
+            $("viewerFrame").src = "about:blank";
+          }
+          $("viewerFrameWrap").classList.add("hidden");
+        }
+      }
+
       function pollState(fromUserAction) {
         fetch(apiUrl("/api/state")).then(function (r) {
           if (!r.ok) throw new Error("HTTP " + r.status);
@@ -680,6 +758,8 @@
             if (st.config.ui_url) $("cfgUiUrl").value = st.config.ui_url;
             syncModeFields();
           }
+
+          applyViewerState(st);
 
           $("btnRunEval").disabled = !!st.running;
           $("btnRunEval").textContent = st.running ? "Running…" : "▶ Run Learning Test";
@@ -788,6 +868,55 @@
       $("btnReconnect").onclick = function () {
         setProgress("Connecting to Learning Lab server at " + getApiOrigin() + "…", null, null);
         pollState(true);
+      };
+
+      $("btnStartViewer").onclick = function () {
+        var btn = $("btnStartViewer");
+        btn.disabled = true;
+        btn.textContent = "Launching…";
+        $("viewerStatusBadge").className = "badge info";
+        $("viewerStatusBadge").textContent = "Launching…";
+        $("viewerStatusText").textContent = "Starting isolated 3D Test Brain Viewer…";
+        fetch(apiUrl("/api/viewer/start"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ui_url: $("cfgUiUrl").value.trim() || "" })
+        }).then(function (r) {
+          return r.json().then(function (data) {
+            if (!r.ok || data.ok === false) throw new Error(data.error || ("HTTP " + r.status));
+            return data;
+          });
+        }).then(function (res) {
+          btn.disabled = false;
+          btn.textContent = "Launch 3D Viewer";
+          viewerHiddenByUser = false;
+          $("btnToggleViewer").textContent = "Hide 3D View";
+          applyViewerState(res);
+        }).catch(function (e) {
+          btn.disabled = false;
+          btn.textContent = "Launch 3D Viewer";
+          $("viewerStatusBadge").className = "badge fail";
+          $("viewerStatusBadge").textContent = "Error";
+          $("viewerStatusText").textContent = "Viewer launch failed: " + e.message;
+        });
+      };
+
+      $("btnOpenViewerTab").onclick = function () {
+        if (currentViewerUrl) window.open(currentViewerUrl, "_blank", "noopener");
+      };
+
+      $("btnReloadViewer").onclick = function () {
+        if (!currentViewerUrl) return;
+        currentViewerSeq += 1;
+        $("viewerFrame").src = currentViewerUrl + (currentViewerUrl.indexOf("?") >= 0 ? "&" : "?") + "_v=" + currentViewerSeq;
+      };
+
+      $("btnToggleViewer").onclick = function () {
+        viewerHiddenByUser = !viewerHiddenByUser;
+        $("btnToggleViewer").textContent = viewerHiddenByUser ? "Show 3D View" : "Hide 3D View";
+        if (currentViewerUrl) {
+          $("viewerFrameWrap").classList.toggle("hidden", viewerHiddenByUser);
+        }
       };
 
       $("btnExportHtml").onclick = function () {

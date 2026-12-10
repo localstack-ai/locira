@@ -104,10 +104,16 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         }
     };
     let actual_addr = listener.local_addr()?;
+    let connect_host = if actual_addr.ip().is_unspecified() {
+        "127.0.0.1".to_string()
+    } else {
+        actual_addr.ip().to_string()
+    };
+    let connect_addr = format!("{connect_host}:{}", actual_addr.port());
     let runtime_info = json!({
-        "url": format!("http://{actual_addr}"),
+        "url": format!("http://{connect_addr}"),
         "port": actual_addr.port(),
-        "telemetry_url": format!("http://{actual_addr}/v1/telemetry/event"),
+        "telemetry_url": format!("http://{connect_addr}/v1/telemetry/event"),
         "pid": std::process::id(),
     });
     if let Ok(()) = std::fs::create_dir_all(&locira_home) {
