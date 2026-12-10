@@ -382,6 +382,24 @@ mod tests {
             .unwrap();
         assert_eq!(root_res.status(), StatusCode::OK);
 
+        let js_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/js/brain-atlas.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_res.status(), StatusCode::OK);
+        let js_bytes = axum::body::to_bytes(js_res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&js_bytes)
+            .unwrap()
+            .contains("buildAnatomicalBrain"));
+
         let reg_res = app
             .clone()
             .oneshot(
