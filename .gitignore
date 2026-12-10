@@ -8,3 +8,5 @@
 .DS_Store
 tests/learning_report.html
 tests/learning_scorecard.json
+__pycache__/
+*.pyc
