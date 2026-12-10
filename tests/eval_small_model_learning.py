@@ -432,9 +432,10 @@ def run_evaluation(
         }
 
         # --- Baseline (No Locira Memory) ---
-        emit(0.12, f"Running Baseline (No Memory) on {len(all_tasks)} unseen rules...")
+        emit(0.10, f"Running Baseline (No Memory) on {len(all_tasks)} unseen rules...")
         baseline_passes = 0
-        for t in all_tasks:
+        for idx_t, t in enumerate(all_tasks, 1):
+            emit(0.10 + 0.10 * (idx_t / len(all_tasks)), f"Baseline {idx_t}/{len(all_tasks)}: {t['id']}...")
             ans = ask_model(t, t["prompt"], None)
             ok = grade_response(t, ans)
             if ok:
@@ -450,16 +451,16 @@ def run_evaluation(
         for trial in range(1, trials + 1):
             is_paraphrase_trial = trial == trials
             session_id = f"alpha_trial_{trial}"
-            emit(
-                0.20 + 0.45 * (trial / trials),
-                f"Project A Trial {trial}/{trials}" + (" (Paraphrased Generalization)..." if is_paraphrase_trial else "..."),
-            )
             passes = 0
             para_passes = 0
             para_total = 0
 
-            for t in all_tasks:
+            for idx_t, t in enumerate(all_tasks, 1):
                 tid = t["id"]
+                emit(
+                    0.20 + 0.48 * (((trial - 1) + idx_t / len(all_tasks)) / trials),
+                    f"Trial {trial}/{trials}" + (" (Paraphrased)" if is_paraphrase_trial else "") + f" — Task {idx_t}/{len(all_tasks)} ({tid})...",
+                )
                 use_para = is_paraphrase_trial and bool(t.get("paraphrase_prompt"))
                 query_prompt = t["paraphrase_prompt"] if use_para else t["prompt"]
 
@@ -549,7 +550,11 @@ def run_evaluation(
         set_telemetry_url(proj_b, ui_url)
 
         proj_b_passes = 0
-        for t in universal_tasks:
+        for idx_t, t in enumerate(universal_tasks, 1):
+            emit(
+                0.70 + 0.12 * (idx_t / max(1, len(universal_tasks))),
+                f"Project B Zero-Shot {idx_t}/{len(universal_tasks)} ({t['id']})...",
+            )
             brief_b = run_locira(
                 bin_path,
                 home_dir,
@@ -764,7 +769,18 @@ def render_standalone_html(report: dict[str, Any] | None) -> str:
     if report is None:
         return tpl
     safe_json = json.dumps(report, indent=2).replace("</", "<\\/")
-    return tpl.replace("__LOCIRA_EMBEDDED_JSON__", safe_json)
+    return tpl.replace("__LOCIRA_EMBEDDED_JSON__", safe_json, 1)
+
+
+def _safe_cfg_snapshot(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "mode": cfg.get("mode", "mock-http"),
+        "provider": cfg.get("provider", "switchyard"),
+        "model": cfg.get("model", "qwen4"),
+        "api_base": cfg.get("api_base", PROVIDER_DEFAULTS.get("switchyard", "http://127.0.0.1:8899/v1")),
+        "trials": max(3, int(cfg.get("trials", 4) or 4)),
+        "ui_url": cfg.get("ui_url") or "",
+    }
 
 
 def create_eval_server(
@@ -776,18 +792,26 @@ def create_eval_server(
     state_lock = threading.Lock()
     lab_state: dict[str, Any] = {
         "running": False,
+        "run_id": 0,
         "progress": 1.0 if initial_report else 0.0,
         "message": "Loaded initial benchmark report." if initial_report else "Ready to run 4-Pillar Learning Test.",
+        "error": None,
+        "finished_at": time.strftime("%H:%M:%S") if initial_report else None,
+        "config": _safe_cfg_snapshot(initial_cfg),
         "report": initial_report,
     }
 
-    def start_run_bg(cfg: dict[str, Any]) -> bool:
+    def start_run_bg(cfg: dict[str, Any]) -> int | None:
         with state_lock:
             if lab_state["running"]:
-                return False
+                return None
             lab_state["running"] = True
+            lab_state["run_id"] += 1
+            rid = lab_state["run_id"]
             lab_state["progress"] = 0.02
-            lab_state["message"] = "Launching evaluation…"
+            lab_state["message"] = "Launching 4-Pillar Learning Test…"
+            lab_state["error"] = None
+            lab_state["config"] = _safe_cfg_snapshot(cfg)
 
         def worker() -> None:
             def on_prog(pct: float, msg: str) -> None:
@@ -800,27 +824,46 @@ def create_eval_server(
                 with state_lock:
                     lab_state["report"] = rep
                     lab_state["progress"] = 1.0
-                    lab_state["running"] = False
+                    lab_state["error"] = None
+                    lab_state["message"] = "Complete!" if rep.get("overall_passed") else "Finished (check pillar status)."
+                    lab_state["finished_at"] = time.strftime("%H:%M:%S")
             except Exception as exc:
                 with state_lock:
+                    lab_state["error"] = str(exc)
+                    lab_state["progress"] = 0.0
                     lab_state["message"] = f"Error: {exc}"
+                    lab_state["finished_at"] = time.strftime("%H:%M:%S")
+            finally:
+                with state_lock:
                     lab_state["running"] = False
 
         threading.Thread(target=worker, daemon=True).start()
-        return True
+        return rid
 
     class EvalHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
 
+        def _send_cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
         def send_json(self, status: int, obj: Any) -> None:
             raw = json.dumps(obj).encode("utf-8")
             self.send_response(status)
+            self._send_cors_headers()
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._send_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
@@ -830,10 +873,11 @@ def create_eval_server(
                 html_str = FRONTEND_HTML.read_text(encoding="utf-8")
                 if rep:
                     safe_json = json.dumps(rep).replace("</", "<\\/")
-                    html_str = html_str.replace("__LOCIRA_EMBEDDED_JSON__", safe_json)
+                    html_str = html_str.replace("__LOCIRA_EMBEDDED_JSON__", safe_json, 1)
                 html_str = html_str.replace("<head>", "<head><script>window.__LOCIRA_LIVE_SERVER__=true;</script>", 1)
                 raw = html_str.encode("utf-8")
                 self.send_response(200)
+                self._send_cors_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(raw)))
@@ -848,24 +892,39 @@ def create_eval_server(
                     rep = lab_state["report"]
                 raw = render_standalone_html(rep).encode("utf-8")
                 self.send_response(200)
+                self._send_cors_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Disposition", 'attachment; filename="locira-learning-report.html"')
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
             else:
-                self.send_response(404)
-                self.end_headers()
+                self.send_json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+                body = json.loads(raw_body) if raw_body.strip() else {}
+                if not isinstance(body, dict):
+                    raise ValueError("JSON body must be an object")
+            except (ValueError, UnicodeDecodeError) as exc:
+                self.send_json(400, {"error": f"Invalid JSON body: {exc}"})
+                return
+
             if path == "/api/run":
                 merged = dict(initial_cfg)
-                merged.update({k: v for k, v in body.items() if v is not None})
-                started = start_run_bg(merged)
-                self.send_json(202 if started else 409, {"started": started})
+                for k, v in body.items():
+                    if k == "ui_url":
+                        merged["ui_url"] = v.strip() if isinstance(v, str) and v.strip() else None
+                    elif v is not None:
+                        merged[k] = v
+                rid = start_run_bg(merged)
+                if rid is not None:
+                    self.send_json(202, {"started": True, "run_id": rid})
+                else:
+                    self.send_json(409, {"started": False, "error": "A test run is already in progress."})
             elif path == "/api/models":
                 res = fetch_provider_models(
                     body.get("provider", "switchyard"),
@@ -874,20 +933,21 @@ def create_eval_server(
                 )
                 self.send_json(200, res)
             else:
-                self.send_response(404)
-                self.end_headers()
+                self.send_json(404, {"error": "Not found"})
 
     class ReusableServer(http.server.ThreadingHTTPServer):
         allow_reuse_address = True
 
     if port == 0:
         srv = ReusableServer((host, 0), EvalHandler)
+        srv.start_run_bg = start_run_bg  # type: ignore[attr-defined]
         return srv, lab_state
 
     last_err: Exception | None = None
     for offset in range(0, 21):
         try:
             srv = ReusableServer((host, port + offset), EvalHandler)
+            srv.start_run_bg = start_run_bg  # type: ignore[attr-defined]
             return srv, lab_state
         except OSError as exc:
             last_err = exc
@@ -945,12 +1005,11 @@ def main() -> int:
     }
 
     if args.serve:
-        initial_rep = run_evaluation(cfg) if args.mode in ("mock-weak", "mock-http") else None
-        srv, _ = create_eval_server(args.host, args.port, cfg, initial_rep)
+        srv, _ = create_eval_server(args.host, args.port, cfg, initial_report=None)
         actual_port = srv.server_address[1]
-        print(f"Locira Small-Model Learning Lab UI listening on http://{args.host}:{actual_port}")
-        if initial_rep:
-            print_scorecard(initial_rep)
+        print(f"Locira Small-Model Learning Lab UI listening on http://{args.host}:{actual_port}", flush=True)
+        if args.mode in ("mock-weak", "mock-http"):
+            srv.start_run_bg(cfg)  # type: ignore[attr-defined]
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

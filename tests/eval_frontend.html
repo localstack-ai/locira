@@ -111,6 +111,23 @@
       transition: width 0.25s ease;
     }
     .progress-text { font-size: 12px; color: var(--muted); }
+    .progress-text.err { color: #fda4af; font-weight: 600; }
+    .progress-text.ok { color: #6ee7b7; font-weight: 600; }
+    .status-banner {
+      padding: 12px 18px; margin-bottom: 16px;
+      border-color: rgba(250, 204, 21, 0.38); background: rgba(30, 27, 16, 0.72);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 12.5px; color: #fef3c7;
+    }
+    .status-banner code {
+      background: rgba(15, 23, 42, 0.8); padding: 2px 7px; border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.12); color: #7dd3fc; font-size: 11.5px;
+    }
+    .status-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .status-banner input {
+      background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border);
+      color: var(--text); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 12px; width: 210px;
+    }
 
     .kpi-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
@@ -196,10 +213,20 @@
       <div class="header-actions">
         <span id="modeBadge" class="badge info">Checking mode…</span>
         <span id="verdictBadge" class="badge">Ready</span>
-        <button id="btnExportHtml" class="btn btn-sm hidden" data-tip="Download Standalone HTML|Saves a self-contained HTML report with all charts and per-task transcripts embedded.">Download HTML Report</button>
-        <button id="btnExportJson" class="btn btn-sm hidden" data-tip="Download Scorecard JSON|Exports the raw benchmark metrics and transcripts as JSON.">Download JSON</button>
+        <button id="btnExportHtml" type="button" class="btn btn-sm hidden" data-tip="Download Standalone HTML|Saves a self-contained HTML report with all charts and per-task transcripts embedded.">Download HTML Report</button>
+        <button id="btnExportJson" type="button" class="btn btn-sm hidden" data-tip="Download Scorecard JSON|Exports the raw benchmark metrics and transcripts as JSON.">Download JSON</button>
       </div>
     </header>
+
+    <div id="serverBanner" class="glass status-banner hidden">
+      <div>
+        <b>Live Lab Backend Not Connected:</b> To run interactive tests, start the Learning Lab server with <code>./scripts/start-learning-lab.sh</code> and connect to it below.
+      </div>
+      <div class="status-banner-actions">
+        <input id="cfgServerUrl" type="text" value="http://127.0.0.1:8788" placeholder="http://127.0.0.1:8788" aria-label="Learning Lab server URL" />
+        <button id="btnReconnect" type="button" class="btn btn-sm" data-tip="Connect to Lab Server|Checks /api/state on the Learning Lab server URL so tests can run from this page.">Reconnect</button>
+      </div>
+    </div>
 
     <section id="controlsSection" class="glass controls-panel">
       <div class="controls-grid">
@@ -353,11 +380,50 @@
       };
 
       var embeddedRaw = ($("embeddedData").textContent || "").trim();
+      var EMBED_PLACEHOLDER = "__LOCIRA_EMBEDDED" + "_JSON__";
       var staticReport = null;
-      if (embeddedRaw && embeddedRaw !== "__LOCIRA_EMBEDDED_JSON__") {
+      if (embeddedRaw && embeddedRaw !== EMBED_PLACEHOLDER) {
         try { staticReport = JSON.parse(embeddedRaw); } catch (e) {}
       }
-      var isStaticFile = window.location.protocol === "file:" || (!!staticReport && !window.__LOCIRA_LIVE_SERVER__);
+      var currentReport = staticReport;
+      var lastRenderedKey = "";
+      var configSynced = false;
+      var backendConnected = !!window.__LOCIRA_LIVE_SERVER__;
+
+      function getApiOrigin() {
+        if (window.__LOCIRA_LIVE_SERVER__) return "";
+        var el = $("cfgServerUrl");
+        var v = el ? (el.value || "").trim().replace(/\/+$/, "") : "";
+        return v || "http://127.0.0.1:8788";
+      }
+      function apiUrl(path) { return getApiOrigin() + path; }
+      function setProgress(msg, pct, kind) {
+        var pt = $("progressText");
+        pt.textContent = msg || "";
+        pt.className = "progress-text" + (kind ? (" " + kind) : "");
+        if (pct != null) {
+          $("progressFill").style.width = Math.max(0, Math.min(100, Math.round(pct))) + "%";
+        }
+      }
+      function downloadBlob(filename, content, mime) {
+        var blob = new Blob([content], { type: mime });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () {
+          if (a.parentNode) a.parentNode.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 1000);
+      }
+      function updateBanner() {
+        var banner = $("serverBanner");
+        if (!banner) return;
+        banner.classList.toggle("hidden", backendConnected);
+      }
 
       // Tooltips
       (function initTips() {
@@ -452,6 +518,7 @@
 
       function renderReport(report) {
         if (!report) return;
+        currentReport = report;
         $("modeBadge").textContent = (report.mode || "").toUpperCase() + " · " + (report.model || "");
         $("verdictBadge").className = "badge " + (report.overall_passed ? "ok" : "warn");
         $("verdictBadge").textContent = report.overall_passed ? "ALL 4 PILLARS VERIFIED ✓" : "PARTIAL / INSPECT RESULTS";
@@ -510,7 +577,7 @@
         // Per-task table
         var tb = $("taskTableBody");
         tb.innerHTML = "";
-        (report.task_rows || []).forEach(function (row, idx) {
+        (report.task_rows || []).forEach(function (row) {
           var tr = document.createElement("tr");
           tr.className = "task-row";
           tr.innerHTML =
@@ -541,12 +608,10 @@
         });
       }
 
-      if (staticReport) renderReport(staticReport);
-
-      if (window.location.protocol === "file:") {
-        $("controlsSection").classList.add("hidden");
-        $("subtitle").textContent += " (Standalone Offline HTML Report)";
-        return;
+      if (staticReport) {
+        renderReport(staticReport);
+        lastRenderedKey = "static:" + (staticReport.mode || "") + ":" + (staticReport.model || "");
+        setProgress("Loaded embedded benchmark report.", 100, "ok");
       }
 
       function syncModeFields() {
@@ -564,8 +629,8 @@
       };
 
       $("btnFetchModels").onclick = function () {
-        $("progressText").textContent = "Querying provider for available models…";
-        fetch("/api/models", {
+        setProgress("Querying provider for available models…", null, null);
+        fetch(apiUrl("/api/models"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -573,38 +638,108 @@
             api_base: $("cfgApiBase").value.trim(),
             api_key: $("cfgApiKey").value.trim()
           })
-        }).then(function (r) { return r.json(); }).then(function (res) {
+        }).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status + " from " + apiUrl("/api/models"));
+          return r.json();
+        }).then(function (res) {
           var dl = $("modelChoices"); dl.innerHTML = "";
           (res.models || []).forEach(function (m) {
             var opt = document.createElement("option"); opt.value = m; dl.appendChild(opt);
           });
           if ((res.models || []).length && !$("cfgModel").value.trim()) $("cfgModel").value = res.models[0];
-          $("progressText").textContent = res.ok
-            ? ("Fetched " + (res.models || []).length + " live models.")
-            : ("Curated fallback loaded (" + (res.error || "unreachable") + ")");
-        }).catch(function (e) { $("progressText").textContent = "Fetch failed: " + e; });
+          setProgress(
+            res.ok
+              ? ("Fetched " + (res.models || []).length + " live models.")
+              : ("Curated fallback loaded (" + (res.error || "unreachable") + ")"),
+            null,
+            res.ok ? "ok" : null
+          );
+        }).catch(function (e) {
+          backendConnected = false;
+          updateBanner();
+          setProgress("Fetch failed — cannot reach Lab server at " + getApiOrigin() + " (" + e.message + ").", null, "err");
+        });
       };
 
       var pollTimer = null;
-      function pollState() {
-        fetch("/api/state").then(function (r) { return r.json(); }).then(function (st) {
-          $("progressText").textContent = st.message || "Ready";
-          $("progressFill").style.width = Math.round((st.progress || 0) * 100) + "%";
+      function pollState(fromUserAction) {
+        fetch(apiUrl("/api/state")).then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        }).then(function (st) {
+          backendConnected = true;
+          updateBanner();
+
+          if (!configSynced && st.config) {
+            configSynced = true;
+            if (st.config.mode) $("cfgMode").value = st.config.mode;
+            if (st.config.provider) $("cfgProvider").value = st.config.provider;
+            if (st.config.model) $("cfgModel").value = st.config.model;
+            if (st.config.api_base) $("cfgApiBase").value = st.config.api_base;
+            if (st.config.trials) $("cfgTrials").value = st.config.trials;
+            if (st.config.ui_url) $("cfgUiUrl").value = st.config.ui_url;
+            syncModeFields();
+          }
+
           $("btnRunEval").disabled = !!st.running;
           $("btnRunEval").textContent = st.running ? "Running…" : "▶ Run Learning Test";
-          if (st.report) renderReport(st.report);
+
+          if (st.error) {
+            setProgress("Test failed: " + st.error, 0, "err");
+            $("verdictBadge").className = "badge fail";
+            $("verdictBadge").textContent = "RUN FAILED";
+          } else {
+            var msg = st.message || "Ready";
+            if (!st.running && st.run_id) {
+              msg += " (Run #" + st.run_id + (st.finished_at ? " · " + st.finished_at : "") + ")";
+            }
+            setProgress(msg, (st.progress || 0) * 100, (!st.running && st.report && !st.error) ? "ok" : null);
+          }
+
+          if (st.report) {
+            var rKey = (st.run_id || 0) + ":" + (st.finished_at || "") + ":" + (st.report.mode || "") + ":" + (st.report.model || "");
+            if (rKey !== lastRenderedKey) {
+              lastRenderedKey = rKey;
+              renderReport(st.report);
+            }
+          }
+
           if (st.running) {
             clearTimeout(pollTimer);
-            pollTimer = setTimeout(pollState, 350);
+            pollTimer = setTimeout(function () { pollState(false); }, 350);
           }
-        }).catch(function () {});
+        }).catch(function () {
+          backendConnected = false;
+          updateBanner();
+          $("btnRunEval").disabled = false;
+          $("btnRunEval").textContent = "▶ Run Learning Test";
+          if (!currentReport) {
+            $("modeBadge").textContent = "OFFLINE · NO SERVER";
+          }
+          if (fromUserAction) {
+            setProgress(
+              "Cannot reach Learning Lab backend at " + (getApiOrigin() || window.location.origin) + ". Start it with: ./scripts/start-learning-lab.sh",
+              0,
+              "err"
+            );
+            if (currentReport) {
+              $("verdictBadge").className = "badge " + (currentReport.overall_passed ? "ok" : "warn");
+              $("verdictBadge").textContent = currentReport.overall_passed ? "ALL 4 PILLARS VERIFIED ✓" : "PARTIAL / INSPECT RESULTS";
+            } else {
+              $("verdictBadge").className = "badge warn";
+              $("verdictBadge").textContent = "SERVER OFFLINE";
+            }
+          }
+        });
       }
 
       $("btnRunEval").onclick = function () {
         $("btnRunEval").disabled = true;
-        $("progressFill").style.width = "4%";
-        $("progressText").textContent = "Starting 4-Pillar Learning Test…";
-        fetch("/api/run", {
+        $("btnRunEval").textContent = "Starting…";
+        $("verdictBadge").className = "badge info";
+        $("verdictBadge").textContent = "Running…";
+        setProgress("Starting 4-Pillar Learning Test…", 4, null);
+        fetch(apiUrl("/api/run"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -613,28 +748,76 @@
             model: $("cfgModel").value.trim() || "qwen4",
             api_base: $("cfgApiBase").value.trim(),
             api_key: $("cfgApiKey").value.trim(),
-            ui_url: $("cfgUiUrl").value.trim() || null,
+            ui_url: $("cfgUiUrl").value.trim() || "",
             trials: Number($("cfgTrials").value) || 4
           })
-        }).then(function () { pollState(); }).catch(function (e) {
+        }).then(function (r) {
+          return r.text().then(function (txt) {
+            var data = {};
+            try { data = txt ? JSON.parse(txt) : {}; } catch (e) {}
+            if (!r.ok) {
+              var err = new Error(data.error || ("HTTP " + r.status + " from " + apiUrl("/api/run")));
+              err.httpStatus = r.status;
+              throw err;
+            }
+            return data;
+          });
+        }).then(function () {
+          pollState(true);
+        }).catch(function (e) {
           $("btnRunEval").disabled = false;
-          $("progressText").textContent = "Start error: " + e;
+          $("btnRunEval").textContent = "▶ Run Learning Test";
+          if (!e.httpStatus || e.httpStatus === 404 || e.httpStatus === 405) {
+            backendConnected = false;
+            updateBanner();
+            setProgress(
+              "Cannot start test — no Learning Lab backend at " + (getApiOrigin() || window.location.origin) + ". Run: ./scripts/start-learning-lab.sh",
+              0,
+              "err"
+            );
+          } else {
+            setProgress("Start error: " + e.message, 0, "err");
+          }
+          if (currentReport) {
+            $("verdictBadge").className = "badge " + (currentReport.overall_passed ? "ok" : "warn");
+            $("verdictBadge").textContent = currentReport.overall_passed ? "ALL 4 PILLARS VERIFIED ✓" : "PARTIAL / INSPECT RESULTS";
+          }
         });
       };
 
-      $("btnExportHtml").onclick = function () { window.location.href = "/api/report.html"; };
+      $("btnReconnect").onclick = function () {
+        setProgress("Connecting to Learning Lab server at " + getApiOrigin() + "…", null, null);
+        pollState(true);
+      };
+
+      $("btnExportHtml").onclick = function () {
+        if (backendConnected) {
+          window.location.href = apiUrl("/api/report.html");
+          return;
+        }
+        if (!currentReport) {
+          setProgress("No test report yet — run a test before exporting HTML.", null, "err");
+          return;
+        }
+        var clone = document.documentElement.cloneNode(true);
+        var ed = clone.querySelector("#embeddedData");
+        if (ed) ed.textContent = JSON.stringify(currentReport, null, 2).replace(/<\//g, "<\\/");
+        var htmlOut = "<!doctype html>\n" + clone.outerHTML;
+        downloadBlob("locira-learning-report.html", htmlOut, "text/html;charset=utf-8");
+        setProgress("Downloaded standalone HTML report.", null, "ok");
+      };
+
       $("btnExportJson").onclick = function () {
-        fetch("/api/state").then(function (r) { return r.json(); }).then(function (st) {
-          if (!st.report) return;
-          var blob = new Blob([JSON.stringify(st.report, null, 2)], { type: "application/json" });
-          var a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = "locira-learning-scorecard.json";
-          a.click();
-        });
+        if (!currentReport) {
+          setProgress("No test report yet — run a test before exporting JSON.", null, "err");
+          return;
+        }
+        downloadBlob("locira-learning-scorecard.json", JSON.stringify(currentReport, null, 2), "application/json");
+        setProgress("Downloaded JSON scorecard.", null, "ok");
       };
 
-      pollState();
+      updateBanner();
+      pollState(false);
     })();
   </script>
 </body>

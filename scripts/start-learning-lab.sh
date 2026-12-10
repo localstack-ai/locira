@@ -35,7 +35,7 @@ if [[ ! -x "$BIN_PATH" ]]; then
   (cd "$REPO_DIR" && cargo build --release --bin locira)
 fi
 
-CMD=(python3 "$REPO_DIR/tests/eval_small_model_learning.py" --serve --host "$HOST" --port "$PORT" --mode "$MODE" --bin "$BIN_PATH")
+CMD=(python3 -u "$REPO_DIR/tests/eval_small_model_learning.py" --serve --host "$HOST" --port "$PORT" --mode "$MODE" --bin "$BIN_PATH")
 if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
   CMD+=("${EXTRA_ARGS[@]}")
 fi
