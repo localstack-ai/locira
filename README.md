@@ -138,6 +138,7 @@ python3 tests/eval_small_model_learning.py --mode live \
 
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Complete walkthrough of Dual-Brain storage, Mastery Gate math, 3D Brain controls, MCP tools, and Switchyard evaluation.
 - **[Attention, SIM & Setup GUI Spec](./docs/SPEC_ATTENTION_SIM_SETUP.md)** — Specification for Ferro-style Attention pokes, 4-channel agent dispatch, Self-Improvement Memory (SIM), and Setup GUI.
+- **[SOTA v4.0 Master Spec (ONNX, Ambient, Benchmarks, Bi-Temporal, RSI)](./docs/SPEC_SOTA_V4.md)** — Full architecture for local quantized ONNX semantics, passive transcript capture, LoCoMo/LongMemEval benchmarks, bi-temporal belief revision, `.ctxpack` sharing, 3D demo recorder, and Bounded Continual RSI (`locira rsi`).
 - **[Engineering Specification (`SPEC.md`)](./SPEC.md)** — Full `v3.0-detailed` schema, CPU concurrency budgets, GLSL shaders, and Hosted API traits.
 
 | Crate | Purpose |
