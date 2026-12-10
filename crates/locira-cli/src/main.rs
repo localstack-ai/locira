@@ -122,6 +122,9 @@ enum Commands {
         host: String,
         #[arg(long, default_value_t = 8777)]
         port: u16,
+        /// Auto-create .locira/ when launched inside an uninitialized code project folder
+        #[arg(long)]
+        auto_init: bool,
     },
     /// Port memories, media, links, and settings from a running Ferro viewer API
     ImportFerro {
@@ -216,6 +219,40 @@ fn find_project_root(explicit: Option<&Path>) -> Option<PathBuf> {
         }
         cur = cur.parent()?;
     }
+}
+
+/// Walk upward from `cwd` looking for project root markers while stopping before `$HOME` or `/`.
+fn find_auto_project_root(cwd: &Path, user_home: &Path) -> Option<PathBuf> {
+    const MARKERS: [&str; 5] = [".git", "Cargo.toml", "package.json", "pyproject.toml", "go.mod"];
+    let canon_home = user_home
+        .canonicalize()
+        .unwrap_or_else(|_| user_home.to_path_buf());
+    let canon_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let mut cur = canon_cwd.as_path();
+    loop {
+        if cur == canon_home || cur.parent().is_none() {
+            return None;
+        }
+        if MARKERS.iter().any(|m| cur.join(m).exists()) {
+            return Some(cur.to_path_buf());
+        }
+        cur = cur.parent()?;
+    }
+}
+
+fn resolve_telemetry_url(locira_home: &Path, fallback: &str) -> String {
+    let rt_path = locira_home.join("ui-runtime.json");
+    if let Ok(raw) = std::fs::read_to_string(&rt_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(url) = val.get("telemetry_url").and_then(|u| u.as_str()) {
+                let t = url.trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+        }
+    }
+    fallback.to_string()
 }
 
 #[tokio::main]
@@ -324,7 +361,8 @@ async fn main() -> Result<()> {
                 vt.as_ref(),
                 None,
             )?;
-            let tel = HttpTelemetrySink::from_url(&store.config.read().runtime.ui_telemetry_url);
+            let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
+            let tel = HttpTelemetrySink::from_url(&tel_url);
             tel.emit(TelemetryEvent::MemoryCreated {
                 item_id: id,
                 brain_region: region,
@@ -352,7 +390,8 @@ async fn main() -> Result<()> {
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let infer = Arc::new(CpuInferenceProvider::new(&home));
             let cfg = store.config.read().clone();
-            let tel = Arc::new(HttpTelemetrySink::from_url(&cfg.runtime.ui_telemetry_url));
+            let tel_url = resolve_telemetry_url(&home, &cfg.runtime.ui_telemetry_url);
+            let tel = Arc::new(HttpTelemetrySink::from_url(&tel_url));
             let researcher = LeadResearcher::new(store, infer, cfg).with_telemetry(tel);
             let brief = researcher
                 .recall(&RecallRequest {
@@ -406,7 +445,9 @@ async fn main() -> Result<()> {
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let infer = Arc::new(CpuInferenceProvider::new(&home));
             let cfg = store.config.read().clone();
-            let researcher = LeadResearcher::new(store, infer, cfg);
+            let tel_url = resolve_telemetry_url(&home, &cfg.runtime.ui_telemetry_url);
+            let tel = Arc::new(HttpTelemetrySink::from_url(&tel_url));
+            let researcher = LeadResearcher::new(store, infer, cfg).with_telemetry(tel);
             let brief = researcher
                 .recall(&RecallRequest {
                     query,
@@ -633,9 +674,31 @@ async fn main() -> Result<()> {
             transport,
             host,
             port,
+            auto_init,
         } => {
-            let root = find_project_root(cli.project.as_deref());
-            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let mut root = find_project_root(cli.project.as_deref());
+            let store = if let Some(ref existing_root) = root {
+                Arc::new(DualBrainStore::open(&home, Some(existing_root.as_path()))?)
+            } else if auto_init {
+                let cwd = std::env::current_dir()?;
+                let user_home = std::env::var("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("/"));
+                if let Some(detected) = find_auto_project_root(&cwd, &user_home) {
+                    let pname = detected
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("project")
+                        .to_string();
+                    root = Some(detected.clone());
+                    Arc::new(DualBrainStore::init_project(&home, &detected, &pname, None)?)
+                } else {
+                    Arc::new(DualBrainStore::open(&home, None)?)
+                }
+            } else {
+                Arc::new(DualBrainStore::open(&home, root.as_deref())?)
+            };
+            let _ = &root;
             let infer = Arc::new(CpuInferenceProvider::new(&home));
             let cfg = store.config.read().clone();
             if transport == "http" {
@@ -657,8 +720,8 @@ async fn main() -> Result<()> {
                 )
                 .await?;
             } else {
-                let tel: Arc<dyn TelemetrySink> =
-                    Arc::new(HttpTelemetrySink::from_url(&cfg.runtime.ui_telemetry_url));
+                let tel_url = resolve_telemetry_url(&home, &cfg.runtime.ui_telemetry_url);
+                let tel: Arc<dyn TelemetrySink> = Arc::new(HttpTelemetrySink::from_url(&tel_url));
                 let researcher = Arc::new(
                     LeadResearcher::new(store.clone(), infer, cfg).with_telemetry(tel.clone()),
                 );
@@ -859,4 +922,52 @@ async fn run_cpu_benchmark(item_count: usize) -> Result<serde_json::Value> {
         "delta_saved_tokens": b2.token_budget.delta_saved_est,
         "delta_omitted_count": b2.delta_omitted_ids.len(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_project_root_detects_git_and_skips_home() {
+        let base = std::env::temp_dir().join(format!("locira_cli_root_{}", uuid::Uuid::now_v7()));
+        let fake_home = base.join("home");
+        let repo = fake_home.join("Projects").join("my_app");
+        let nested = repo.join("src").join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // Put a marker in fake_home too, ensuring we still stop BEFORE fake_home!
+        std::fs::create_dir_all(fake_home.join(".git")).unwrap();
+
+        let detected = find_auto_project_root(&nested, &fake_home);
+        assert_eq!(detected.as_deref(), Some(repo.canonicalize().unwrap().as_path()));
+
+        // Outside any project repo inside fake_home -> None (falls back to Permanent Brain)
+        let loose_dir = fake_home.join("Documents");
+        std::fs::create_dir_all(&loose_dir).unwrap();
+        assert_eq!(find_auto_project_root(&loose_dir, &fake_home), None);
+        assert_eq!(find_auto_project_root(&fake_home, &fake_home), None);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_telemetry_url_reads_ui_runtime_json() {
+        let base = std::env::temp_dir().join(format!("locira_cli_rt_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&base).unwrap();
+        assert_eq!(
+            resolve_telemetry_url(&base, "http://127.0.0.1:8777/v1/telemetry/event"),
+            "http://127.0.0.1:8777/v1/telemetry/event"
+        );
+        std::fs::write(
+            base.join("ui-runtime.json"),
+            r#"{"url":"http://127.0.0.1:8781","port":8781,"telemetry_url":"http://127.0.0.1:8781/v1/telemetry/event","pid":12345}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_telemetry_url(&base, "http://127.0.0.1:8777/v1/telemetry/event"),
+            "http://127.0.0.1:8781/v1/telemetry/event"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -93,33 +93,37 @@ locira recall "modifying frontend adapters" --json
 locira ui
 ```
 
-### 3. Connect to AI Coding Agents (MCP)
-Add Locira to Claude Code, Cursor, Windsurf, or Antigravity via stdio MCP:
-
-```json
-{
-  "mcpServers": {
-    "locira": {
-      "command": "/home/ai/Projects/Context engine/target/release/locira",
-      "args": ["mcp", "--transport", "stdio"]
-    }
-  }
-}
-```
-
-### 4. Evaluate Small Models on Switchyard
-Test whether Locira makes a small model (e.g., `qwen2.5:3b`, `llama3.2:3b`) improve over trials `1 -> 4` using the built-in Switchyard evaluation harness:
+### 3. One-Command Setup, Always-On Viewer & Auto-Install Into Agents
+Run the guided setup wizard or pick the individual scripts:
 
 ```bash
-# Local zero-network harness verification
-python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
+# Interactive setup wizard (autostart viewer + choose agents + start UI & Lab)
+./scripts/setup-locira.sh
 
-# Live small model on Switchyard / Ollama / vLLM
-python3 tests/switchyard_eval.py --mode live \
-  --api-base http://127.0.0.1:11434/v1 \
-  --model qwen2.5:3b \
-  --bin ./target/release/locira \
-  --ui-url http://127.0.0.1:8777
+# Or install into AI agents directly (10 supported: Claude Code/Desktop, Cursor,
+# Windsurf, Codex CLI, Gemini CLI, Antigravity, OpenCode, VS Code, Hermes)
+./scripts/install-agents.sh --list
+./scripts/install-agents.sh --detected
+./scripts/install-agents.sh --agents claude-code,cursor,codex,antigravity
+
+# Always-on background 3D Brain Viewer (auto-scans ports 8777..8797, writes ~/.locira/ui-runtime.json)
+./scripts/install-autostart.sh --enable
+./scripts/start-locira.sh --background --with-lab   # Also starts HTML Learning Lab (:8788..8808)
+```
+
+Each installed agent launches `locira mcp --auto-init`: inside any code project (`.git`, `Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`), Locira automatically creates/uses `<project>/.locira/` for project memory while sharing `~/.locira/permanent/` across everything; outside any project folder, it saves safely to Permanent Memory only.
+
+### 4. Evaluate Small Models on Switchyard
+Test whether Locira makes a small model (e.g., `qwen4`, `qwen2.5:3b`) learn across 4 pillars (learning curve + paraphrase generalization, zero-shot cross-project transfer, bad-habit Amygdala quarantine, sleep consolidation):
+
+```bash
+# Launch interactive HTML Learning Lab web dashboard (http://127.0.0.1:8788)
+./scripts/start-learning-lab.sh
+
+# Or run live against Switchyard (qwen4) & export standalone HTML report
+python3 tests/eval_small_model_learning.py --mode live \
+  --provider switchyard --api-base http://127.0.0.1:8899/v1 --model qwen4 \
+  --html-out tests/learning_report.html
 ```
 
 ---

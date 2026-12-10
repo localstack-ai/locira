@@ -77,6 +77,7 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
+    let locira_home = state.store.locira_home.clone();
     let app = build_router(state);
     let mut listener = None;
     let mut last_err = None;
@@ -103,6 +104,21 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         }
     };
     let actual_addr = listener.local_addr()?;
+    let runtime_info = json!({
+        "url": format!("http://{actual_addr}"),
+        "port": actual_addr.port(),
+        "telemetry_url": format!("http://{actual_addr}/v1/telemetry/event"),
+        "pid": std::process::id(),
+    });
+    if let Ok(()) = std::fs::create_dir_all(&locira_home) {
+        let tmp_rt = locira_home.join("ui-runtime.json.tmp");
+        let rt_path = locira_home.join("ui-runtime.json");
+        if let Ok(raw) = serde_json::to_string_pretty(&runtime_info) {
+            if std::fs::write(&tmp_rt, raw).is_ok() {
+                let _ = std::fs::rename(&tmp_rt, &rt_path);
+            }
+        }
+    }
     println!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     tracing::info!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     axum::serve(listener, app).await?;

@@ -134,7 +134,21 @@ API keys support `env:VAR_NAME` indirection and are never echoed in plaintext by
 
 ## 7. Universal MCP & CLI Reference
 
-### Connecting via MCP (`locira mcp`)
+### Connecting via MCP (`locira mcp --auto-init`) & Agent Auto-Installer
+
+Use `scripts/install-agents.sh` (or `--list` / `--detected` / `--all` / `--agents ...`) to install Locira as the MCP memory provider across up to 10 standard AI tools:
+- `claude-code` (`~/.claude.json`), `claude-desktop` (`~/.config/Claude/claude_desktop_config.json`), `cursor` (`~/.cursor/mcp.json`), `windsurf` (`~/.codeium/windsurf/mcp_config.json`), `codex` (`~/.codex/config.toml`), `gemini-cli` (`~/.gemini/settings.json`), `antigravity` (`~/.gemini/antigravity/mcp_config.json`), `opencode` (`~/.config/opencode/opencode.json`), `vscode` (`~/.config/Code/User/mcp.json`), `hermes` (`~/.hermes/config.yaml`).
+
+When launched with `--auto-init`:
+- If `.locira/` already exists in the current directory (or parent), it opens that project brain + `~/.locira/permanent/`.
+- Otherwise, Locira walks up from `cwd` looking for `.git`, `Cargo.toml`, `package.json`, `pyproject.toml`, or `go.mod` (stopping strictly before `$HOME` or `/`). If found, it automatically initializes `<project>/.locira/`; if not inside a project, it safely uses Permanent Brain only.
+
+### Always-On Background Viewer & Start Scripts
+
+- `./scripts/install-autostart.sh --enable`: Installs `~/.config/systemd/user/locira-ui.service` + `~/.config/autostart/locira-ui.desktop` (zero `sudo`). On startup, `locira ui` scans ports `8777..=8797` for the first free port and writes its active URL & telemetry endpoint to `~/.locira/ui-runtime.json`, which CLI/MCP commands read automatically.
+- `./scripts/start-locira.sh --background --with-lab`: Starts both the 3D Living Brain UI and the HTML Learning Lab (`8788..=8808`). Use `--status` or `--stop` to check or stop cleanly.
+- `./scripts/setup-locira.sh`: Interactive one-command setup wizard.
+
 Locira exposes 10 tools (`^[A-Za-z0-9_-]{1,64}$`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
 - `locira_recall` — Query Permanent + Project brains and return a Research Brief.
 - `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`).
