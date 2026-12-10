@@ -48,6 +48,18 @@ struct FerroItemsPage {
     items: Vec<FerroItem>,
 }
 
+fn de_opt_ts<'de, D>(deserializer: D) -> std::result::Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val: Option<Value> = Option::deserialize(deserializer)?;
+    Ok(val.and_then(|v| match v {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => s.parse::<f64>().ok().map(|f| f as i64),
+        _ => None,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 struct FerroItem {
     id: i64,
@@ -63,21 +75,21 @@ struct FerroItem {
     topic_path: Option<String>,
     #[serde(default)]
     agent_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     ts: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     last_accessed: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     last_seen: Option<i64>,
     #[serde(default)]
     tier: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     pinned: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     ephemeral: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     event_time: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_ts")]
     expires_at: Option<i64>,
     #[serde(default)]
     decay: Option<f64>,
