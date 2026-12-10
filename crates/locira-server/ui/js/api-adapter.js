@@ -112,6 +112,24 @@
         .catch(function () { return null; });
     },
 
+    testSleepModel: function (base, overrides) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/sleep/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(overrides || {}),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    fetchSleepModels: function (base, overrides) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/sleep/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(overrides || {}),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
     reportOutcome: function (base, itemId, outcome) {
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/mcp", {

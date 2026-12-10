@@ -7,6 +7,8 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use locira_core::config::SleepSection;
+use locira_core::sleep_llm::{fetch_provider_models, test_sleep_model};
 use locira_core::types::{RecallDepth, RecallRequest, TelemetryEvent};
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
@@ -62,6 +64,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/viewer/media/{id}", get(viewer_media))
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/sleep", post(post_sleep))
+        .route("/v1/sleep/test", post(post_sleep_test))
+        .route("/v1/sleep/models", post(post_sleep_models))
         .route("/v1/recall", post(post_recall))
         .route("/v1/telemetry/event", post(post_telemetry_event))
         .route("/v1/recall/stream", get(ws_recall_stream))
@@ -264,10 +268,8 @@ async fn post_settings(
 }
 
 async fn post_sleep(State(st): State<AppState>) -> impl IntoResponse {
-    let store = st.store.clone();
-    let res = tokio::task::spawn_blocking(move || store.run_sleep_consolidation_with_trace()).await;
-    match res {
-        Ok(Ok((rep, nodes, edges))) => {
+    match st.store.run_sleep_consolidation_async().await {
+        Ok((rep, nodes, edges)) => {
             let sid = "sleep_wave".to_string();
             st.telemetry_sink
                 .emit(TelemetryEvent::RecallStart {
@@ -305,17 +307,70 @@ async fn post_sleep(State(st): State<AppState>) -> impl IntoResponse {
                 .await;
             Json(json!(rep)).into_response()
         }
-        Ok(Err(e)) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-            .into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize, Default)]
+struct SleepOverrideBody {
+    provider: Option<String>,
+    model: Option<String>,
+    api_base: Option<String>,
+    api_key: Option<String>,
+    timeout_secs: Option<u64>,
+}
+
+fn merge_sleep_override(base: &SleepSection, body: &SleepOverrideBody) -> SleepSection {
+    let mut eff = base.clone();
+    if let Some(ref p) = body.provider {
+        let norm = p.trim().to_ascii_lowercase();
+        if SleepSection::is_valid_provider(&norm) {
+            eff.provider = norm;
+        }
+    }
+    if let Some(ref m) = body.model {
+        let trimmed = m.trim();
+        if !trimmed.is_empty() {
+            eff.model = trimmed.to_string();
+        }
+    }
+    if let Some(ref b) = body.api_base {
+        eff.api_base = b.trim().to_string();
+    }
+    if let Some(ref k) = body.api_key {
+        let trimmed = k.trim();
+        if !trimmed.is_empty() {
+            eff.api_key = trimmed.to_string();
+        }
+    }
+    if let Some(t) = body.timeout_secs {
+        eff.timeout_secs = t.clamp(5, 300);
+    }
+    eff
+}
+
+async fn post_sleep_test(
+    State(st): State<AppState>,
+    Json(body): Json<SleepOverrideBody>,
+) -> impl IntoResponse {
+    let base_sleep = st.store.config.read().sleep.clone();
+    let eff = merge_sleep_override(&base_sleep, &body);
+    let res = test_sleep_model(&eff).await;
+    Json(json!(res))
+}
+
+async fn post_sleep_models(
+    State(st): State<AppState>,
+    Json(body): Json<SleepOverrideBody>,
+) -> impl IntoResponse {
+    let base_sleep = st.store.config.read().sleep.clone();
+    let eff = merge_sleep_override(&base_sleep, &body);
+    let res = fetch_provider_models(&eff).await;
+    Json(json!(res))
 }
 
 #[derive(Deserialize)]
@@ -475,6 +530,7 @@ mod tests {
         assert_eq!(rec_res.status(), StatusCode::OK);
 
         let sleep_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -486,6 +542,72 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sleep_res.status(), StatusCode::OK);
+
+        // Settings should store sleep.api_key securely without echoing raw key
+        let save_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"sleep.provider":"openai","sleep.model":"gpt-4o-mini","sleep.api_key":"sk-supersecret1234"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_res.status(), StatusCode::OK);
+        let save_bytes = axum::body::to_bytes(save_res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let save_str = std::str::from_utf8(&save_bytes).unwrap();
+        assert!(!save_str.contains("sk-supersecret1234"));
+        let save_json: Value = serde_json::from_str(save_str).unwrap();
+        assert_eq!(save_json["sleep.api_key_set"], json!(true));
+        assert_eq!(save_json["sleep.provider"], json!("openai"));
+
+        // GET /v1/settings also masks api_key and persists in global config.toml
+        let get_set_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/settings")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_set_res.status(), StatusCode::OK);
+        let get_set_bytes = axum::body::to_bytes(get_set_res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        assert!(!std::str::from_utf8(&get_set_bytes)
+            .unwrap()
+            .contains("sk-supersecret1234"));
+        let global_cfg = locira_core::LociraConfig::load_or_default(&home.join("config.toml")).unwrap();
+        assert_eq!(global_cfg.sleep.provider, "openai");
+        assert_eq!(global_cfg.sleep.model, "gpt-4o-mini");
+
+        // POST /v1/sleep/test works cleanly for cpu_default override
+        let test_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sleep/test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"provider":"cpu_default","model":"cpu_default"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(test_res.status(), StatusCode::OK);
+        let test_bytes = axum::body::to_bytes(test_res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let test_json: Value = serde_json::from_slice(&test_bytes).unwrap();
+        assert_eq!(test_json["ok"], json!(true));
 
         let _ = std::fs::remove_dir_all(&base);
     }

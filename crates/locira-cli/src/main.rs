@@ -560,20 +560,27 @@ async fn main() -> Result<()> {
         Commands::Sleep => {
             let root = find_project_root(cli.project.as_deref());
             let store = DualBrainStore::open(&home, root.as_deref())?;
-            let rep = store.run_sleep_consolidation()?;
+            let (rep, _, _) = store.run_sleep_consolidation_async().await?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
                 println!(
-                    "Sleep complete: reclassified={}, links_created={}, dupes={}, graduated={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    "Sleep complete ({}/{}): reclassified={}, links_created={}, dupes={}, graduated={}, llm_items={}, llm_lessons={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    rep.sleep_provider,
+                    rep.sleep_model,
                     rep.items_reclassified,
                     rep.links_created,
                     rep.duplicates_merged,
                     rep.lessons_graduated,
+                    rep.llm_items_processed,
+                    rep.llm_lessons_extracted,
                     rep.anchors_checked,
                     rep.anchors_changed,
                     rep.items_pruned
                 );
+                if let Some(ref w) = rep.sleep_warning {
+                    eprintln!("Warning: {w}");
+                }
             }
         }
         Commands::Rebuild => {

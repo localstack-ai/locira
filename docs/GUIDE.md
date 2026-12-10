@@ -115,7 +115,20 @@ Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..8797` if
 
 - **Anatomical 3D Brain:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes.
 - **Live Cross-Process Synaptic Firing:** Running `locira recall` or external `locira mcp` tools sends fire-and-forget telemetry to `http://127.0.0.1:8777/v1/telemetry/event`, broadcasting over `WS /v1/recall/stream` so you watch the 7 Interns fire pulses along white-matter tracts in real time.
-- **Live Tuner (`⚙ Tuner`):** Adjust all 7 Intern weights, `alpha_conv`, Mastery Gate thresholds (`min_successes`, `min_distinct_sessions`, `min_trust`, `quarantine_threshold`), trigger `Sleep Consolidation`, or switch between **Brain Atlas** and **Semantic 3D**.
+- **Live Tuner (`⚙ Tuner`):** Adjust all 7 Intern weights, `alpha_conv`, Mastery Gate thresholds (`min_successes`, `min_distinct_sessions`, `min_trust`, `quarantine_threshold`), configure the **Sleep Model** provider & API, trigger `Sleep Consolidation`, or switch between **Brain Atlas** and **Semantic 3D**.
+
+### Configuring the Sleep Consolidation Model
+
+Open **`⚙ Tuner` -> `// SLEEP MODEL & CONSOLIDATION`** (or edit `~/.locira/config.toml` under `[sleep]`):
+
+- **`switchyard` / `openai_compatible`:** Local OpenAI-compatible endpoints (Switchyard on `http://127.0.0.1:8899/v1` with e.g. `qwen4`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
+- **`openai`:** OpenAI (`https://api.openai.com/v1`, reads `sleep.api_key` or `OPENAI_API_KEY`).
+- **`anthropic`:** Anthropic Messages API (`https://api.anthropic.com`, reads `sleep.api_key` or `ANTHROPIC_API_KEY`).
+- **`gemini`:** Google Gemini API (`https://generativelanguage.googleapis.com`, reads `sleep.api_key` or `GEMINI_API_KEY` / `GOOGLE_API_KEY`).
+- **`openrouter`:** OpenRouter (`https://openrouter.ai/api/v1`, reads `sleep.api_key` or `OPENROUTER_API_KEY`).
+- **`cpu_default`:** Zero-network deterministic CPU consolidation (also used automatically as a graceful fallback if a remote LLM is unreachable).
+
+API keys support `env:VAR_NAME` indirection and are never echoed in plaintext by `GET /v1/settings`. Any procedural lessons extracted by the Sleep Model strictly enter through the Mastery Gate as `candidate` (`1/3`). Use **Fetch** to query live models, **Test Model** to verify latency, and **Save Sleep Model** to persist globally to `~/.locira/config.toml`.
 
 ---
 

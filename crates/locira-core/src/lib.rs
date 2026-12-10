@@ -4,6 +4,7 @@ pub mod region;
 pub mod researcher;
 pub mod router;
 pub mod scrubber;
+pub mod sleep_llm;
 pub mod telemetry;
 pub mod traits;
 pub mod types;

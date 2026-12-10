@@ -5,6 +5,15 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var SETTINGS_KEY = "locira-brain-settings";
+  var SLEEP_PRESETS = {
+    switchyard: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
+    openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen4", models: ["qwen4", "qwen2.5:7b", "llama3.2:3b"] },
+    openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", models: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano"] },
+    anthropic: { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest", models: ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"] },
+    gemini: { base: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash", models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"] },
+    openrouter: { base: "https://openrouter.ai/api/v1", model: "qwen/qwen-2.5-72b-instruct", models: ["qwen/qwen-2.5-72b-instruct", "openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"] },
+    cpu_default: { base: "", model: "cpu_default", models: ["cpu_default"] },
+  };
   var state = {
     brain: null,
     data: null,
@@ -203,6 +212,23 @@
     }
   }
 
+  function setSleepDatalist(models) {
+    var dl = $("sleepModelOptions");
+    if (!dl) return;
+    dl.innerHTML = "";
+    (models || []).forEach(function (m) {
+      var opt = document.createElement("option");
+      opt.value = m;
+      dl.appendChild(opt);
+    });
+  }
+
+  function updateSleepProviderVisibility(provider) {
+    var box = $("sleepLlmFields");
+    if (!box) return;
+    box.classList.toggle("hidden", provider === "cpu_default");
+  }
+
   function syncSettingsUI(baseUrl) {
     $("setAutoRotate").checked = !!state.settings.autoRotate;
     $("setRotateSpeed").value = state.settings.rotateSpeed;
@@ -236,6 +262,27 @@
       if (s["mastery.min_trust"] != null) $("setMinTrust").value = s["mastery.min_trust"];
       if (s["mastery.quarantine_threshold"] != null) $("setQuarThresh").value = s["mastery.quarantine_threshold"];
       if (s["recall.default_token_budget"] != null) $("setTokenBudget").value = s["recall.default_token_budget"];
+
+      var prov = s["sleep.provider"] || "cpu_default";
+      if ($("setSleepProvider")) $("setSleepProvider").value = prov;
+      updateSleepProviderVisibility(prov);
+      var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchyard;
+      setSleepDatalist(preset.models);
+      if ($("setSleepModel") && s["sleep.model"] != null) $("setSleepModel").value = s["sleep.model"];
+      if ($("setSleepApiBase")) $("setSleepApiBase").value = s["sleep.api_base"] != null ? s["sleep.api_base"] : preset.base;
+      if ($("setSleepApiKey")) $("setSleepApiKey").value = "";
+      if ($("setSleepMaxItems") && s["sleep.max_items_per_run"] != null) $("setSleepMaxItems").value = s["sleep.max_items_per_run"];
+      if ($("sleepKeyHint")) {
+        if (s["sleep.api_key_set"]) {
+          $("sleepKeyHint").textContent = s["sleep.api_key_hint"]
+            ? ("Key saved \u2713 (" + s["sleep.api_key_hint"] + ")")
+            : "Key saved \u2713";
+        } else {
+          $("sleepKeyHint").textContent = (prov === "switchyard" || prov === "openai_compatible")
+            ? "Optional for local endpoints (or set env:VAR)."
+            : "Required for cloud APIs (enter key or env:OPENAI_API_KEY / etc).";
+        }
+      }
     });
   }
 
@@ -363,6 +410,132 @@
       $(pair[0]).onchange = function (e) { var p = {}; p[pair[1]] = Number(e.target.value); patchStore(p); };
     });
 
+    function buildSleepPatch() {
+      var prov = $("setSleepProvider") ? $("setSleepProvider").value : "cpu_default";
+      var modelVal = $("setSleepModel") ? $("setSleepModel").value.trim() : "";
+      if (prov === "cpu_default" && !modelVal) modelVal = "cpu_default";
+      var patch = {
+        "sleep.provider": prov,
+        "sleep.model": modelVal,
+        "sleep.api_base": $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "",
+      };
+      var maxItems = $("setSleepMaxItems") ? Number($("setSleepMaxItems").value) : 24;
+      if (maxItems > 0) patch["sleep.max_items_per_run"] = maxItems;
+      var typedKey = $("setSleepApiKey") ? $("setSleepApiKey").value.trim() : "";
+      if (typedKey) patch["sleep.api_key"] = typedKey;
+      return patch;
+    }
+
+    function getSleepOverride() {
+      var ov = {
+        provider: $("setSleepProvider") ? $("setSleepProvider").value : "cpu_default",
+        model: $("setSleepModel") ? $("setSleepModel").value.trim() : "",
+        api_base: $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "",
+      };
+      var typedKey = $("setSleepApiKey") ? $("setSleepApiKey").value.trim() : "";
+      if (typedKey) ov.api_key = typedKey;
+      return ov;
+    }
+
+    if ($("setSleepProvider")) {
+      $("setSleepProvider").onchange = function (e) {
+        var prov = e.target.value;
+        var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchyard;
+        updateSleepProviderVisibility(prov);
+        setSleepDatalist(preset.models);
+
+        var curBase = $("setSleepApiBase").value.trim();
+        var isPresetBase = Object.keys(SLEEP_PRESETS).some(function (k) { return SLEEP_PRESETS[k].base === curBase; });
+        if (!curBase || isPresetBase) $("setSleepApiBase").value = preset.base;
+
+        var curModel = $("setSleepModel").value.trim();
+        var isPresetModel = !curModel || curModel === "cpu_default" || Object.keys(SLEEP_PRESETS).some(function (k) { return SLEEP_PRESETS[k].model === curModel; });
+        if (isPresetModel) $("setSleepModel").value = preset.model;
+        if ($("setSleepModel")) $("setSleepModel").placeholder = preset.model;
+      };
+    }
+
+    if ($("btnSaveSleepModel")) {
+      $("btnSaveSleepModel").onclick = function () {
+        if (!state.data || !state.data.baseUrl) {
+          if ($("sleepStatus")) $("sleepStatus").textContent = "Demo mode — start live server to save.";
+          return;
+        }
+        var patch = buildSleepPatch();
+        if ($("sleepStatus")) $("sleepStatus").textContent = "Saving sleep model…";
+        FG.api.saveSettings(state.data.baseUrl, patch).then(function (res) {
+          if (!res) {
+            if ($("sleepStatus")) $("sleepStatus").textContent = "Save error.";
+            return;
+          }
+          if ($("sleepStatus")) $("sleepStatus").textContent = "Saved: " + (res["sleep.provider"] || "") + " / " + (res["sleep.model"] || "");
+          syncSettingsUI(state.data.baseUrl);
+        });
+      };
+    }
+
+    if ($("btnClearSleepKey")) {
+      $("btnClearSleepKey").onclick = function () {
+        if ($("setSleepApiKey")) $("setSleepApiKey").value = "";
+        if (!state.data || !state.data.baseUrl) return;
+        FG.api.saveSettings(state.data.baseUrl, { "sleep.api_key": "" }).then(function () {
+          if ($("sleepStatus")) $("sleepStatus").textContent = "Cleared saved API key.";
+          syncSettingsUI(state.data.baseUrl);
+        });
+      };
+    }
+
+    if ($("btnFetchSleepModels")) {
+      $("btnFetchSleepModels").onclick = function () {
+        var box = $("sleepStatus");
+        if (!state.data || !state.data.baseUrl) {
+          if (box) box.textContent = "Demo mode — start live server to fetch models.";
+          return;
+        }
+        if (box) box.textContent = "Fetching models from provider…";
+        FG.api.fetchSleepModels(state.data.baseUrl, getSleepOverride()).then(function (r) {
+          if (!r) {
+            if (box) box.textContent = "Failed to query /v1/sleep/models.";
+            return;
+          }
+          setSleepDatalist(r.models || []);
+          if ((r.models || []).length && $("setSleepModel") && !$("setSleepModel").value.trim()) {
+            $("setSleepModel").value = r.models[0];
+          }
+          if (box) {
+            box.textContent = r.ok
+              ? ("Fetched " + (r.models || []).length + " models (" + r.source + ")")
+              : ("Using curated presets (" + (r.error || "endpoint unreachable") + ")");
+          }
+        });
+      };
+    }
+
+    if ($("btnTestSleepModel")) {
+      $("btnTestSleepModel").onclick = function () {
+        var box = $("sleepStatus");
+        var btn = $("btnTestSleepModel");
+        if (!state.data || !state.data.baseUrl) {
+          if (box) box.textContent = "Demo mode — start live server to test.";
+          return;
+        }
+        btn.disabled = true;
+        if (box) box.textContent = "Testing sleep model connection…";
+        FG.api.testSleepModel(state.data.baseUrl, getSleepOverride()).then(function (r) {
+          btn.disabled = false;
+          if (!r) {
+            if (box) box.textContent = "Connection test failed.";
+            return;
+          }
+          if (r.ok) {
+            if (box) box.textContent = "Connected \u2713 (" + r.provider + "/" + r.model + " in " + Math.round(r.latency_ms) + "ms): " + (r.sample || "OK");
+          } else {
+            if (box) box.textContent = "Test failed (" + r.provider + "/" + r.model + "): " + (r.error || "unreachable");
+          }
+        });
+      };
+    }
+
     $("btnRunSleep").onclick = function () {
       var btn = $("btnRunSleep");
       var sleepBox = $("sleepStatus");
@@ -386,11 +559,15 @@
           $("firingStatus").textContent = "Brain Idle";
           return;
         }
-        var summary = "Done: " + (r.items_reclassified || 0) + " sorted into lobes · +" +
+        var modelTag = r.sleep_provider ? (" (" + r.sleep_provider + "/" + (r.sleep_model || "") + ")") : "";
+        var summary = "Done" + modelTag + ": " +
+          (r.items_reclassified || 0) + " sorted · +" +
           (r.links_created || 0) + " links · " +
+          (r.llm_items_processed || 0) + " LLM · +" +
+          (r.llm_lessons_extracted || 0) + " lessons · " +
           (r.duplicates_merged || 0) + " dupes · " +
-          (r.lessons_graduated || 0) + " graduated · " +
-          (r.items_pruned || 0) + " pruned";
+          (r.lessons_graduated || 0) + " grad";
+        if (r.sleep_warning) summary += " · Warning: " + r.sleep_warning;
         if (sleepBox) sleepBox.textContent = summary;
         $("storeSetStatus").textContent = summary;
         $("firingStatus").textContent = "Sleep Replay…";

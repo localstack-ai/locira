@@ -11,6 +11,7 @@ use locira_core::config::LociraConfig;
 use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
 use locira_core::region::{assign_brain_region, classify_content_kind_and_region};
 use locira_core::scrubber::scrub_secrets;
+use locira_core::sleep_llm::{consolidate_batch, SleepItemInput};
 use locira_core::traits::StorageBackend;
 use locira_core::types::{
     BrainRegion, CandidateHit, CompressionLevel, EdgeRel, EvidenceRequest, FileAnchor, Freshness,
@@ -108,6 +109,7 @@ pub struct ViewerStatsDto {
 }
 
 pub struct DualBrainStore {
+    pub locira_home: PathBuf,
     pub permanent_dir: PathBuf,
     pub permanent_db: Arc<SqliteDb>,
     pub project_dir: Option<PathBuf>,
@@ -139,7 +141,8 @@ impl DualBrainStore {
             None,
         )?);
 
-        let mut cfg = LociraConfig::load_or_default(&locira_home.join("config.toml"))?;
+        let global_cfg = LociraConfig::load_or_default(&locira_home.join("config.toml"))?;
+        let mut cfg = global_cfg.clone();
         let mut proj_dir_opt = None;
         let mut proj_db_opt = None;
         let mut proj_uid_opt = None;
@@ -155,6 +158,12 @@ impl DualBrainStore {
                 };
                 cfg = p_cfg;
                 cfg.project.uid = uid.clone();
+                if cfg.sleep.provider == "cpu_default"
+                    && cfg.sleep.model == "cpu_default"
+                    && global_cfg.sleep.is_llm_enabled()
+                {
+                    cfg.sleep = global_cfg.sleep.clone();
+                }
 
                 let p_db = Arc::new(SqliteDb::open(
                     &dot.join("memory.db"),
@@ -168,6 +177,7 @@ impl DualBrainStore {
         }
 
         let store = Self {
+            locira_home: locira_home.to_path_buf(),
             permanent_dir: perm_dir,
             permanent_db: perm_db,
             project_dir: proj_dir_opt,
@@ -1124,6 +1134,11 @@ impl DualBrainStore {
             anchors_changed: 0,
             items_pruned: 0,
             proposed_weights: None,
+            llm_items_processed: 0,
+            llm_lessons_extracted: 0,
+            sleep_provider: cfg.sleep.provider.clone(),
+            sleep_model: cfg.sleep.model.clone(),
+            sleep_warning: None,
         };
         let mut replay_nodes: Vec<i64> = Vec::new();
         let mut replay_edges: Vec<(i64, i64)> = Vec::new();
@@ -1389,6 +1404,361 @@ impl DualBrainStore {
                     if next_stage == LessonStage::Graduated && !quar {
                         self.promote_project_lesson_to_permanent(it.id)?;
                         report.lessons_graduated += 1;
+                    }
+                }
+            }
+        }
+
+        Ok((report, replay_nodes, replay_edges))
+    }
+
+    pub async fn run_sleep_consolidation_async(
+        &self,
+    ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
+        let (mut report, mut replay_nodes, mut replay_edges) =
+            self.run_sleep_consolidation_with_trace()?;
+        let cfg = self.config.read().clone();
+        report.sleep_provider = cfg.sleep.provider.clone();
+        report.sleep_model = cfg.sleep.model.clone();
+
+        if !cfg.sleep.is_llm_enabled() {
+            return Ok((report, replay_nodes, replay_edges));
+        }
+
+        let mut remaining_budget = cfg.sleep.max_items_per_run.clamp(1, 200);
+        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
+            vec![StoreTarget::Project, StoreTarget::Permanent]
+        } else {
+            vec![StoreTarget::Permanent]
+        };
+
+        #[derive(Clone)]
+        struct CandidateRow {
+            target: StoreTarget,
+            id: i64,
+            kind: String,
+            modality: String,
+            region: String,
+            title: String,
+            content: String,
+            metadata_json: String,
+            quarantined: bool,
+            lesson_stage: Option<String>,
+        }
+
+        let mut known_lesson_titles: HashSet<String> = HashSet::new();
+        let mut target_batches: Vec<Vec<CandidateRow>> = Vec::new();
+
+        for target in &targets {
+            if remaining_budget == 0 {
+                break;
+            }
+            let db = self.target_db(*target)?;
+            let model_name = cfg.sleep.model.clone();
+            let (mut rows_for_target, lesson_titles) = db.read(|conn| {
+                let mut l_stmt = conn.prepare(
+                    "SELECT LOWER(i.title) FROM lessons l JOIN items i ON i.id = l.item_id WHERE i.deleted_at IS NULL",
+                )?;
+                let l_titles: Vec<String> = l_stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+
+                let mut stmt = conn.prepare(
+                    "SELECT i.id, i.kind, i.modality, i.brain_region, i.title, i.content,
+                            COALESCE(i.metadata_json, '{}'), i.quarantined, l.stage
+                     FROM items i
+                     LEFT JOIN lessons l ON l.item_id = i.id
+                     WHERE i.deleted_at IS NULL
+                       AND i.sensitivity != 'secret'
+                     ORDER BY i.pinned DESC, i.updated_at DESC
+                     LIMIT 200",
+                )?;
+                let all_rows: Vec<CandidateRow> = stmt
+                    .query_map([], |r| {
+                        Ok(CandidateRow {
+                            target: *target,
+                            id: r.get(0)?,
+                            kind: r.get(1)?,
+                            modality: r.get(2)?,
+                            region: r.get(3)?,
+                            title: r.get(4)?,
+                            content: r.get(5)?,
+                            metadata_json: r.get(6)?,
+                            quarantined: r.get::<_, i64>(7)? != 0,
+                            lesson_stage: r.get(8)?,
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok((all_rows, l_titles))
+            })?;
+            known_lesson_titles.extend(lesson_titles);
+
+            // Prioritize memories not yet consolidated by the currently configured sleep model.
+            let mut chosen: Vec<CandidateRow> = rows_for_target
+                .iter()
+                .filter(|row| {
+                    let meta: Value =
+                        serde_json::from_str(&row.metadata_json).unwrap_or_else(|_| Value::Null);
+                    meta.get("sleep_llm_model").and_then(|v| v.as_str()) != Some(model_name.as_str())
+                })
+                .cloned()
+                .collect();
+
+            if chosen.is_empty() {
+                rows_for_target.truncate(8.min(remaining_budget));
+                chosen = rows_for_target;
+            } else {
+                chosen.truncate(remaining_budget);
+            }
+            remaining_budget = remaining_budget.saturating_sub(chosen.len());
+            for chunk in chosen.chunks(8) {
+                target_batches.push(chunk.to_vec());
+            }
+        }
+
+        if target_batches.is_empty() {
+            return Ok((report, replay_nodes, replay_edges));
+        }
+
+        let now = Utc::now().timestamp();
+        for chunk in &target_batches {
+            let inputs: Vec<SleepItemInput> = chunk
+                .iter()
+                .map(|r| SleepItemInput {
+                    id: r.id,
+                    store: match r.target {
+                        StoreTarget::Permanent => "permanent".into(),
+                        StoreTarget::Project => "project".into(),
+                    },
+                    kind: r.kind.clone(),
+                    brain_region: r.region.clone(),
+                    title: r.title.clone(),
+                    content: r.content.chars().take(1200).collect(),
+                })
+                .collect();
+
+            let batch_out = match consolidate_batch(&cfg.sleep, &inputs).await {
+                Ok(out) => out,
+                Err(e) => {
+                    report.sleep_warning = Some(format!(
+                        "Sleep LLM ({}/{}) fallback to CPU: {e}",
+                        cfg.sleep.provider, cfg.sleep.model
+                    ));
+                    break;
+                }
+            };
+
+            let mut by_id: HashMap<i64, &CandidateRow> = HashMap::new();
+            for row in chunk {
+                by_id.insert(row.id, row);
+            }
+
+            report.llm_items_processed += chunk.len();
+
+            // Apply per-item refinements
+            for dec in &batch_out.items {
+                let Some(orig) = by_id.get(&dec.id).copied() else {
+                    continue;
+                };
+                let db = self.target_db(orig.target)?;
+                let modality = Modality::from_str(&orig.modality).unwrap_or(Modality::Text);
+                let orig_kind = ItemKind::from_str(&orig.kind).unwrap_or(ItemKind::Fact);
+                let next_kind = dec
+                    .kind
+                    .as_deref()
+                    .and_then(ItemKind::from_str)
+                    .unwrap_or(orig_kind);
+
+                let stage = orig
+                    .lesson_stage
+                    .as_deref()
+                    .and_then(LessonStage::from_str);
+                let mut next_region = dec
+                    .brain_region
+                    .as_deref()
+                    .and_then(BrainRegion::from_str)
+                    .unwrap_or_else(|| {
+                        BrainRegion::from_str(&orig.region).unwrap_or(BrainRegion::Hippocampus)
+                    });
+
+                // Preserve neuroanatomical invariants
+                if orig.quarantined {
+                    next_region = BrainRegion::Amygdala;
+                } else if matches!(modality, Modality::Image | Modality::Video) {
+                    next_region = BrainRegion::Occipital;
+                } else if stage == Some(LessonStage::Graduated) {
+                    next_region = BrainRegion::BasalGanglia;
+                }
+
+                let changed_region_or_kind =
+                    next_region.as_str() != orig.region || next_kind != orig_kind;
+
+                let mut meta_val: Value = serde_json::from_str(&orig.metadata_json)
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = meta_val.as_object_mut() {
+                    obj.insert("sleep_llm_model".into(), serde_json::json!(cfg.sleep.model));
+                    obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
+                }
+                let next_meta = meta_val.to_string();
+
+                let clean_l0 = dec
+                    .summary_l0
+                    .as_deref()
+                    .map(|s| scrub_secrets(s.trim()))
+                    .filter(|s| !s.is_empty());
+                let clean_l1 = dec
+                    .summary_l1
+                    .as_deref()
+                    .map(|s| scrub_secrets(s.trim()))
+                    .filter(|s| !s.is_empty());
+                let clean_topic = dec
+                    .topic_path
+                    .as_deref()
+                    .map(|s| s.trim().trim_matches('/').to_string())
+                    .filter(|s| !s.is_empty());
+
+                db.write(|conn| {
+                    let tx = conn.transaction()?;
+                    let topic_id = if let Some(ref tp) = clean_topic {
+                        Some(ensure_topic_tx(&tx, tp, "sleep_llm", now)?)
+                    } else {
+                        None
+                    };
+                    tx.execute(
+                        "UPDATE items
+                         SET kind = ?1,
+                             brain_region = ?2,
+                             summary_l0 = COALESCE(?3, summary_l0),
+                             summary_l1 = COALESCE(?4, summary_l1),
+                             topic_id = COALESCE(?5, topic_id),
+                             metadata_json = ?6,
+                             updated_at = ?7
+                         WHERE id = ?8",
+                        params![
+                            next_kind.as_str(),
+                            next_region.as_str(),
+                            clean_l0,
+                            clean_l1,
+                            topic_id,
+                            next_meta,
+                            now,
+                            orig.id
+                        ],
+                    )?;
+                    if let Some(ref l1) = clean_l1 {
+                        tx.execute(
+                            "UPDATE items_fts SET summary_l1 = ?1 WHERE rowid = ?2",
+                            params![l1, orig.id],
+                        )?;
+                    }
+                    tx.commit()?;
+                    Ok(())
+                })?;
+
+                if changed_region_or_kind {
+                    report.items_reclassified += 1;
+                }
+                if replay_nodes.len() < 80 && !replay_nodes.contains(&orig.id) {
+                    replay_nodes.push(orig.id);
+                }
+            }
+
+            // Stamp metadata on items in the chunk even if the model returned partial item list
+            for row in chunk {
+                if !batch_out.items.iter().any(|d| d.id == row.id) {
+                    let db = self.target_db(row.target)?;
+                    let mut meta_val: Value = serde_json::from_str(&row.metadata_json)
+                        .unwrap_or_else(|_| serde_json::json!({}));
+                    if let Some(obj) = meta_val.as_object_mut() {
+                        obj.insert("sleep_llm_model".into(), serde_json::json!(cfg.sleep.model));
+                        obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
+                    }
+                    let next_meta = meta_val.to_string();
+                    db.write(|conn| {
+                        conn.execute(
+                            "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
+                            params![next_meta, row.id],
+                        )?;
+                        Ok(())
+                    })?;
+                }
+            }
+
+            // Apply intra-batch associative edges (within same store)
+            for edge in &batch_out.edges {
+                if edge.src_id == edge.dst_id {
+                    continue;
+                }
+                let (Some(src_row), Some(dst_row)) =
+                    (by_id.get(&edge.src_id), by_id.get(&edge.dst_id))
+                else {
+                    continue;
+                };
+                if src_row.target != dst_row.target {
+                    continue;
+                }
+                let Some(rel) = EdgeRel::from_str(&edge.rel) else {
+                    continue;
+                };
+                let db = self.target_db(src_row.target)?;
+                let w = edge.weight.unwrap_or(0.8).clamp(0.1, 1.0);
+                let inserted = db.write(|conn| {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                         VALUES (?1, ?2, ?3, ?4, 'sleep_llm', ?5)",
+                        params![edge.src_id, edge.dst_id, rel.as_str(), w, now],
+                    )
+                    .map_err(Into::into)
+                })?;
+                report.links_created += inserted;
+                if inserted > 0 && replay_edges.len() < 48 {
+                    replay_edges.push((edge.src_id, edge.dst_id));
+                }
+            }
+
+            // Extract candidate lessons strictly through the Mastery Gate (1/3 candidate)
+            for lesson in &batch_out.lessons {
+                let title = lesson.title.trim();
+                let trigger = lesson.trigger_pattern.trim();
+                let proc_text = lesson.procedure_text.trim();
+                if title.is_empty() || trigger.is_empty() || proc_text.is_empty() {
+                    continue;
+                }
+                let key = title.to_ascii_lowercase();
+                if !known_lesson_titles.insert(key) {
+                    continue;
+                }
+                let scope = match lesson.scope.as_deref() {
+                    Some("project") => LessonScope::Project,
+                    _ => LessonScope::Universal,
+                };
+                if let Ok((_, new_id, _, _)) = self.record_lesson(
+                    &RecordLessonRequest {
+                        title: title.to_string(),
+                        trigger_pattern: trigger.to_string(),
+                        procedure_text: proc_text.to_string(),
+                        anti_pattern: lesson
+                            .anti_pattern
+                            .as_deref()
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                        verification_check: None,
+                        scope,
+                        topic_path: lesson
+                            .topic_path
+                            .as_deref()
+                            .map(|s| s.trim().trim_matches('/').to_string())
+                            .filter(|s| !s.is_empty()),
+                        session_id: format!("sleep_{}", cfg.sleep.model),
+                        initial_outcome: Outcome::Success,
+                    },
+                    None,
+                ) {
+                    report.llm_lessons_extracted += 1;
+                    if replay_nodes.len() < 80 {
+                        replay_nodes.push(new_id);
                     }
                 }
             }
@@ -2095,11 +2465,20 @@ impl DualBrainStore {
     }
 
     pub fn patch_settings(&self, patch: &HashMap<String, Value>) -> Result<HashMap<String, Value>> {
+        let touches_sleep = patch.keys().any(|k| k.starts_with("sleep."));
         let map = {
             let mut cfg = self.config.write();
             cfg.apply_settings_patch(patch);
             if let Some(ref pd) = self.project_dir {
-                let _ = cfg.save_atomic(&pd.join("config.toml"));
+                cfg.save_atomic(&pd.join("config.toml"))?;
+                if touches_sleep {
+                    let global_path = self.locira_home.join("config.toml");
+                    let mut g_cfg = LociraConfig::load_or_default(&global_path)?;
+                    g_cfg.sleep = cfg.sleep.clone();
+                    g_cfg.save_atomic(&global_path)?;
+                }
+            } else {
+                cfg.save_atomic(&self.locira_home.join("config.toml"))?;
             }
             cfg.to_settings_map()
         };
@@ -3155,6 +3534,160 @@ mod tests {
             .await
             .unwrap();
         assert!(!perm_hits.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sleep_llm_consolidation_and_offline_fallback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let base = std::env::temp_dir().join(format!("locira_sleep_llm_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "sleep-proj", None).unwrap();
+        let (_, id1, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Database config".into(),
+                    content: "Always open SQLite with WAL mode.".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        let (_, id2, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Concurrent readers".into(),
+                    content: "Multiple reader pools avoid write locks.".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Spin up isolated mock OpenAI-compatible Switchyard server
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = serde_json::json!({
+            "items": [
+                {
+                    "id": id1,
+                    "kind": "rule",
+                    "brain_region": "pfc",
+                    "summary_l0": "Enable WAL mode",
+                    "summary_l1": "Open SQLite with WAL journal mode.",
+                    "topic_path": "storage/sqlite"
+                },
+                {
+                    "id": id2,
+                    "kind": "fact",
+                    "brain_region": "neocortex",
+                    "summary_l0": "Use read pools",
+                    "summary_l1": "Multiple reader connections prevent contention.",
+                    "topic_path": "storage/sqlite"
+                }
+            ],
+            "edges": [
+                { "src_id": id1, "dst_id": id2, "rel": "supports", "weight": 0.9 }
+            ],
+            "lessons": [
+                {
+                    "title": "Use WAL with read-only pool",
+                    "trigger_pattern": "configuring concurrent sqlite",
+                    "procedure_text": "Enable WAL mode and use separate RO connections",
+                    "anti_pattern": "Single shared connection",
+                    "topic_path": "storage/sqlite",
+                    "scope": "universal"
+                }
+            ]
+        });
+        let resp_body = serde_json::json!({
+            "choices": [{ "message": { "content": payload.to_string() } }]
+        })
+        .to_string();
+
+        let srv = tokio::spawn(async move {
+            if let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let _ = s.read(&mut buf).await;
+                let http = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = s.write_all(http.as_bytes()).await;
+            }
+        });
+
+        let mut patch = HashMap::new();
+        patch.insert("sleep.provider".into(), serde_json::json!("switchyard"));
+        patch.insert("sleep.model".into(), serde_json::json!("qwen4"));
+        patch.insert(
+            "sleep.api_base".into(),
+            serde_json::json!(format!("http://{addr}/v1")),
+        );
+        store.patch_settings(&patch).unwrap();
+        // Verify global config persistence when project patch touches sleep.*
+        let global_cfg = LociraConfig::load_or_default(&home.join("config.toml")).unwrap();
+        assert_eq!(global_cfg.sleep.provider, "switchyard");
+        assert_eq!(global_cfg.sleep.model, "qwen4");
+
+        let (rep, _nodes, edges) = store.run_sleep_consolidation_async().await.unwrap();
+        srv.await.unwrap();
+        assert!(rep.sleep_warning.is_none());
+        assert_eq!(rep.llm_items_processed, 2);
+        assert_eq!(rep.llm_lessons_extracted, 1);
+        assert!(rep.links_created >= 1);
+        assert!(!edges.is_empty());
+
+        // Extracted lesson MUST enter as Candidate (Mastery Gate preserved)
+        let lessons = store.list_lessons(StoreTarget::Project).unwrap();
+        assert_eq!(lessons.len(), 1);
+        assert_eq!(lessons[0].1.stage, LessonStage::Candidate);
+
+        // Verify graceful fallback if endpoint is closed
+        let mut bad_patch = HashMap::new();
+        bad_patch.insert("sleep.model".into(), serde_json::json!("qwen4-next"));
+        store.patch_settings(&bad_patch).unwrap();
+        let (fallback_rep, _, _) = store.run_sleep_consolidation_async().await.unwrap();
+        assert!(fallback_rep.sleep_warning.is_some());
 
         let _ = std::fs::remove_dir_all(&base);
     }

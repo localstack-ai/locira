@@ -928,4 +928,14 @@ pub struct SleepReport {
     pub anchors_changed: usize,
     pub items_pruned: usize,
     pub proposed_weights: Option<HashMap<String, f32>>,
+    #[serde(default)]
+    pub llm_items_processed: usize,
+    #[serde(default)]
+    pub llm_lessons_extracted: usize,
+    #[serde(default)]
+    pub sleep_provider: String,
+    #[serde(default)]
+    pub sleep_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_warning: Option<String>,
 }

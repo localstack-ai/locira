@@ -96,7 +96,46 @@
     <div class="set-row"><span>Min Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
     <div class="set-row"><span>Quarantine Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
 
-    <div class="set-sec">// SLEEP CONSOLIDATION &amp; RETENTION</div>
+    <div class="set-sec">// SLEEP MODEL &amp; CONSOLIDATION</div>
+    <div class="set-row">
+      <span>Provider API</span>
+      <select id="setSleepProvider">
+        <option value="switchyard">Switchyard (Local OpenAI API)</option>
+        <option value="openai_compatible">Local / Custom (Ollama, vLLM, llama.cpp)</option>
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic (Claude)</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="cpu_default">CPU Default (No LLM)</option>
+      </select>
+    </div>
+    <div id="sleepLlmFields">
+      <div class="set-row">
+        <span>Model Name</span>
+        <div class="set-wide-row">
+          <input id="setSleepModel" type="text" list="sleepModelOptions" placeholder="qwen4" />
+          <datalist id="sleepModelOptions"></datalist>
+          <button id="btnFetchSleepModels" type="button" class="btn btn-sm" title="Fetch models from provider API">Fetch</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <span>API Base URL</span>
+        <input id="setSleepApiBase" type="text" placeholder="http://127.0.0.1:8899/v1" />
+      </div>
+      <div class="set-row">
+        <span>API Key</span>
+        <div class="set-wide-row">
+          <input id="setSleepApiKey" type="password" placeholder="Optional or env:KEY" autocomplete="off" />
+          <button id="btnClearSleepKey" type="button" class="btn btn-sm" title="Clear saved API key">Clear</button>
+        </div>
+      </div>
+      <div id="sleepKeyHint" class="set-status" style="margin:2px 0 4px;"></div>
+      <div class="set-row"><span>Max Items / Sleep</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
+    </div>
+    <div class="set-btn-row">
+      <button id="btnSaveSleepModel" type="button" class="btn">Save Sleep Model</button>
+      <button id="btnTestSleepModel" type="button" class="btn">Test Model</button>
+    </div>
     <div class="set-row"><span>Near-dup merge (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
     <div class="set-row"><span>Auto-link thresh (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
     <div class="set-row"><span>Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>

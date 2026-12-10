@@ -107,7 +107,111 @@ pub struct TimeWindow {
 #[serde(default)]
 pub struct SleepSection {
     pub window: TimeWindow,
+    pub provider: String,
     pub model: String,
+    pub api_base: String,
+    pub api_key: String,
+    pub max_items_per_run: usize,
+    pub temperature: f32,
+    pub timeout_secs: u64,
+}
+
+impl SleepSection {
+    pub const ALLOWED_PROVIDERS: [&'static str; 7] = [
+        "cpu_default",
+        "switchyard",
+        "openai_compatible",
+        "openai",
+        "anthropic",
+        "gemini",
+        "openrouter",
+    ];
+
+    pub fn is_valid_provider(p: &str) -> bool {
+        Self::ALLOWED_PROVIDERS.contains(&p)
+    }
+
+    pub fn is_llm_enabled(&self) -> bool {
+        self.provider != "cpu_default" && !self.model.trim().is_empty()
+    }
+
+    pub fn default_api_base_for(provider: &str) -> &'static str {
+        match provider {
+            "switchyard" => "http://127.0.0.1:8899/v1",
+            "openai_compatible" => "http://127.0.0.1:11434/v1",
+            "openai" => "https://api.openai.com/v1",
+            "anthropic" => "https://api.anthropic.com",
+            "gemini" => "https://generativelanguage.googleapis.com",
+            "openrouter" => "https://openrouter.ai/api/v1",
+            _ => "",
+        }
+    }
+
+    pub fn effective_api_base(&self) -> String {
+        let trimmed = self.api_base.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            Self::default_api_base_for(&self.provider).to_string()
+        }
+    }
+
+    pub fn default_env_vars_for(provider: &str) -> &'static [&'static str] {
+        match provider {
+            "openai" => &["OPENAI_API_KEY"],
+            "anthropic" => &["ANTHROPIC_API_KEY"],
+            "gemini" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            "openrouter" => &["OPENROUTER_API_KEY"],
+            _ => &[],
+        }
+    }
+
+    pub fn resolve_api_key(&self) -> Option<String> {
+        let raw = self.api_key.trim();
+        if let Some(var_name) = raw.strip_prefix("env:") {
+            let var = var_name.trim();
+            if var.is_empty() {
+                return None;
+            }
+            return std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        }
+        if !raw.is_empty() {
+            return Some(raw.to_string());
+        }
+        for var in Self::default_env_vars_for(&self.provider) {
+            if let Ok(val) = std::env::var(var) {
+                if !val.trim().is_empty() {
+                    return Some(val);
+                }
+            }
+        }
+        None
+    }
+
+    /// Masked hint for UI/diagnostics. Never returns the raw secret.
+    pub fn api_key_hint(&self) -> String {
+        let raw = self.api_key.trim();
+        if raw.starts_with("env:") {
+            return raw.to_string();
+        }
+        if !raw.is_empty() {
+            let chars: Vec<char> = raw.chars().collect();
+            if chars.len() > 8 {
+                let prefix: String = chars[..4].iter().collect();
+                let suffix: String = chars[chars.len() - 4..].iter().collect();
+                return format!("{prefix}…{suffix}");
+            }
+            return "••••".to_string();
+        }
+        for var in Self::default_env_vars_for(&self.provider) {
+            if let Ok(val) = std::env::var(var) {
+                if !val.trim().is_empty() {
+                    return format!("env:{var} (detected)");
+                }
+            }
+        }
+        String::new()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,7 +344,13 @@ impl Default for SleepSection {
                 start_hour: 2,
                 end_hour: 5,
             },
+            provider: "cpu_default".into(),
             model: "cpu_default".into(),
+            api_base: "http://127.0.0.1:8899/v1".into(),
+            api_key: String::new(),
+            max_items_per_run: 24,
+            temperature: 0.1,
+            timeout_secs: 45,
         }
     }
 }
@@ -315,7 +425,35 @@ impl LociraConfig {
     pub fn to_settings_map(&self) -> HashMap<String, Value> {
         let mut m = HashMap::new();
         m.insert("sleep.window".into(), serde_json::json!(self.sleep.window));
+        m.insert(
+            "sleep.provider".into(),
+            serde_json::json!(self.sleep.provider),
+        );
         m.insert("sleep.model".into(), serde_json::json!(self.sleep.model));
+        m.insert(
+            "sleep.api_base".into(),
+            serde_json::json!(self.sleep.effective_api_base()),
+        );
+        m.insert(
+            "sleep.api_key_set".into(),
+            serde_json::json!(self.sleep.resolve_api_key().is_some()),
+        );
+        m.insert(
+            "sleep.api_key_hint".into(),
+            serde_json::json!(self.sleep.api_key_hint()),
+        );
+        m.insert(
+            "sleep.max_items_per_run".into(),
+            serde_json::json!(self.sleep.max_items_per_run),
+        );
+        m.insert(
+            "sleep.temperature".into(),
+            serde_json::json!(self.sleep.temperature),
+        );
+        m.insert(
+            "sleep.timeout_secs".into(),
+            serde_json::json!(self.sleep.timeout_secs),
+        );
         m.insert(
             "attention.quiet_hours".into(),
             serde_json::json!(self.attention.quiet_hours),
@@ -439,9 +577,42 @@ impl LociraConfig {
                         self.sleep.window = w;
                     }
                 }
+                "sleep.provider" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if SleepSection::is_valid_provider(&norm) {
+                            self.sleep.provider = norm;
+                        }
+                    }
+                }
                 "sleep.model" => {
                     if let Some(s) = v.as_str() {
-                        self.sleep.model = s.to_string();
+                        self.sleep.model = s.trim().to_string();
+                    }
+                }
+                "sleep.api_base" => {
+                    if let Some(s) = v.as_str() {
+                        self.sleep.api_base = s.trim().to_string();
+                    }
+                }
+                "sleep.api_key" => {
+                    if let Some(s) = v.as_str() {
+                        self.sleep.api_key = s.trim().to_string();
+                    }
+                }
+                "sleep.max_items_per_run" => {
+                    if let Some(n) = v.as_u64() {
+                        self.sleep.max_items_per_run = (n as usize).clamp(1, 200);
+                    }
+                }
+                "sleep.temperature" => {
+                    if let Some(n) = v.as_f64() {
+                        self.sleep.temperature = (n as f32).clamp(0.0, 1.5);
+                    }
+                }
+                "sleep.timeout_secs" => {
+                    if let Some(n) = v.as_u64() {
+                        self.sleep.timeout_secs = n.clamp(5, 300);
                     }
                 }
                 "attention.quiet_hours" => {

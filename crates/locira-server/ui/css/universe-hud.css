@@ -130,11 +130,17 @@ html, body {
 }
 .set-row:last-child { border-bottom: 0; }
 .set-row input[type="range"] { width: 125px; accent-color: var(--accent); }
-.set-row input[type="number"], .set-row input[type="text"] {
+.set-row input[type="number"], .set-row input[type="text"], .set-row input[type="password"], .set-row select {
   width: 72px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border);
   color: var(--text); border-radius: 8px; padding: 4px 8px; font: inherit; font-size: 12px;
 }
-.set-row input[type="text"] { width: 120px; }
+.set-row input[type="text"], .set-row input[type="password"], .set-row select { width: 176px; }
+.set-row select option { background: #0f172a; color: #f8fafc; }
+.set-wide-row { display: flex; align-items: center; gap: 6px; flex: 1; justify-content: flex-end; }
+.set-wide-row input { width: 132px !important; }
+.set-btn-row { display: flex; gap: 8px; margin: 8px 0 6px; }
+.set-btn-row .btn { flex: 1; }
+.btn-sm { padding: 4px 8px; font-size: 11px; border-radius: 8px; }
 
 /* Top Stats & Tier Bars */
 .stats-pill { display: flex; align-items: center; gap: 14px; padding: 8px 14px; pointer-events: auto; }
