@@ -397,7 +397,7 @@ impl LeadResearcher {
             .await;
         let hydrated = self
             .storage
-            .hydrate_items(&hydrate_keys, req.include_history)
+            .hydrate_items(&hydrate_keys, req.include_history || req.as_of.is_some())
             .await?;
 
         let mut hydrated_map: HashMap<(StoreTarget, i64), HydratedItem> = HashMap::new();
@@ -419,6 +419,20 @@ impl LeadResearcher {
             && stage1_vec.len() >= 2
             && stage1_vec[0].stage1_score > stage1_vec[1].stage1_score * 2.5;
 
+        let item_visible = |it: &HydratedItem| -> bool {
+            if it.quarantined {
+                return false;
+            }
+            if let Some(ts) = req.as_of {
+                return it.valid_from <= ts && it.valid_until.map(|u| u > ts).unwrap_or(true);
+            }
+            if req.include_history {
+                return true;
+            }
+            it.freshness != Freshness::Superseded
+                && it.valid_until.map(|u| u > now_ts).unwrap_or(true)
+        };
+
         // Build matched candidate pairs for hydration & rerank
         let mut ordered_items: Vec<(FusedCandidate, HydratedItem)> = Vec::new();
         for cand in stage1_vec {
@@ -428,13 +442,13 @@ impl LeadResearcher {
                 StoreKind::CrossProject(_) => None,
             };
             if let Some(it) = st_opt {
-                if !it.quarantined && (req.include_history || it.freshness != Freshness::Superseded) {
+                if item_visible(&it) {
                     ordered_items.push((cand, it));
                 }
             }
         }
         for it in cross_hydrated {
-            if !it.quarantined {
+            if item_visible(&it) {
                 ordered_items.push((
                     FusedCandidate {
                         store: StoreKind::CrossProject(0),
@@ -495,11 +509,15 @@ impl LeadResearcher {
                 );
                 let stage = it.lesson.as_ref().map(|l| l.stage);
                 let m_mult = mastery_multiplier(stage, it.quarantined);
-                let fresh_mult = match it.freshness {
-                    Freshness::Fresh => 1.0,
-                    Freshness::AnchorChanged => 0.85,
-                    Freshness::Stale => 0.55,
-                    Freshness::Superseded => 0.15,
+                let fresh_mult = if req.as_of.is_some() {
+                    1.0
+                } else {
+                    match it.freshness {
+                        Freshness::Fresh => 1.0,
+                        Freshness::AnchorChanged => 0.85,
+                        Freshness::Stale => 0.55,
+                        Freshness::Superseded => 0.15,
+                    }
                 };
                 let base_score = if rerank_skipped {
                     norm_s1
@@ -525,6 +543,37 @@ impl LeadResearcher {
             .collect();
 
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        // Filter noisy low-rerank candidates (keeping top-1 hit intact) to prevent small-model dilution.
+        let min_rr = self.config.recall.min_rerank_score;
+        let max_pb = self.config.recall.max_playbooks_packed.max(1);
+        let mmr_lambda = self.config.recall.mmr_lambda;
+        let mut filtered_scored = Vec::with_capacity(scored.len());
+        let mut packed_token_sets: Vec<HashSet<String>> = Vec::new();
+        for (rank, entry) in scored.into_iter().enumerate() {
+            let norm_s1 = (entry.2.stage1_score / max_s1).clamp(0.0, 1.0);
+            if rank > 0 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
+                continue;
+            }
+            let cand_tokens: HashSet<String> = entry
+                .3
+                .title
+                .to_ascii_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|t| t.len() >= 3)
+                .map(|s| s.to_string())
+                .collect();
+            let max_sim = packed_token_sets
+                .iter()
+                .map(|prev| token_jaccard(&cand_tokens, prev))
+                .fold(0.0_f64, f64::max);
+            if rank > 0 && mmr_lambda < 0.99 && max_sim > 0.88 && max_sim > mmr_lambda {
+                continue;
+            }
+            packed_token_sets.push(cand_tokens);
+            filtered_scored.push(entry);
+        }
+        let scored = filtered_scored;
 
         // 6. Session Delta & L0-L3 Greedy Token-Budgeted Packing
         let pack_start = Instant::now();
@@ -615,7 +664,7 @@ impl LeadResearcher {
             }
 
             if let Some(ref l) = it.lesson {
-                if l.stage != LessonStage::Demoted {
+                if l.stage != LessonStage::Demoted && playbooks_and_rules.len() < max_pb {
                     playbooks_and_rules.push(BriefPlaybook {
                         id: it.id,
                         uid: it.uid.clone(),
@@ -635,6 +684,8 @@ impl LeadResearcher {
                             l.distinct_projects
                         ),
                     });
+                    continue;
+                } else if l.stage != LessonStage::Demoted {
                     continue;
                 }
             }
@@ -715,7 +766,22 @@ impl LeadResearcher {
             intern_trace,
             attention_pokes: Vec::new(),
             sim_context: Vec::new(),
+            active_profile: None,
+            as_of: req.as_of,
         })
+    }
+}
+
+fn token_jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let inter = a.intersection(b).count() as f64;
+    let union = (a.len() + b.len()) as f64 - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
     }
 }
 

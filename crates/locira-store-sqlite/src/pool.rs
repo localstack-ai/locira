@@ -22,6 +22,7 @@ impl SqliteDb {
         let writer = Connection::open(path)?;
         apply_pragmas(&writer, false)?;
         writer.execute_batch(SCHEMA_SQL)?;
+        ensure_v4_migrations(&writer)?;
         writer.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1'), ('role', ?1)",
             rusqlite::params![role],
@@ -84,5 +85,26 @@ fn apply_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     conn.pragma_update(None, "cache_size", -32_000_i64)?;
     conn.pragma_update(None, "busy_timeout", 3_000_i64)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(())
+}
+
+fn ensure_v4_migrations(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(sim_problems)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    if !cols.iter().any(|c| c == "failure_class") {
+        conn.execute(
+            "ALTER TABLE sim_problems ADD COLUMN failure_class TEXT NOT NULL DEFAULT 'unknown'",
+            [],
+        )?;
+    }
+    if !cols.iter().any(|c| c == "capability_tier") {
+        conn.execute(
+            "ALTER TABLE sim_problems ADD COLUMN capability_tier TEXT",
+            [],
+        )?;
+    }
     Ok(())
 }

@@ -3,14 +3,19 @@ mod ferro_import;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use locira_core::attention::{build_poke_prompt, dispatch_poke};
+use locira_core::belief::parse_as_of_timestamp;
+use locira_core::rsi::evaluate_verification_check;
 use locira_core::types::{
-    AttentionStatus, AutonomyLevel, BrainRegion, EdgeRel, EvidenceRequest, ItemKind, LessonScope,
-    LessonStage, Modality, OpenSimProblemRequest, Origin, Outcome, RecallDepth, RecallRequest,
-    RecordLessonRequest, RecordSimAttemptRequest, RememberRequest, Sensitivity, StoreTarget,
-    TelemetryEvent, VerifySimAttemptRequest,
+    AttentionStatus, AutonomyLevel, BrainRegion, CapabilityTier, EdgeRel, EvidenceRequest,
+    FailureClass, ItemKind, LessonScope, LessonStage, Modality, OpenSimProblemRequest, Origin,
+    Outcome, RecallDepth, RecallRequest, RecordLessonRequest, RecordSimAttemptRequest,
+    RememberRequest, RsiGateInput, Sensitivity, StoreTarget, TelemetryEvent,
+    VerifySimAttemptRequest,
 };
 use locira_core::{HttpTelemetrySink, InferenceProvider, LeadResearcher, TelemetrySink};
-use locira_infer_onnx::CpuInferenceProvider;
+use locira_infer_onnx::{
+    list_model_manifest, pull_model_artifact, verify_model_manifest, CpuInferenceProvider,
+};
 use locira_mcp::run_stdio_server;
 use locira_media::ingest_file;
 use locira_server::{serve, AppState, BroadcastTelemetrySink};
@@ -66,6 +71,8 @@ enum Commands {
         delta: bool,
         #[arg(long)]
         include_private: bool,
+        #[arg(long)]
+        as_of: Option<String>,
     },
     /// Remember a typed memory
     Remember {
@@ -160,6 +167,85 @@ enum Commands {
     },
     /// Inspect Locira installation health, runtime ports, stores, models, and attention status
     Doctor,
+    /// Manage local ONNX neural model manifest & artifacts (~/.locira/models/)
+    Models {
+        #[command(subcommand)]
+        action: ModelsCmd,
+    },
+    /// Re-embed stored memories with the currently configured embedding provider
+    Reindex {
+        #[arg(long, default_value = "all")]
+        store: String,
+    },
+    /// Bounded Continual Recursive Self-Improvement (CRSI): CPU weight tuning, 5-gate validation, pruning, rollback
+    Rsi {
+        #[command(subcommand)]
+        action: RsiCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    List,
+    Verify,
+    Pull {
+        #[arg(long, default_value = "text_embed")]
+        role: String,
+        #[arg(long)]
+        url: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RsiCmd {
+    Status,
+    TuneRecall {
+        #[arg(long)]
+        apply: bool,
+    },
+    GateCheck {
+        #[arg(long)]
+        suite: String,
+        #[arg(long, default_value = "qwen4")]
+        model: String,
+        #[arg(long)]
+        base_score: f64,
+        #[arg(long)]
+        cand_score: f64,
+        #[arg(long)]
+        base_heldout: Option<f64>,
+        #[arg(long)]
+        cand_heldout: Option<f64>,
+        #[arg(long = "predicted")]
+        predicted: Vec<String>,
+        #[arg(long = "fixed")]
+        fixed: Vec<String>,
+        #[arg(long, default_value_t = 2.0)]
+        p95_ms: f64,
+        #[arg(long, default_value_t = 2)]
+        passes: usize,
+        #[arg(long, default_value = "brief_template")]
+        surface: String,
+    },
+    Prune {
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    History {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Rollback {
+        run_id: i64,
+    },
+    VerifyCheck {
+        #[arg(long)]
+        check: String,
+        #[arg(long)]
+        text: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -199,6 +285,10 @@ enum SimCmd {
         root_cause: String,
         #[arg(long)]
         session: Option<String>,
+        #[arg(long)]
+        failure_class: Option<String>,
+        #[arg(long)]
+        tier: Option<String>,
         #[arg(long)]
         permanent: bool,
     },
@@ -519,14 +609,19 @@ async fn main() -> Result<()> {
             session,
             delta,
             include_private,
+            as_of,
         } => {
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
-            let infer = Arc::new(CpuInferenceProvider::new(&home));
             let cfg = store.config.read().clone();
+            let infer = Arc::new(CpuInferenceProvider::with_config(&home, cfg.inference.clone()));
             let tel_url = resolve_telemetry_url(&home, &cfg.runtime.ui_telemetry_url);
             let tel = Arc::new(HttpTelemetrySink::from_url(&tel_url));
             let researcher = LeadResearcher::new(store, infer, cfg).with_telemetry(tel);
+            let as_of_ts = as_of
+                .as_deref()
+                .map(parse_as_of_timestamp)
+                .transpose()?;
             let brief = researcher
                 .recall(&RecallRequest {
                     query,
@@ -544,6 +639,7 @@ async fn main() -> Result<()> {
                     include_private,
                     include_history: false,
                     source_label: Some("cli".into()),
+                    as_of: as_of_ts,
                 })
                 .await?;
             if cli.json {
@@ -1076,6 +1172,8 @@ async fn main() -> Result<()> {
                 SimCmd::Open {
                     root_cause,
                     session,
+                    failure_class,
+                    tier,
                     permanent,
                 } => {
                     let target = if permanent || store.project_db.is_none() {
@@ -1089,6 +1187,8 @@ async fn main() -> Result<()> {
                             root_cause,
                             opened_session: session,
                             opened_project: None,
+                            failure_class: failure_class.as_deref().map(FailureClass::from_str),
+                            capability_tier: tier.as_deref().map(CapabilityTier::from_str),
                         },
                     )?;
                     if cli.json {
@@ -1215,6 +1315,8 @@ async fn main() -> Result<()> {
             let _ = store.scan_attention_pokes();
             let due_pokes = store.pending_attention_pokes(10, false, false).unwrap_or_default();
             let open_sim = store.list_sim_problems(None, None, Some("open"), 20).unwrap_or_default();
+            let models_rep = verify_model_manifest(&home).ok();
+            let rsi_runs = store.list_rsi_runs(5).unwrap_or_default();
 
             let doc = json!({
                 "ok": true,
@@ -1229,6 +1331,11 @@ async fn main() -> Result<()> {
                     "api_base": cfg.sleep.effective_api_base(),
                     "api_key_set": cfg.sleep.resolve_api_key().is_some(),
                 },
+                "inference": {
+                    "provider": cfg.inference.provider,
+                    "embed_model": cfg.inference.embed_model,
+                    "models_ready": models_rep.as_ref().map(|m| m.ready_count).unwrap_or(0),
+                },
                 "attention": {
                     "enabled": cfg.attention.enabled,
                     "default_autonomy": cfg.attention.default_autonomy,
@@ -1237,6 +1344,10 @@ async fn main() -> Result<()> {
                 },
                 "sim": {
                     "open_problems_count": open_sim.len(),
+                },
+                "rsi": {
+                    "enabled": cfg.rsi.enabled,
+                    "recent_runs": rsi_runs.len(),
                 },
                 "ui_runtime": ui_rt,
             });
@@ -1247,9 +1358,183 @@ async fn main() -> Result<()> {
                 println!("  Home:      {}", home.display());
                 println!("  Project:   {}", root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(Permanent Brain only)".into()));
                 println!("  Memories:  {} items, {} links", stats.items, stats.links);
+                println!("  Inference: {} ({})", cfg.inference.provider, cfg.inference.embed_model);
                 println!("  Sleep LLM: {} / {}", cfg.sleep.provider, cfg.sleep.model);
                 println!("  Attention: enabled={}, autonomy={}, executor={}, due_pokes={}", cfg.attention.enabled, cfg.attention.default_autonomy, cfg.attention.executor, due_pokes.len());
-                println!("  Open SIM:  {} problems", open_sim.len());
+                println!("  Open SIM:  {} problems | RSI runs: {}", open_sim.len(), rsi_runs.len());
+            }
+        }
+        Commands::Models { action } => match action {
+            ModelsCmd::List => {
+                let man = list_model_manifest(&home)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&man)?);
+                } else {
+                    for m in &man.models {
+                        println!(
+                            "{:<13} | ready={} | {} | {}",
+                            m.role, m.ready, m.model_id, m.path
+                        );
+                    }
+                }
+            }
+            ModelsCmd::Verify => {
+                let rep = verify_model_manifest(&home)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!("Models verified ({}/{} ready in {})", rep.ready_count, rep.total, rep.models_dir);
+                    for e in &rep.entries {
+                        println!(
+                            "  {:<13} | exists={} | checksum_ok={} | ready={}",
+                            e.role, e.exists, e.checksum_ok, e.ready
+                        );
+                    }
+                }
+            }
+            ModelsCmd::Pull { role, url } => {
+                let entry = pull_model_artifact(&home, &role, url.as_deref()).await?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                } else {
+                    println!(
+                        "Pulled model role={} ({}) sha256={}...",
+                        entry.role,
+                        entry.model_id,
+                        &entry.sha256[..entry.sha256.len().min(12)]
+                    );
+                }
+            }
+        },
+        Commands::Reindex { store: store_arg } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let cfg = store.config.read().clone();
+            let infer = CpuInferenceProvider::with_config(&home, cfg.inference.clone());
+            let target = match store_arg.as_str() {
+                "permanent" => Some(StoreTarget::Permanent),
+                "project" => Some(StoreTarget::Project),
+                _ => None,
+            };
+            let rep = store
+                .reindex_embeddings(target, &infer, &cfg.inference.embed_model)
+                .await?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Reindexed permanent={}, project={} items in {:.2} ms (model={})",
+                    rep.permanent_reindexed, rep.project_reindexed, rep.elapsed_ms, rep.embed_model_id
+                );
+            }
+        }
+        Commands::Rsi { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                RsiCmd::Status => {
+                    let profiles = store.list_harness_profiles()?;
+                    let runs = store.list_rsi_runs(10)?;
+                    let cfg = store.config.read().rsi.clone();
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "config": cfg, "profiles": profiles, "runs": runs }))?);
+                    } else {
+                        println!("Locira Bounded RSI (enabled={}, auto_tune_sleep={})", cfg.enabled, cfg.auto_tune_recall_in_sleep);
+                        println!("  Active/Saved Profiles: {} | Recorded Runs: {}", profiles.len(), runs.len());
+                        for p in profiles.iter().filter(|p| p.active) {
+                            println!("  [ACTIVE #{}] {} ({})", p.id, p.profile_key, p.capability_tier.as_str());
+                        }
+                    }
+                }
+                RsiCmd::TuneRecall { apply } => {
+                    let (run, proposed) = store.tune_recall_weights_cpu(apply)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "run": run, "proposed_weights": proposed }))?);
+                    } else {
+                        println!(
+                            "RSI CPU Tune #{} [{}]: score {:.3} -> {:.3} (weights={:?})",
+                            run.id, run.status, run.baseline_score, run.final_score, proposed
+                        );
+                    }
+                }
+                RsiCmd::GateCheck {
+                    suite,
+                    model,
+                    base_score,
+                    cand_score,
+                    base_heldout,
+                    cand_heldout,
+                    predicted,
+                    fixed,
+                    p95_ms,
+                    passes,
+                    surface,
+                } => {
+                    let input = RsiGateInput {
+                        base_target_score: base_score,
+                        candidate_target_score: cand_score,
+                        base_heldout_score: base_heldout,
+                        candidate_heldout_score: cand_heldout,
+                        predicted_fixes: predicted,
+                        actual_fixed: fixed,
+                        recall_p95_ms: p95_ms,
+                        confirmed_passes: passes,
+                        surface,
+                    };
+                    let (run, dec) = store.record_rsi_candidate_gate(&suite, &model, &input, json!({ "cli_gate_check": true }))?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "run": run, "decision": dec }))?);
+                    } else {
+                        println!(
+                            "RSI Gate Run #{} [accepted={}]: delta={:+.3}{}",
+                            run.id,
+                            dec.accepted,
+                            dec.target_delta,
+                            dec.reject_reason.as_deref().map(|r| format!(" | reject: {r}")).unwrap_or_default()
+                        );
+                    }
+                }
+                RsiCmd::Prune { model, dry_run } => {
+                    let recs = store.prune_for_model(&model, dry_run)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&recs)?);
+                    } else if recs.is_empty() {
+                        println!("No over-scaffolding lessons flagged for model '{model}'.");
+                    } else {
+                        for r in recs {
+                            println!("  Lesson #{} ({}) -> {} ({})", r.lesson_id, r.title, r.action, r.reason);
+                        }
+                    }
+                }
+                RsiCmd::History { limit } => {
+                    let runs = store.list_rsi_runs(limit)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&runs)?);
+                    } else {
+                        for r in runs {
+                            println!(
+                                "Run #{} [{}] {} ({}) {:.3} -> {:.3}",
+                                r.id, r.status, r.mode, r.target_model_id, r.baseline_score, r.final_score
+                            );
+                        }
+                    }
+                }
+                RsiCmd::Rollback { run_id } => {
+                    let run = store.rollback_rsi_run(run_id)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&run)?);
+                    } else {
+                        println!("Rolled back RSI Run #{} to base profile {:?}", run.id, run.base_profile_id);
+                    }
+                }
+                RsiCmd::VerifyCheck { check, text } => {
+                    let (passed, detail) = evaluate_verification_check(&check, &text);
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "passed": passed, "detail": detail }))?);
+                    } else {
+                        println!("VerifyCheck passed={passed}: {detail}");
+                    }
+                }
             }
         }
     }

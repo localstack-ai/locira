@@ -5,6 +5,7 @@ pub mod pool;
 pub mod schema;
 
 pub use dual_brain::{
-    DualBrainStore, ViewerEdgeDto, ViewerItemDto, ViewerRegionDto, ViewerStatsDto, ViewerTopicDto,
+    DualBrainStore, ReindexReport, ViewerEdgeDto, ViewerItemDto, ViewerRegionDto, ViewerStatsDto,
+    ViewerTopicDto,
 };
 pub use pack::{export_ctxpack, import_ctxpack, PackExportResult, PackImportResult};

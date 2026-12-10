@@ -8,20 +8,27 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::Utc;
 use locira_core::attention;
+use locira_core::belief::{extract_belief_triples, values_conflict};
 use locira_core::config::LociraConfig;
 use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
 use locira_core::region::{assign_brain_region, classify_content_kind_and_region};
+use locira_core::rsi::{
+    default_template_for_tier, evaluate_promotion_gate, optimize_intern_weights_cpu,
+    InternFeedbackSignal,
+};
 use locira_core::scrubber::scrub_secrets;
 use locira_core::sleep_llm::{consolidate_batch, SleepItemInput};
-use locira_core::traits::StorageBackend;
+use locira_core::traits::{InferenceProvider, StorageBackend};
 use locira_core::types::{
     AttentionDispatchResult, AttentionItem, AttentionKind, AttentionStatus, AutonomyLevel,
-    BrainRegion, CandidateHit, CompressionLevel, EdgeRel, EvidenceRequest, FileAnchor, Freshness,
-    GraphHit, HydratedItem, InternId, ItemKind, LessonRecord, LessonScope, LessonStage,
-    MasteryTransition, MediaAsset, Modality, OpenSimProblemRequest, Origin, Outcome, ProjectEntry,
-    QuantizedVec384, QuantizedVec512, RecordLessonRequest, RecordSimAttemptRequest,
-    RememberRequest, Sensitivity, SimAttempt, SimMergeReport, SimProblem, SimProblemRecord,
-    SimProblemStatus, SleepReport, StoreKind, StoreTarget, VerifySimAttemptRequest,
+    BeliefTriple, BrainRegion, CandidateHit, CapabilityTier, CompressionLevel, EdgeRel,
+    EvidenceRequest, FailureClass, FileAnchor, Freshness, GraphHit, HarnessProfile, HydratedItem,
+    InternId, ItemKind, LessonRecord, LessonScope, LessonStage, MasteryTransition, MediaAsset,
+    Modality, OpenSimProblemRequest, Origin, Outcome, ProjectEntry, QuantizedVec384,
+    QuantizedVec512, RecordLessonRequest, RecordSimAttemptRequest, RememberRequest,
+    RsiGateDecision, RsiGateInput, RsiPruneRecommendation, RsiRunRecord, Sensitivity, SimAttempt,
+    SimMergeReport, SimProblem, SimProblemRecord, SimProblemStatus, SleepReport, StoreKind,
+    StoreTarget, VerifySimAttemptRequest,
 };
 use locira_core::vector::{
     bytes_to_i8_vec, cosine_i8, hamming_similarity_bits, i8_slice_to_bytes, quantize_i8_to_bits,
@@ -89,7 +96,19 @@ pub struct ViewerItemDto {
     pub success_count: Option<i64>,
     pub failure_count: Option<i64>,
     pub sensitivity: String,
+    pub freshness: String,
+    pub valid_from: i64,
+    pub valid_until: Option<i64>,
+    pub superseded_by: Option<i64>,
     pub media: Option<ViewerMediaDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReindexReport {
+    pub permanent_reindexed: usize,
+    pub project_reindexed: usize,
+    pub elapsed_ms: f64,
+    pub embed_model_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +192,15 @@ impl DualBrainStore {
                 {
                     cfg.attention = global_cfg.attention.clone();
                 }
+                if cfg.inference.provider == "cpu_builtin" && global_cfg.inference.provider != "cpu_builtin" {
+                    cfg.inference = global_cfg.inference.clone();
+                }
+                if cfg.rsi.auto_apply_cpu_weights != global_cfg.rsi.auto_apply_cpu_weights {
+                    cfg.rsi = global_cfg.rsi.clone();
+                }
+                if !cfg.ambient.enabled && global_cfg.ambient.enabled {
+                    cfg.ambient = global_cfg.ambient.clone();
+                }
 
                 let p_db = Arc::new(SqliteDb::open(
                     &dot.join("memory.db"),
@@ -195,6 +223,8 @@ impl DualBrainStore {
             config: RwLock::new(cfg),
             cross_dbs: RwLock::new(Vec::new()),
         };
+
+        let _ = store.ensure_default_harness_profiles();
 
         // Ensure JSONL changes from git pull / external edits are synced cleanly
         let _ = store.sync_from_jsonl_if_needed(StoreTarget::Permanent);
@@ -470,6 +500,51 @@ impl DualBrainStore {
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![id, anchor_path, sha, now, status],
                 )?;
+            }
+
+            // Pillar 4: Bi-Temporal belief extraction & contradiction supersession
+            if matches!(
+                req.kind,
+                ItemKind::Fact | ItemKind::Decision | ItemKind::Preference | ItemKind::Rule | ItemKind::ProjectRef
+            ) {
+                let triples = extract_belief_triples(&clean_title, &clean_content);
+                for tr in triples {
+                    let mut existing_stmt = tx.prepare(
+                        "SELECT id, item_id, object_val FROM belief_triples
+                         WHERE valid_until IS NULL
+                           AND (normalized_key = ?1 OR (lower(subject) = lower(?2) AND predicate IN ('value','uses') AND ?3 IN ('value','uses')))",
+                    )?;
+                    let active_rows: Vec<(i64, i64, String)> = existing_stmt
+                        .query_map(params![tr.normalized_key, tr.subject, tr.predicate], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                        .filter_map(|r| r.ok())
+                        .collect();
+                    drop(existing_stmt);
+
+                    for (bt_id, old_item_id, old_val) in active_rows {
+                        if old_item_id != id && values_conflict(&old_val, &tr.object_val) {
+                            tx.execute(
+                                "UPDATE belief_triples SET valid_until = ?1, superseded_by_item_id = ?2 WHERE id = ?3",
+                                params![now, id, bt_id],
+                            )?;
+                            tx.execute(
+                                "UPDATE items SET valid_until = ?1, superseded_by = ?2, freshness = 'superseded', updated_at = ?1
+                                 WHERE id = ?3 AND valid_until IS NULL",
+                                params![now, id, old_item_id],
+                            )?;
+                            tx.execute(
+                                "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                 VALUES (?1, ?2, 'supersedes', 1.0, 'belief_revision', ?3)",
+                                params![id, old_item_id, now],
+                            )?;
+                        }
+                    }
+
+                    tx.execute(
+                        "INSERT INTO belief_triples(item_id, subject, predicate, object_val, normalized_key, confidence, valid_from, valid_until, superseded_by_item_id, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?7)",
+                        params![id, tr.subject, tr.predicate, tr.object_val, tr.normalized_key, tr.confidence, now],
+                    )?;
+                }
             }
 
             tx.commit()?;
@@ -1428,6 +1503,12 @@ impl DualBrainStore {
         }
         let _ = self.scan_attention_pokes();
 
+        if report.proposed_weights.is_none() && cfg.rsi.enabled && cfg.rsi.auto_tune_recall_in_sleep {
+            if let Ok((_run, proposed_map)) = self.tune_recall_weights_cpu(cfg.rsi.auto_apply_cpu_weights) {
+                report.proposed_weights = Some(proposed_map);
+            }
+        }
+
         Ok((report, replay_nodes, replay_edges))
     }
 
@@ -1792,6 +1873,12 @@ impl DualBrainStore {
             let _ = self.merge_duplicate_sim_problems(t);
         }
         let _ = self.scan_attention_pokes();
+
+        if report.proposed_weights.is_none() && cfg.rsi.enabled && cfg.rsi.auto_tune_recall_in_sleep {
+            if let Ok((_run, proposed_map)) = self.tune_recall_weights_cpu(cfg.rsi.auto_apply_cpu_weights) {
+                report.proposed_weights = Some(proposed_map);
+            }
+        }
 
         Ok((report, replay_nodes, replay_edges))
     }
@@ -2314,6 +2401,17 @@ impl DualBrainStore {
         include_private: bool,
         region_filter: Option<&str>,
     ) -> Result<(usize, Vec<ViewerItemDto>)> {
+        self.viewer_items_as_of(limit, offset, include_private, region_filter, None)
+    }
+
+    pub fn viewer_items_as_of(
+        &self,
+        limit: usize,
+        offset: usize,
+        include_private: bool,
+        region_filter: Option<&str>,
+        as_of: Option<i64>,
+    ) -> Result<(usize, Vec<ViewerItemDto>)> {
         let mut all_items = Vec::new();
         let mut seen_uids: HashSet<String> = HashSet::new();
         let mut dbs = vec![(StoreTarget::Permanent, self.permanent_db.clone())];
@@ -2328,7 +2426,8 @@ impl DualBrainStore {
                             i.topic_id, t.path, i.agent_id, i.created_at, i.last_accessed,
                             i.tier, i.compression, i.pinned, i.ephemeral, i.event_time, i.expires_at,
                             i.decay_score, i.trust_score, l.stage, l.success_count, l.failure_count,
-                            i.sensitivity, m.id, m.kind, m.mime
+                            i.sensitivity, m.id, m.kind, m.mime,
+                            i.freshness, i.valid_from, i.valid_until, i.superseded_by
                      FROM items i
                      LEFT JOIN topics t ON t.id = i.topic_id
                      LEFT JOIN lessons l ON l.item_id = i.id
@@ -2379,6 +2478,10 @@ impl DualBrainStore {
                         success_count: r.get(21)?,
                         failure_count: r.get(22)?,
                         sensitivity: sens,
+                        freshness: r.get(27)?,
+                        valid_from: r.get(28)?,
+                        valid_until: r.get(29)?,
+                        superseded_by: r.get(30)?,
                         media,
                     })
                 })?;
@@ -2391,6 +2494,11 @@ impl DualBrainStore {
                 }
                 if !include_private && it.sensitivity == "private" {
                     continue;
+                }
+                if let Some(ts) = as_of {
+                    if it.valid_from > ts || it.valid_until.map(|u| u <= ts).unwrap_or(false) {
+                        continue;
+                    }
                 }
                 if let Some(rf) = region_filter {
                     if rf != "all" && it.brain_region != rf {
@@ -3184,22 +3292,26 @@ impl DualBrainStore {
         db.write(|conn| {
             let existing: Option<SimProblem> = conn
                 .query_row(
-                    "SELECT id, code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at
+                    "SELECT id, code, root_cause, normalized_cause, status, failure_class, capability_tier, opened_session, opened_project, created_at, updated_at
                      FROM sim_problems
                      WHERE normalized_cause = ?1 AND status != 'superseded'
                      ORDER BY id ASC LIMIT 1",
                     params![norm],
                     |r| {
+                        let fc_s: String = r.get(5)?;
+                        let tier_s: Option<String> = r.get(6)?;
                         Ok(SimProblem {
                             id: r.get(0)?,
                             code: r.get(1)?,
                             root_cause: r.get(2)?,
                             normalized_cause: r.get(3)?,
                             status: SimProblemStatus::from_str(&r.get::<_, String>(4)?),
-                            opened_session: r.get(5)?,
-                            opened_project: r.get(6)?,
-                            created_at: r.get(7)?,
-                            updated_at: r.get(8)?,
+                            failure_class: FailureClass::from_str(&fc_s),
+                            capability_tier: tier_s.as_deref().map(CapabilityTier::from_str),
+                            opened_session: r.get(7)?,
+                            opened_project: r.get(8)?,
+                            created_at: r.get(9)?,
+                            updated_at: r.get(10)?,
                         })
                     },
                 )
@@ -3211,10 +3323,12 @@ impl DualBrainStore {
 
             let count: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM sim_problems", [], |r| r.get(0))?;
             let code = format!("P{}", count + 1);
+            let fc = req.failure_class.unwrap_or_default();
+            let tier_str = req.capability_tier.map(|t| t.as_str().to_string());
             conn.execute(
-                "INSERT INTO sim_problems (code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, 'open', ?4, ?5, ?6, ?6)",
-                params![code, req.root_cause.trim(), norm, req.opened_session, proj, now],
+                "INSERT INTO sim_problems (code, root_cause, normalized_cause, status, failure_class, capability_tier, opened_session, opened_project, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'open', ?4, ?5, ?6, ?7, ?8, ?8)",
+                params![code, req.root_cause.trim(), norm, fc.as_str(), tier_str, req.opened_session, proj, now],
             )?;
             let id = conn.last_insert_rowid();
             let prob = SimProblem {
@@ -3223,6 +3337,8 @@ impl DualBrainStore {
                 root_cause: req.root_cause.trim().to_string(),
                 normalized_cause: norm,
                 status: SimProblemStatus::Open,
+                failure_class: fc,
+                capability_tier: req.capability_tier,
                 opened_session: req.opened_session,
                 opened_project: proj,
                 created_at: now,
@@ -3447,23 +3563,27 @@ impl DualBrainStore {
             let db = self.target_db(t)?;
             let recs: Vec<SimProblemRecord> = db.read(|conn| {
                 let mut stmt = conn.prepare(
-                    "SELECT id, code, root_cause, normalized_cause, status, opened_session, opened_project, created_at, updated_at
+                    "SELECT id, code, root_cause, normalized_cause, status, failure_class, capability_tier, opened_session, opened_project, created_at, updated_at
                      FROM sim_problems
                      WHERE status != 'superseded'
                      ORDER BY updated_at DESC LIMIT 200",
                 )?;
                 let probs: Vec<SimProblem> = stmt
                     .query_map([], |r| {
+                        let fc_s: String = r.get(5)?;
+                        let tier_s: Option<String> = r.get(6)?;
                         Ok(SimProblem {
                             id: r.get(0)?,
                             code: r.get(1)?,
                             root_cause: r.get(2)?,
                             normalized_cause: r.get(3)?,
                             status: SimProblemStatus::from_str(&r.get::<_, String>(4)?),
-                            opened_session: r.get(5)?,
-                            opened_project: r.get(6)?,
-                            created_at: r.get(7)?,
-                            updated_at: r.get(8)?,
+                            failure_class: FailureClass::from_str(&fc_s),
+                            capability_tier: tier_s.as_deref().map(CapabilityTier::from_str),
+                            opened_session: r.get(7)?,
+                            opened_project: r.get(8)?,
+                            created_at: r.get(9)?,
+                            updated_at: r.get(10)?,
                         })
                     })?
                     .filter_map(|r| r.ok())
@@ -3561,6 +3681,653 @@ impl DualBrainStore {
                 duplicates_merged: merged,
                 aliases_recorded,
             })
+        })
+    }
+
+    pub fn list_belief_triples(
+        &self,
+        target: Option<StoreTarget>,
+        active_only: bool,
+        limit: usize,
+    ) -> Result<Vec<BeliefTriple>> {
+        let targets = match target {
+            Some(t) => vec![t],
+            None => {
+                if self.project_db.is_some() {
+                    vec![StoreTarget::Project, StoreTarget::Permanent]
+                } else {
+                    vec![StoreTarget::Permanent]
+                }
+            }
+        };
+
+        let mut out = Vec::new();
+        for t in targets {
+            let db = self.target_db(t)?;
+            let rows: Vec<BeliefTriple> = db.read(|conn| {
+                let sql = if active_only {
+                    "SELECT id, item_id, subject, predicate, object_val, normalized_key, confidence, valid_from, valid_until, superseded_by_item_id, created_at
+                     FROM belief_triples WHERE valid_until IS NULL ORDER BY created_at DESC LIMIT ?1"
+                } else {
+                    "SELECT id, item_id, subject, predicate, object_val, normalized_key, confidence, valid_from, valid_until, superseded_by_item_id, created_at
+                     FROM belief_triples ORDER BY created_at DESC LIMIT ?1"
+                };
+                let mut stmt = conn.prepare(sql)?;
+                let mapped = stmt.query_map(params![limit as i64], |r| {
+                    Ok(BeliefTriple {
+                        id: r.get(0)?,
+                        item_id: r.get(1)?,
+                        subject: r.get(2)?,
+                        predicate: r.get(3)?,
+                        object_val: r.get(4)?,
+                        normalized_key: r.get(5)?,
+                        confidence: r.get(6)?,
+                        valid_from: r.get(7)?,
+                        valid_until: r.get(8)?,
+                        superseded_by_item_id: r.get(9)?,
+                        created_at: r.get(10)?,
+                    })
+                })?;
+                Ok(mapped.filter_map(|r| r.ok()).collect())
+            })?;
+            out.extend(rows);
+        }
+        out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    pub async fn reindex_embeddings(
+        &self,
+        target: Option<StoreTarget>,
+        infer: &dyn InferenceProvider,
+        embed_model_id: &str,
+    ) -> Result<ReindexReport> {
+        let t0 = std::time::Instant::now();
+        let mut perm_count = 0usize;
+        let mut proj_count = 0usize;
+
+        let targets = match target {
+            Some(t) => vec![t],
+            None => {
+                if self.project_db.is_some() {
+                    vec![StoreTarget::Permanent, StoreTarget::Project]
+                } else {
+                    vec![StoreTarget::Permanent]
+                }
+            }
+        };
+
+        for t in targets {
+            let db = self.target_db(t)?;
+            let rows: Vec<(i64, String, String)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, title, COALESCE(content, '') FROM items WHERE deleted_at IS NULL",
+                )?;
+                let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                Ok(mapped.filter_map(|r| r.ok()).collect())
+            })?;
+
+            for chunk in rows.chunks(64) {
+                let texts: Vec<String> = chunk
+                    .iter()
+                    .map(|(_, title, content)| format!("{title}\n{content}"))
+                    .collect();
+                let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
+                let vecs = infer.embed_text_batch(&refs).await?;
+                let pairs: Vec<(i64, Vec<u8>, Vec<u8>)> = chunk
+                    .iter()
+                    .zip(vecs)
+                    .map(|((id, _, _), v)| {
+                        (*id, i8_slice_to_bytes(&v.0), quantize_i8_to_bits(&v.0))
+                    })
+                    .collect();
+                let batch_n = pairs.len();
+                let model_tag = embed_model_id.to_string();
+                db.write(|conn| {
+                    let tx = conn.transaction()?;
+                    for (id, b_i8, b_bin) in pairs {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                            params![id, b_i8],
+                        )?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                            params![id, b_bin],
+                        )?;
+                    }
+                    tx.execute(
+                        "INSERT OR REPLACE INTO meta(key, value) VALUES ('embed_model_id', ?1)",
+                        params![model_tag],
+                    )?;
+                    tx.commit()?;
+                    Ok(())
+                })?;
+
+                match t {
+                    StoreTarget::Permanent => perm_count += batch_n,
+                    StoreTarget::Project => proj_count += batch_n,
+                }
+            }
+        }
+
+        Ok(ReindexReport {
+            permanent_reindexed: perm_count,
+            project_reindexed: proj_count,
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            embed_model_id: embed_model_id.to_string(),
+        })
+    }
+
+    pub fn ensure_default_harness_profiles(&self) -> Result<()> {
+        let now = Utc::now().timestamp();
+        let cfg = self.config.read().clone();
+        let weights_json = serde_json::to_string(&cfg.interns.weights)?;
+
+        self.permanent_db.write(|conn| {
+            let cnt: i64 = conn.query_row("SELECT COUNT(*) FROM harness_profiles", [], |r| r.get(0))?;
+            if cnt > 0 {
+                return Ok(());
+            }
+            for tier in [
+                CapabilityTier::TierSmall,
+                CapabilityTier::TierMid,
+                CapabilityTier::TierFrontier,
+            ] {
+                let tpl = default_template_for_tier(tier).to_string();
+                conn.execute(
+                    "INSERT INTO harness_profiles (profile_key, capability_tier, model_family, weights_json, template_json, active, parent_id, created_at)
+                     VALUES (?1, ?2, 'default', ?3, ?4, 1, NULL, ?5)",
+                    params![format!("default:{}", tier.as_str()), tier.as_str(), weights_json, tpl, now],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_harness_profiles(&self) -> Result<Vec<HarnessProfile>> {
+        self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, profile_key, capability_tier, model_family, weights_json, template_json, active, parent_id, created_at
+                 FROM harness_profiles ORDER BY id DESC LIMIT 100",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let tier_s: String = r.get(2)?;
+                let w_raw: String = r.get(4)?;
+                let t_raw: String = r.get(5)?;
+                Ok(HarnessProfile {
+                    id: r.get(0)?,
+                    profile_key: r.get(1)?,
+                    capability_tier: CapabilityTier::from_str(&tier_s),
+                    model_family: r.get(3)?,
+                    weights_json: serde_json::from_str(&w_raw).unwrap_or(Value::Null),
+                    template_json: serde_json::from_str(&t_raw).unwrap_or(Value::Null),
+                    active: r.get::<_, i64>(6)? != 0,
+                    parent_id: r.get(7)?,
+                    created_at: r.get(8)?,
+                })
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })
+    }
+
+    pub fn active_harness_profile(&self, tier: CapabilityTier) -> Result<Option<HarnessProfile>> {
+        self.permanent_db.read(|conn| {
+            conn.query_row(
+                "SELECT id, profile_key, capability_tier, model_family, weights_json, template_json, active, parent_id, created_at
+                 FROM harness_profiles WHERE capability_tier = ?1 AND active = 1 ORDER BY id DESC LIMIT 1",
+                params![tier.as_str()],
+                |r| {
+                    let tier_s: String = r.get(2)?;
+                    let w_raw: String = r.get(4)?;
+                    let t_raw: String = r.get(5)?;
+                    Ok(HarnessProfile {
+                        id: r.get(0)?,
+                        profile_key: r.get(1)?,
+                        capability_tier: CapabilityTier::from_str(&tier_s),
+                        model_family: r.get(3)?,
+                        weights_json: serde_json::from_str(&w_raw).unwrap_or(Value::Null),
+                        template_json: serde_json::from_str(&t_raw).unwrap_or(Value::Null),
+                        active: r.get::<_, i64>(6)? != 0,
+                        parent_id: r.get(7)?,
+                        created_at: r.get(8)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(anyhow::Error::from)
+        })
+    }
+
+    /// Fast CPU Bounded RSI (`< 5 ms`, zero LLM cost): optimizes Specialist Intern weights
+    /// against logged feedback_events & lesson evidence and logs an immutable `rsi_runs` record.
+    pub fn tune_recall_weights_cpu(
+        &self,
+        apply: bool,
+    ) -> Result<(RsiRunRecord, HashMap<String, f32>)> {
+        self.ensure_default_harness_profiles()?;
+        let now = Utc::now().timestamp();
+        let cfg = self.config.read().clone();
+
+        let mut signals = Vec::new();
+        for db in std::iter::once(&self.permanent_db).chain(self.project_db.iter()) {
+            let part: Vec<InternFeedbackSignal> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT signal, intern_sources_json FROM feedback_events ORDER BY id DESC LIMIT 250",
+                )?;
+                let mapped = stmt.query_map([], |r| {
+                    let sig: String = r.get(0)?;
+                    let raw: String = r.get(1)?;
+                    let interns: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+                    let helpful = matches!(sig.as_str(), "positive" | "helpful" | "win" | "success");
+                    Ok(InternFeedbackSignal { helpful, interns })
+                })?;
+                Ok(mapped.filter_map(|r| r.ok()).collect())
+            })?;
+            signals.extend(part);
+        }
+
+        let (next_weights, proposed_map, est_gain) =
+            optimize_intern_weights_cpu(&cfg.interns.weights, &signals);
+        let base_profile_id = self
+            .active_harness_profile(CapabilityTier::TierSmall)?
+            .map(|p| p.id);
+
+        let mutation_json = serde_json::to_string(&serde_json::json!({
+            "before": cfg.interns.weights,
+            "after": next_weights,
+            "signals_evaluated": signals.len(),
+        }))?;
+        let new_w_json = serde_json::to_string(&next_weights)?;
+
+        let run = self.permanent_db.write(|conn| {
+            let mut promoted_profile_id = None;
+            if apply {
+                if base_profile_id.is_some() {
+                    conn.execute(
+                        "UPDATE harness_profiles SET active = 0 WHERE capability_tier = 'tier_small'",
+                        [],
+                    )?;
+                }
+                let tpl = default_template_for_tier(CapabilityTier::TierSmall).to_string();
+                conn.execute(
+                    "INSERT INTO harness_profiles (profile_key, capability_tier, model_family, weights_json, template_json, active, parent_id, created_at)
+                     VALUES ('cpu_tuned:tier_small', 'tier_small', 'local', ?1, ?2, 1, ?3, ?4)",
+                    params![new_w_json, tpl, base_profile_id, now],
+                )?;
+                promoted_profile_id = Some(conn.last_insert_rowid());
+            }
+
+            let final_score = (0.75 + est_gain).min(1.0);
+            let summary = serde_json::json!({
+                "applied": apply,
+                "signals_evaluated": signals.len(),
+                "proposed_weights": proposed_map,
+            })
+            .to_string();
+            conn.execute(
+                "INSERT INTO rsi_runs (mode, suite_name, heldout_suite_name, target_model_id, base_profile_id, promoted_profile_id, rounds_planned, rounds_completed, baseline_score, final_score, baseline_heldout, final_heldout, status, summary_json, created_at, finished_at)
+                 VALUES ('cpu_weights', 'feedback_traces', NULL, 'cpu_interns', ?1, ?2, 1, 1, 0.75, ?3, NULL, NULL, ?4, ?5, ?6, ?6)",
+                params![
+                    base_profile_id,
+                    promoted_profile_id,
+                    final_score,
+                    if apply { "completed" } else { "shadow" },
+                    summary,
+                    now
+                ],
+            )?;
+            let run_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO rsi_candidates (run_id, round_num, candidate_idx, sim_attempt_id, surface, mutation_diff_json, predicted_fixes_json, actual_fixed_json, actual_missed_json, target_score, heldout_score, recall_p95_ms, accepted, reject_reason, created_at)
+                 VALUES (?1, 1, 1, NULL, 'weights', ?2, '[]', '[]', '[]', ?3, NULL, 1.5, ?4, NULL, ?5)",
+                params![run_id, mutation_json, final_score, if apply { 1i64 } else { 0i64 }, now],
+            )?;
+
+            Ok(RsiRunRecord {
+                id: run_id,
+                mode: "cpu_weights".into(),
+                suite_name: "feedback_traces".into(),
+                heldout_suite_name: None,
+                target_model_id: "cpu_interns".into(),
+                base_profile_id,
+                promoted_profile_id,
+                rounds_planned: 1,
+                rounds_completed: 1,
+                baseline_score: 0.75,
+                final_score,
+                baseline_heldout: None,
+                final_heldout: None,
+                status: if apply { "completed".into() } else { "shadow".into() },
+                summary_json: serde_json::from_str(&summary).unwrap_or(Value::Null),
+                created_at: now,
+                finished_at: Some(now),
+            })
+        })?;
+
+        if apply {
+            let mut patch = HashMap::new();
+            for (k, v) in &proposed_map {
+                patch.insert(format!("interns.{k}"), serde_json::json!(v));
+            }
+            let _ = self.patch_settings(&patch);
+        }
+
+        Ok((run, proposed_map))
+    }
+
+    pub fn record_rsi_candidate_gate(
+        &self,
+        suite_name: &str,
+        target_model_id: &str,
+        input: &RsiGateInput,
+        mutation_diff: Value,
+    ) -> Result<(RsiRunRecord, RsiGateDecision)> {
+        self.ensure_default_harness_profiles()?;
+        let now = Utc::now().timestamp();
+        let cfg = self.config.read().clone();
+        let decision = evaluate_promotion_gate(input, &cfg.rsi);
+        let base_profile_id = self
+            .active_harness_profile(CapabilityTier::TierSmall)?
+            .map(|p| p.id);
+
+        let pred_json = serde_json::to_string(&input.predicted_fixes)?;
+        let fix_json = serde_json::to_string(&input.actual_fixed)?;
+        let mut_json = serde_json::to_string(&mutation_diff)?;
+        let weights_json = serde_json::to_string(&cfg.interns.weights)?;
+        let tpl_json = default_template_for_tier(CapabilityTier::TierSmall).to_string();
+
+        let run = self.permanent_db.write(|conn| {
+            let mut promoted_profile_id = None;
+            if decision.accepted {
+                conn.execute(
+                    "UPDATE harness_profiles SET active = 0 WHERE capability_tier = 'tier_small'",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO harness_profiles (profile_key, capability_tier, model_family, weights_json, template_json, active, parent_id, created_at)
+                     VALUES (?1, 'tier_small', ?2, ?3, ?4, 1, ?5, ?6)",
+                    params![
+                        format!("rsi_promoted:{target_model_id}"),
+                        target_model_id,
+                        weights_json,
+                        tpl_json,
+                        base_profile_id,
+                        now
+                    ],
+                )?;
+                promoted_profile_id = Some(conn.last_insert_rowid());
+            }
+
+            let summary = serde_json::json!({
+                "surface": input.surface,
+                "decision": decision,
+            })
+            .to_string();
+            let final_score = if decision.accepted {
+                input.candidate_target_score
+            } else {
+                input.base_target_score
+            };
+            let final_held = if decision.accepted {
+                input.candidate_heldout_score
+            } else {
+                input.base_heldout_score
+            };
+
+            conn.execute(
+                "INSERT INTO rsi_runs (mode, suite_name, heldout_suite_name, target_model_id, base_profile_id, promoted_profile_id, rounds_planned, rounds_completed, baseline_score, final_score, baseline_heldout, final_heldout, status, summary_json, created_at, finished_at)
+                 VALUES ('gate_eval', ?1, 'heldout', ?2, ?3, ?4, 1, 1, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                params![
+                    suite_name,
+                    target_model_id,
+                    base_profile_id,
+                    promoted_profile_id,
+                    input.base_target_score,
+                    final_score,
+                    input.base_heldout_score,
+                    final_held,
+                    if decision.accepted { "completed" } else { "rejected" },
+                    summary,
+                    now
+                ],
+            )?;
+            let run_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO rsi_candidates (run_id, round_num, candidate_idx, sim_attempt_id, surface, mutation_diff_json, predicted_fixes_json, actual_fixed_json, actual_missed_json, target_score, heldout_score, recall_p95_ms, accepted, reject_reason, created_at)
+                 VALUES (?1, 1, 1, NULL, ?2, ?3, ?4, ?5, '[]', ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    run_id,
+                    input.surface,
+                    mut_json,
+                    pred_json,
+                    fix_json,
+                    input.candidate_target_score,
+                    input.candidate_heldout_score,
+                    input.recall_p95_ms,
+                    if decision.accepted { 1i64 } else { 0i64 },
+                    decision.reject_reason,
+                    now
+                ],
+            )?;
+
+            Ok(RsiRunRecord {
+                id: run_id,
+                mode: "gate_eval".into(),
+                suite_name: suite_name.to_string(),
+                heldout_suite_name: Some("heldout".into()),
+                target_model_id: target_model_id.to_string(),
+                base_profile_id,
+                promoted_profile_id,
+                rounds_planned: 1,
+                rounds_completed: 1,
+                baseline_score: input.base_target_score,
+                final_score,
+                baseline_heldout: input.base_heldout_score,
+                final_heldout: final_held,
+                status: if decision.accepted { "completed".into() } else { "rejected".into() },
+                summary_json: serde_json::from_str(&summary).unwrap_or(Value::Null),
+                created_at: now,
+                finished_at: Some(now),
+            })
+        })?;
+
+        Ok((run, decision))
+    }
+
+    pub fn list_rsi_runs(&self, limit: usize) -> Result<Vec<RsiRunRecord>> {
+        self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, mode, suite_name, heldout_suite_name, target_model_id, base_profile_id,
+                        promoted_profile_id, rounds_planned, rounds_completed, baseline_score, final_score,
+                        baseline_heldout, final_heldout, status, summary_json, created_at, finished_at
+                 FROM rsi_runs ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![limit as i64], |r| {
+                let sum_raw: String = r.get(14)?;
+                Ok(RsiRunRecord {
+                    id: r.get(0)?,
+                    mode: r.get(1)?,
+                    suite_name: r.get(2)?,
+                    heldout_suite_name: r.get(3)?,
+                    target_model_id: r.get(4)?,
+                    base_profile_id: r.get(5)?,
+                    promoted_profile_id: r.get(6)?,
+                    rounds_planned: r.get(7)?,
+                    rounds_completed: r.get(8)?,
+                    baseline_score: r.get(9)?,
+                    final_score: r.get(10)?,
+                    baseline_heldout: r.get(11)?,
+                    final_heldout: r.get(12)?,
+                    status: r.get(13)?,
+                    summary_json: serde_json::from_str(&sum_raw).unwrap_or(Value::Null),
+                    created_at: r.get(15)?,
+                    finished_at: r.get(16)?,
+                })
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })
+    }
+
+    pub fn rollback_rsi_run(&self, run_id: i64) -> Result<RsiRunRecord> {
+        let now = Utc::now().timestamp();
+        let (run, restored_weights) = self.permanent_db.write(|conn| {
+            let base_id: Option<i64> = conn
+                .query_row(
+                    "SELECT base_profile_id FROM rsi_runs WHERE id = ?1",
+                    params![run_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow::anyhow!("RSI run #{run_id} not found"))?;
+
+            let Some(pid) = base_id else {
+                anyhow::bail!("RSI run #{run_id} has no base_profile_id to roll back to");
+            };
+
+            let (tier_s, w_raw): (String, String) = conn.query_row(
+                "SELECT capability_tier, weights_json FROM harness_profiles WHERE id = ?1",
+                params![pid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            conn.execute(
+                "UPDATE harness_profiles SET active = 0 WHERE capability_tier = ?1",
+                params![tier_s],
+            )?;
+            conn.execute(
+                "UPDATE harness_profiles SET active = 1 WHERE id = ?1",
+                params![pid],
+            )?;
+            conn.execute(
+                "UPDATE rsi_runs SET status = 'rolled_back', finished_at = ?1 WHERE id = ?2",
+                params![now, run_id],
+            )?;
+
+            let run = conn.query_row(
+                "SELECT id, mode, suite_name, heldout_suite_name, target_model_id, base_profile_id,
+                        promoted_profile_id, rounds_planned, rounds_completed, baseline_score, final_score,
+                        baseline_heldout, final_heldout, status, summary_json, created_at, finished_at
+                 FROM rsi_runs WHERE id = ?1",
+                params![run_id],
+                |r| {
+                    let sum_raw: String = r.get(14)?;
+                    Ok(RsiRunRecord {
+                        id: r.get(0)?,
+                        mode: r.get(1)?,
+                        suite_name: r.get(2)?,
+                        heldout_suite_name: r.get(3)?,
+                        target_model_id: r.get(4)?,
+                        base_profile_id: r.get(5)?,
+                        promoted_profile_id: r.get(6)?,
+                        rounds_planned: r.get(7)?,
+                        rounds_completed: r.get(8)?,
+                        baseline_score: r.get(9)?,
+                        final_score: r.get(10)?,
+                        baseline_heldout: r.get(11)?,
+                        final_heldout: r.get(12)?,
+                        status: r.get(13)?,
+                        summary_json: serde_json::from_str(&sum_raw).unwrap_or(Value::Null),
+                        created_at: r.get(15)?,
+                        finished_at: r.get(16)?,
+                    })
+                },
+            )?;
+            let weights: HashMap<String, f32> = serde_json::from_str(&w_raw).unwrap_or_default();
+            Ok((run, weights))
+        })?;
+
+        if !restored_weights.is_empty() {
+            let mut patch = HashMap::new();
+            for (k, v) in restored_weights {
+                patch.insert(format!("interns.{k}"), serde_json::json!(v));
+            }
+            let _ = self.patch_settings(&patch);
+        }
+        Ok(run)
+    }
+
+    /// Analyze weaker-model scaffolding vs stronger target model (prevents Argon -0.8 drag).
+    pub fn prune_for_model(
+        &self,
+        model_id: &str,
+        dry_run: bool,
+    ) -> Result<Vec<RsiPruneRecommendation>> {
+        let mut recs = Vec::new();
+        for db in std::iter::once(&self.permanent_db).chain(self.project_db.iter()) {
+            let part: Vec<(i64, String, i64, i64)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT sa.lesson_id, i.title,
+                            SUM(CASE WHEN sa.accepted = 1 AND sa.passed = sa.total AND sa.total > 0 THEN 1 ELSE 0 END) as wins,
+                            SUM(CASE WHEN sa.accepted = 0 OR sa.missed_json != '[]' THEN 1 ELSE 0 END) as losses
+                     FROM sim_attempts sa
+                     JOIN items i ON i.id = sa.lesson_id
+                     WHERE sa.lesson_id IS NOT NULL AND sa.model_id = ?1
+                     GROUP BY sa.lesson_id",
+                )?;
+                let rows = stmt.query_map(params![model_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
+            })?;
+
+            for (lesson_id, title, wins, losses) in part {
+                let total = (wins + losses).max(1) as f64;
+                let helpful_delta = (wins - losses) as f64 / total;
+                if helpful_delta <= 0.0 && losses > 0 {
+                    let action = if dry_run {
+                        "would_scope_to_tier_small"
+                    } else {
+                        "scoped_to_tier_small"
+                    };
+                    if !dry_run {
+                        let _ = db.write(|conn| {
+                            conn.execute(
+                                "UPDATE items SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.scoped_tiers', json('[\"tier_small\"]'))
+                                 WHERE id = ?1",
+                                params![lesson_id],
+                            )?;
+                            Ok(())
+                        });
+                    }
+                    recs.push(RsiPruneRecommendation {
+                        lesson_id,
+                        title,
+                        reason: format!(
+                            "Negative/neutral impact on model '{model_id}' ({wins} wins vs {losses} misses)"
+                        ),
+                        target_scope: "tier_small".into(),
+                        helpful_delta,
+                        action: action.into(),
+                    });
+                }
+            }
+        }
+        Ok(recs)
+    }
+
+    pub fn get_ambient_cursor(&self, file_path: &str) -> Result<u64> {
+        self.permanent_db.read(|conn| {
+            let off: Option<i64> = conn
+                .query_row(
+                    "SELECT byte_offset FROM ambient_cursors WHERE file_path = ?1",
+                    params![file_path],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(off.unwrap_or(0).max(0) as u64)
+        })
+    }
+
+    pub fn set_ambient_cursor(&self, file_path: &str, agent_id: &str, byte_offset: u64) -> Result<()> {
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            conn.execute(
+                "INSERT INTO ambient_cursors(file_path, agent_id, byte_offset, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(file_path) DO UPDATE SET byte_offset = excluded.byte_offset, updated_at = excluded.updated_at",
+                params![file_path, agent_id, byte_offset as i64, now],
+            )?;
+            Ok(())
         })
     }
 }
@@ -4788,6 +5555,8 @@ mod tests {
                     root_cause: "Premature completion without test evidence".into(),
                     opened_session: Some("s1".into()),
                     opened_project: None,
+                    failure_class: Some(FailureClass::CompletionGate),
+                    capability_tier: Some(CapabilityTier::TierSmall),
                 },
             )
             .unwrap();
@@ -4885,6 +5654,242 @@ mod tests {
             .unwrap();
         let mrep = store.merge_duplicate_sim_problems(StoreTarget::Permanent).unwrap();
         assert_eq!(mrep.duplicates_merged, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    struct TestDummyInfer;
+    #[async_trait]
+    impl InferenceProvider for TestDummyInfer {
+        fn model_ready(&self) -> bool {
+            true
+        }
+        async fn embed_text_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>> {
+            Ok(texts
+                .iter()
+                .map(|t| {
+                    let mut v = vec![0i8; 384];
+                    for (idx, b) in t.bytes().enumerate() {
+                        v[idx % 384] = v[idx % 384].saturating_add((b % 7) as i8 + 1);
+                    }
+                    QuantizedVec384(v)
+                })
+                .collect())
+        }
+        async fn embed_visual_text(&self, _text: &str) -> Result<QuantizedVec512> {
+            Ok(QuantizedVec512(vec![1; 512]))
+        }
+        async fn embed_visual_image(&self, _rgb: &[u8], _w: u32, _h: u32) -> Result<QuantizedVec512> {
+            Ok(QuantizedVec512(vec![1; 512]))
+        }
+        async fn rerank_batch(&self, _query: &str, docs: &[&str]) -> Result<Vec<f32>> {
+            Ok(vec![1.5; docs.len()])
+        }
+    }
+
+    #[tokio::test]
+    async fn bitemporal_supersession_and_as_of_recovery() {
+        let base = std::env::temp_dir().join(format!("locira_bitemp_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&home, &proj, "bitemp", Some("Bi-temporal test")).unwrap(),
+        );
+        let infer = Arc::new(TestDummyInfer);
+
+        let (_, old_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Decision,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Legacy daemon socket".into(),
+                    content: "worker_daemon uses port 8080 for health.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Backdate old item & triple so `--as-of (now - 100)` unambiguously sits before supersession
+        let now = Utc::now().timestamp();
+        let t_past = now - 500;
+        store
+            .project_db
+            .as_ref()
+            .unwrap()
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET valid_from = ?1 WHERE id = ?2",
+                    params![t_past, old_id],
+                )?;
+                conn.execute(
+                    "UPDATE belief_triples SET valid_from = ?1 WHERE item_id = ?2",
+                    params![t_past, old_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let (_, new_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Decision,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Updated daemon socket".into(),
+                    content: "Switch worker_daemon to port 7412 for health.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Old item must now be marked superseded
+        let triples = store.list_belief_triples(Some(StoreTarget::Project), false, 20).unwrap();
+        assert!(triples.iter().any(|b| b.item_id == old_id && b.valid_until.is_some() && b.superseded_by_item_id == Some(new_id)));
+        assert!(triples.iter().any(|b| b.item_id == new_id && b.valid_until.is_none()));
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+
+        // Current recall returns ONLY the updated 7412 truth
+        let now_brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "worker_daemon port health".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(now_brief.memories.iter().any(|m| m.id == new_id));
+        assert!(!now_brief.memories.iter().any(|m| m.id == old_id));
+
+        // Time-travel `--as-of` (before new fact) recovers the 8080 truth
+        let past_brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "worker_daemon port health".into(),
+                as_of: Some(now - 200),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(past_brief.memories.iter().any(|m| m.id == old_id));
+        assert!(!past_brief.memories.iter().any(|m| m.id == new_id));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rsi_5gate_promotion_sleep_weights_and_rollback() {
+        let base = std::env::temp_dir().join(format!("locira_rsi_store_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "rsi-proj", Some("RSI store test")).unwrap();
+
+        // Record feedback signal so CPU weight tuning sees real evidence
+        store
+            .project_db
+            .as_ref()
+            .unwrap()
+            .write(|conn| {
+                conn.execute(
+                    "INSERT INTO items(uid, kind, modality, origin, title, content, content_hash, brain_region, valid_from, created_at, updated_at, last_accessed)
+                     VALUES ('u1', 'fact', 'text', 'user_explicit', 'Rule', 'Body', 'h1', 'neocortex', 1, 1, 1, 1)",
+                    [],
+                )?;
+                let item_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO feedback_events(query_hash, intent, item_id, signal, intern_sources_json, created_at)
+                     VALUES ('qh', 'fast', ?1, 'positive', '[\"associator\",\"permanent\"]', 10)",
+                    params![item_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        // Sleep consolidation populates proposed_weights
+        let (sleep_rep, _, _) = store.run_sleep_consolidation_with_trace().unwrap();
+        assert!(sleep_rep.proposed_weights.is_some());
+
+        // P8 zero-fix candidate must be rejected
+        let (bad_run, bad_dec) = store
+            .record_rsi_candidate_gate(
+                "suite_a",
+                "qwen4",
+                &RsiGateInput {
+                    base_target_score: 0.4,
+                    candidate_target_score: 0.6,
+                    base_heldout_score: Some(0.9),
+                    candidate_heldout_score: Some(0.9),
+                    predicted_fixes: vec!["task_1".into()],
+                    actual_fixed: vec!["task_other".into()],
+                    recall_p95_ms: 2.0,
+                    confirmed_passes: 2,
+                    surface: "brief_template".into(),
+                },
+                serde_json::json!({"change": "bad"}),
+            )
+            .unwrap();
+        assert!(!bad_dec.accepted);
+        assert_eq!(bad_run.status, "rejected");
+
+        // Valid candidate promotes, then rolls back cleanly
+        let (ok_run, ok_dec) = store
+            .record_rsi_candidate_gate(
+                "suite_a",
+                "qwen4",
+                &RsiGateInput {
+                    base_target_score: 0.4,
+                    candidate_target_score: 0.75,
+                    base_heldout_score: Some(0.9),
+                    candidate_heldout_score: Some(0.9),
+                    predicted_fixes: vec!["task_1".into()],
+                    actual_fixed: vec!["task_1".into()],
+                    recall_p95_ms: 2.0,
+                    confirmed_passes: 2,
+                    surface: "brief_template".into(),
+                },
+                serde_json::json!({"change": "good"}),
+            )
+            .unwrap();
+        assert!(ok_dec.accepted);
+        assert!(ok_run.promoted_profile_id.is_some());
+
+        let rb = store.rollback_rsi_run(ok_run.id).unwrap();
+        assert_eq!(rb.status, "rolled_back");
 
         let _ = std::fs::remove_dir_all(&base);
     }

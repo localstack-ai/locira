@@ -236,6 +236,8 @@ CREATE TABLE IF NOT EXISTS sim_problems (
     root_cause       TEXT NOT NULL,
     normalized_cause TEXT NOT NULL,
     status           TEXT NOT NULL DEFAULT 'open',
+    failure_class    TEXT NOT NULL DEFAULT 'unknown',
+    capability_tier  TEXT,
     opened_session   TEXT,
     opened_project   TEXT,
     created_at       INTEGER NOT NULL,
@@ -270,5 +272,81 @@ CREATE TABLE IF NOT EXISTS sim_aliases (
     alias_code           TEXT PRIMARY KEY,
     canonical_problem_id INTEGER NOT NULL REFERENCES sim_problems(id) ON DELETE CASCADE,
     merged_at            INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS belief_triples (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id               INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    subject               TEXT NOT NULL,
+    predicate             TEXT NOT NULL,
+    object_val            TEXT NOT NULL,
+    normalized_key        TEXT NOT NULL,
+    confidence            REAL NOT NULL DEFAULT 0.85,
+    valid_from            INTEGER NOT NULL,
+    valid_until           INTEGER,
+    superseded_by_item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    created_at            INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_belief_key ON belief_triples(normalized_key, valid_until);
+CREATE INDEX IF NOT EXISTS idx_belief_item ON belief_triples(item_id);
+
+CREATE TABLE IF NOT EXISTS harness_profiles (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_key     TEXT NOT NULL,
+    capability_tier TEXT NOT NULL,
+    model_family    TEXT,
+    weights_json    TEXT NOT NULL,
+    template_json   TEXT NOT NULL,
+    active          INTEGER NOT NULL DEFAULT 0,
+    parent_id       INTEGER REFERENCES harness_profiles(id) ON DELETE SET NULL,
+    created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_harness_active ON harness_profiles(capability_tier, active);
+
+CREATE TABLE IF NOT EXISTS rsi_runs (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    mode                TEXT NOT NULL,
+    suite_name          TEXT NOT NULL,
+    heldout_suite_name  TEXT,
+    target_model_id     TEXT NOT NULL,
+    base_profile_id     INTEGER REFERENCES harness_profiles(id),
+    promoted_profile_id INTEGER REFERENCES harness_profiles(id),
+    rounds_planned      INTEGER NOT NULL,
+    rounds_completed    INTEGER NOT NULL DEFAULT 0,
+    baseline_score      REAL NOT NULL,
+    final_score         REAL NOT NULL,
+    baseline_heldout    REAL,
+    final_heldout       REAL,
+    status              TEXT NOT NULL DEFAULT 'running',
+    summary_json        TEXT NOT NULL DEFAULT '{}',
+    created_at          INTEGER NOT NULL,
+    finished_at         INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS rsi_candidates (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id               INTEGER NOT NULL REFERENCES rsi_runs(id) ON DELETE CASCADE,
+    round_num            INTEGER NOT NULL,
+    candidate_idx        INTEGER NOT NULL,
+    sim_attempt_id       INTEGER REFERENCES sim_attempts(id) ON DELETE SET NULL,
+    surface              TEXT NOT NULL,
+    mutation_diff_json   TEXT NOT NULL,
+    predicted_fixes_json TEXT NOT NULL DEFAULT '[]',
+    actual_fixed_json    TEXT NOT NULL DEFAULT '[]',
+    actual_missed_json   TEXT NOT NULL DEFAULT '[]',
+    target_score         REAL NOT NULL,
+    heldout_score        REAL,
+    recall_p95_ms        REAL NOT NULL,
+    accepted             INTEGER NOT NULL DEFAULT 0,
+    reject_reason        TEXT,
+    created_at           INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rsi_cand_run ON rsi_candidates(run_id, round_num);
+
+CREATE TABLE IF NOT EXISTS ambient_cursors (
+    file_path   TEXT PRIMARY KEY,
+    agent_id    TEXT NOT NULL,
+    byte_offset INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL
 );
 "#;

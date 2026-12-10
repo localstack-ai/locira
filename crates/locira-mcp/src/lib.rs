@@ -48,7 +48,8 @@ pub fn mcp_tool_definitions() -> Value {
                         "token_budget": { "type": "integer" },
                         "session_id": { "type": "string" },
                         "delta": { "type": "boolean" },
-                        "include_cross_project": { "type": "boolean" }
+                        "include_cross_project": { "type": "boolean" },
+                        "as_of": { "type": "string", "description": "Optional YYYY-MM-DD, RFC3339, or Unix timestamp for bi-temporal time-travel recall." }
                     },
                     "required": ["query"]
                 }
@@ -223,6 +224,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "properties": {
                         "root_cause": { "type": "string" },
                         "opened_session": { "type": "string" },
+                        "failure_class": { "type": "string", "enum": ["unknown", "retrieval_miss", "context_dilution", "stale_contradiction", "interface_contract", "completion_gate", "policy_ceiling"] },
+                        "capability_tier": { "type": "string", "enum": ["tier_small", "tier_mid", "tier_frontier"] },
                         "store": { "type": "string", "enum": ["project", "permanent"] }
                     },
                     "required": ["root_cause"]
@@ -274,6 +277,16 @@ pub fn mcp_tool_definitions() -> Value {
                     "properties": {
                         "query": { "type": "string" },
                         "status": { "type": "string", "enum": ["open", "resolved", "all"] },
+                        "limit": { "type": "integer" }
+                    }
+                }
+            },
+            {
+                "name": "locira_rsi_status",
+                "description": "Inspect active model-tiered harness profiles and recent Bounded Continual RSI runs.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
                         "limit": { "type": "integer" }
                     }
                 }
@@ -423,6 +436,10 @@ async fn call_tool(
                 include_private: false,
                 include_history: false,
                 source_label: Some("mcp".into()),
+                as_of: args
+                    .get("as_of")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| locira_core::belief::parse_as_of_timestamp(s).ok()),
             };
             let mut brief = researcher.recall(&req).await?;
             brief.attention_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();
@@ -773,6 +790,14 @@ async fn call_tool(
                     root_cause: args.get("root_cause").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     opened_session: args.get("opened_session").and_then(|v| v.as_str()).map(|s| s.to_string()),
                     opened_project: None,
+                    failure_class: args
+                        .get("failure_class")
+                        .and_then(|v| v.as_str())
+                        .map(locira_core::types::FailureClass::from_str),
+                    capability_tier: args
+                        .get("capability_tier")
+                        .and_then(|v| v.as_str())
+                        .map(locira_core::types::CapabilityTier::from_str),
                 },
             )?;
             serde_json::to_value(rec)?
@@ -841,6 +866,12 @@ async fn call_tool(
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
             let list = store.list_sim_problems(None, query, status, limit)?;
             serde_json::to_value(list)?
+        }
+        "locira_rsi_status" => {
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+            let profiles = store.list_harness_profiles()?;
+            let runs = store.list_rsi_runs(limit)?;
+            json!({ "profiles": profiles, "runs": runs })
         }
         _ => anyhow::bail!("Unknown MCP tool: {name}"),
     };
@@ -918,7 +949,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 17);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);

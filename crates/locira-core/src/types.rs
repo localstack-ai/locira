@@ -753,6 +753,8 @@ pub struct RecallRequest {
     pub include_private: bool,
     pub include_history: bool,
     pub source_label: Option<String>,
+    #[serde(default)]
+    pub as_of: Option<i64>,
 }
 
 impl Default for RecallRequest {
@@ -769,6 +771,7 @@ impl Default for RecallRequest {
             include_private: false,
             include_history: false,
             source_label: None,
+            as_of: None,
         }
     }
 }
@@ -871,6 +874,10 @@ pub struct ResearchBrief {
     pub attention_pokes: Vec<AttentionItem>,
     #[serde(default)]
     pub sim_context: Vec<SimProblemRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1039,6 +1046,76 @@ impl SimProblemStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    #[default]
+    Unknown,
+    RetrievalMiss,
+    ContextDilution,
+    StaleContradiction,
+    InterfaceContract,
+    CompletionGate,
+    PolicyCeiling,
+}
+
+impl FailureClass {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::RetrievalMiss => "retrieval_miss",
+            Self::ContextDilution => "context_dilution",
+            Self::StaleContradiction => "stale_contradiction",
+            Self::InterfaceContract => "interface_contract",
+            Self::CompletionGate => "completion_gate",
+            Self::PolicyCeiling => "policy_ceiling",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "retrieval_miss" => Self::RetrievalMiss,
+            "context_dilution" => Self::ContextDilution,
+            "stale_contradiction" => Self::StaleContradiction,
+            "interface_contract" => Self::InterfaceContract,
+            "completion_gate" => Self::CompletionGate,
+            "policy_ceiling" => Self::PolicyCeiling,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn is_harness_fixable(&self) -> bool {
+        !matches!(self, Self::PolicyCeiling)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityTier {
+    #[default]
+    TierSmall,
+    TierMid,
+    TierFrontier,
+}
+
+impl CapabilityTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::TierSmall => "tier_small",
+            Self::TierMid => "tier_mid",
+            Self::TierFrontier => "tier_frontier",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "tier_mid" | "mid" => Self::TierMid,
+            "tier_frontier" | "frontier" => Self::TierFrontier,
+            _ => Self::TierSmall,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimProblem {
     pub id: i64,
@@ -1046,6 +1123,10 @@ pub struct SimProblem {
     pub root_cause: String,
     pub normalized_cause: String,
     pub status: SimProblemStatus,
+    #[serde(default)]
+    pub failure_class: FailureClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_tier: Option<CapabilityTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1096,6 +1177,10 @@ pub struct OpenSimProblemRequest {
     pub root_cause: String,
     pub opened_session: Option<String>,
     pub opened_project: Option<String>,
+    #[serde(default)]
+    pub failure_class: Option<FailureClass>,
+    #[serde(default)]
+    pub capability_tier: Option<CapabilityTier>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1195,6 +1280,132 @@ pub enum TelemetryEvent {
         score: f64,
         autonomy: String,
     },
+    RsiProgress {
+        run_id: i64,
+        round: usize,
+        message: String,
+        score: f64,
+    },
+    BeliefSuperseded {
+        old_item_id: i64,
+        new_item_id: i64,
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeliefTriple {
+    pub id: i64,
+    pub item_id: i64,
+    pub subject: String,
+    pub predicate: String,
+    pub object_val: String,
+    pub normalized_key: String,
+    pub confidence: f64,
+    pub valid_from: i64,
+    pub valid_until: Option<i64>,
+    pub superseded_by_item_id: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HarnessProfile {
+    pub id: i64,
+    pub profile_key: String,
+    pub capability_tier: CapabilityTier,
+    pub model_family: Option<String>,
+    pub weights_json: serde_json::Value,
+    pub template_json: serde_json::Value,
+    pub active: bool,
+    pub parent_id: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiRunRecord {
+    pub id: i64,
+    pub mode: String,
+    pub suite_name: String,
+    pub heldout_suite_name: Option<String>,
+    pub target_model_id: String,
+    pub base_profile_id: Option<i64>,
+    pub promoted_profile_id: Option<i64>,
+    pub rounds_planned: i64,
+    pub rounds_completed: i64,
+    pub baseline_score: f64,
+    pub final_score: f64,
+    pub baseline_heldout: Option<f64>,
+    pub final_heldout: Option<f64>,
+    pub status: String,
+    pub summary_json: serde_json::Value,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiCandidateRecord {
+    pub id: i64,
+    pub run_id: i64,
+    pub round_num: i64,
+    pub candidate_idx: i64,
+    pub sim_attempt_id: Option<i64>,
+    pub surface: String,
+    pub mutation_diff_json: serde_json::Value,
+    pub predicted_fixes: Vec<String>,
+    pub actual_fixed: Vec<String>,
+    pub actual_missed: Vec<String>,
+    pub target_score: f64,
+    pub heldout_score: Option<f64>,
+    pub recall_p95_ms: f64,
+    pub accepted: bool,
+    pub reject_reason: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiGateInput {
+    pub base_target_score: f64,
+    pub candidate_target_score: f64,
+    pub base_heldout_score: Option<f64>,
+    pub candidate_heldout_score: Option<f64>,
+    pub predicted_fixes: Vec<String>,
+    pub actual_fixed: Vec<String>,
+    pub recall_p95_ms: f64,
+    pub confirmed_passes: usize,
+    pub surface: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiGateDecision {
+    pub accepted: bool,
+    pub reject_reason: Option<String>,
+    pub target_delta: f64,
+    pub heldout_delta: Option<f64>,
+    pub realized_predicted_fixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RsiPruneRecommendation {
+    pub lesson_id: i64,
+    pub title: String,
+    pub reason: String,
+    pub target_scope: String,
+    pub helpful_delta: f64,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AmbientExtraction {
+    pub agent: String,
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    pub salience: f64,
+    pub trigger_pattern: Option<String>,
+    pub procedure_text: Option<String>,
+    pub due_at: Option<i64>,
+    pub is_poke: bool,
+    pub is_lesson: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

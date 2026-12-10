@@ -79,6 +79,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/sim/open", post(post_sim_open))
         .route("/v1/sim/attempt", post(post_sim_attempt))
         .route("/v1/sim/verify", post(post_sim_verify))
+        .route("/v1/rsi/status", get(get_rsi_status))
+        .route("/v1/rsi/runs", get(get_rsi_runs))
+        .route("/v1/rsi/tune-recall", post(post_rsi_tune_recall))
+        .route("/v1/rsi/rollback/{id}", post(post_rsi_rollback))
+        .route("/v1/beliefs", get(get_beliefs))
         .route("/v1/telemetry/event", post(post_telemetry_event))
         .route("/v1/recall/stream", get(ws_recall_stream))
         .route("/v1/mcp", post(post_mcp))
@@ -232,6 +237,7 @@ struct ItemsQuery {
     offset: Option<usize>,
     include_private: Option<String>,
     region: Option<String>,
+    as_of: Option<i64>,
 }
 
 async fn viewer_items(
@@ -244,7 +250,7 @@ async fn viewer_items(
         || q.include_private.as_deref() == Some("true");
     match st
         .store
-        .viewer_items(limit, offset, priv_flag, q.region.as_deref())
+        .viewer_items_as_of(limit, offset, priv_flag, q.region.as_deref(), q.as_of)
     {
         Ok((total, items)) => Json(json!({ "total": total, "items": items })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
@@ -459,6 +465,7 @@ struct HttpRecallBody {
     include_cross_project: Option<bool>,
     include_private: Option<bool>,
     source_label: Option<String>,
+    as_of: Option<i64>,
 }
 
 async fn post_recall(
@@ -481,6 +488,7 @@ async fn post_recall(
         include_private: body.include_private.unwrap_or(false),
         include_history: false,
         source_label: body.source_label.or_else(|| Some("http".into())),
+        as_of: body.as_of,
     };
     match st.researcher.recall(&req).await {
         Ok(brief) => Json(json!(brief)).into_response(),
@@ -640,6 +648,8 @@ async fn get_sim_problems(
 struct HttpSimOpenBody {
     root_cause: String,
     opened_session: Option<String>,
+    failure_class: Option<String>,
+    capability_tier: Option<String>,
     store: Option<String>,
 }
 
@@ -658,6 +668,14 @@ async fn post_sim_open(
             root_cause: body.root_cause,
             opened_session: body.opened_session,
             opened_project: None,
+            failure_class: body
+                .failure_class
+                .as_deref()
+                .map(locira_core::types::FailureClass::from_str),
+            capability_tier: body
+                .capability_tier
+                .as_deref()
+                .map(locira_core::types::CapabilityTier::from_str),
         },
     ) {
         Ok(rec) => Json(json!(rec)).into_response(),
@@ -746,6 +764,84 @@ async fn post_sim_verify(
     ) {
         Ok((att, p_status)) => Json(json!({ "attempt": att, "problem_status": p_status.as_str() })).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn get_rsi_status(State(st): State<AppState>) -> impl IntoResponse {
+    let profiles = st.store.list_harness_profiles().unwrap_or_default();
+    let runs = st.store.list_rsi_runs(15).unwrap_or_default();
+    let cfg = st.store.config.read().rsi.clone();
+    Json(json!({ "config": cfg, "profiles": profiles, "runs": runs }))
+}
+
+#[derive(Deserialize)]
+struct RsiRunsQuery {
+    limit: Option<usize>,
+}
+
+async fn get_rsi_runs(
+    State(st): State<AppState>,
+    Query(q): Query<RsiRunsQuery>,
+) -> impl IntoResponse {
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    match st.store.list_rsi_runs(limit) {
+        Ok(runs) => Json(json!({ "runs": runs })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RsiTuneBody {
+    apply: Option<bool>,
+}
+
+async fn post_rsi_tune_recall(
+    State(st): State<AppState>,
+    Json(body): Json<RsiTuneBody>,
+) -> impl IntoResponse {
+    let apply = body.apply.unwrap_or(false);
+    match st.store.tune_recall_weights_cpu(apply) {
+        Ok((run, proposed)) => {
+            let _ = st
+                .telemetry_sink
+                .emit(TelemetryEvent::RsiProgress {
+                    run_id: run.id,
+                    round: 1,
+                    message: format!("CPU intern weight tune (apply={apply})"),
+                    score: run.final_score,
+                })
+                .await;
+            Json(json!({ "run": run, "proposed_weights": proposed })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn post_rsi_rollback(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match st.store.rollback_rsi_run(id) {
+        Ok(run) => Json(json!({ "run": run })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BeliefsQuery {
+    active_only: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn get_beliefs(
+    State(st): State<AppState>,
+    Query(q): Query<BeliefsQuery>,
+) -> impl IntoResponse {
+    let active_only = q.active_only.as_deref() == Some("1") || q.active_only.as_deref() == Some("true");
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    match st.store.list_belief_triples(None, active_only, limit) {
+        Ok(triples) => Json(json!({ "triples": triples })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     }
 }
 

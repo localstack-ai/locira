@@ -15,6 +15,9 @@ pub struct LociraConfig {
     pub retention: RetentionSection,
     pub sleep: SleepSection,
     pub attention: AttentionSection,
+    pub inference: InferenceSection,
+    pub rsi: RsiSection,
+    pub ambient: AmbientSection,
     pub faces: FacesSection,
     pub value: ValueSection,
 }
@@ -46,6 +49,9 @@ pub struct RecallSection {
     pub beta_spread: f32,
     pub max_round2_projects: usize,
     pub round2_timeout_ms: u64,
+    pub min_rerank_score: f64,
+    pub max_playbooks_packed: usize,
+    pub mmr_lambda: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +261,147 @@ impl AttentionSection {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct InferenceSection {
+    pub provider: String,
+    pub embed_model: String,
+    pub rerank_model: String,
+    pub api_base: String,
+    pub api_key: String,
+    pub timeout_secs: u64,
+}
+
+impl Default for InferenceSection {
+    fn default() -> Self {
+        Self {
+            provider: "cpu_builtin".into(),
+            embed_model: "BAAI/bge-small-en-v1.5".into(),
+            rerank_model: "ms-marco-MiniLM-L-6-v2".into(),
+            api_base: String::new(),
+            api_key: String::new(),
+            timeout_secs: 15,
+        }
+    }
+}
+
+impl InferenceSection {
+    pub const ALLOWED_PROVIDERS: [&'static str; 5] = [
+        "cpu_builtin",
+        "switchyard",
+        "openai_compatible",
+        "openai",
+        "ollama",
+    ];
+
+    pub fn is_valid_provider(p: &str) -> bool {
+        Self::ALLOWED_PROVIDERS.contains(&p)
+    }
+
+    pub fn effective_api_base(&self) -> String {
+        let trimmed = self.api_base.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+        match self.provider.as_str() {
+            "switchyard" => "http://127.0.0.1:8899/v1".into(),
+            "ollama" | "openai_compatible" => "http://127.0.0.1:11434/v1".into(),
+            "openai" => "https://api.openai.com/v1".into(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn resolve_api_key(&self) -> Option<String> {
+        let raw = self.api_key.trim();
+        if let Some(var_name) = raw.strip_prefix("env:") {
+            let var = var_name.trim();
+            if var.is_empty() {
+                return None;
+            }
+            return std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        }
+        if !raw.is_empty() {
+            return Some(raw.to_string());
+        }
+        if self.provider == "openai" {
+            return std::env::var("OPENAI_API_KEY")
+                .ok()
+                .filter(|v| !v.trim().is_empty());
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RsiSection {
+    pub enabled: bool,
+    pub auto_tune_recall_in_sleep: bool,
+    pub auto_apply_cpu_weights: bool,
+    pub max_rounds: usize,
+    pub candidates_per_round: usize,
+    pub min_target_gain: f64,
+    pub max_heldout_drop: f64,
+    pub require_predicted_fix: bool,
+    pub latency_budget_ms: f64,
+    pub confirm_seeds: usize,
+    pub allow_prompt_evolution: bool,
+    pub allow_verifier_synthesis: bool,
+}
+
+impl Default for RsiSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_tune_recall_in_sleep: true,
+            auto_apply_cpu_weights: false,
+            max_rounds: 3,
+            candidates_per_round: 3,
+            min_target_gain: 0.01,
+            max_heldout_drop: 0.01,
+            require_predicted_fix: true,
+            latency_budget_ms: 25.0,
+            confirm_seeds: 2,
+            allow_prompt_evolution: true,
+            allow_verifier_synthesis: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AmbientSection {
+    pub enabled: bool,
+    pub poll_secs: u64,
+    pub max_bytes_per_tick: usize,
+    pub auto_extract_lessons: bool,
+    pub auto_extract_pokes: bool,
+    pub auto_extract_sim: bool,
+    pub min_salience: f64,
+    pub sources: Vec<String>,
+    pub exclude_paths: Vec<String>,
+}
+
+impl Default for AmbientSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            poll_secs: 15,
+            max_bytes_per_tick: 262_144,
+            auto_extract_lessons: true,
+            auto_extract_pokes: true,
+            auto_extract_sim: true,
+            min_salience: 0.55,
+            sources: vec![
+                "claude-code".into(),
+                "codex".into(),
+                "gemini-cli".into(),
+            ],
+            exclude_paths: vec!["**/secrets/**".into(), "**/.env*".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FacesSection {
     pub auto_link: bool,
     pub threshold: f64,
@@ -297,6 +444,9 @@ impl Default for RecallSection {
             beta_spread: 0.15,
             max_round2_projects: 2,
             round2_timeout_ms: 40,
+            min_rerank_score: 0.24,
+            max_playbooks_packed: 4,
+            mmr_lambda: 0.75,
         }
     }
 }
@@ -434,6 +584,9 @@ impl Default for LociraConfig {
             retention: RetentionSection::default(),
             sleep: SleepSection::default(),
             attention: AttentionSection::default(),
+            inference: InferenceSection::default(),
+            rsi: RsiSection::default(),
+            ambient: AmbientSection::default(),
             faces: FacesSection::default(),
             value: ValueSection::default(),
         }
@@ -608,6 +761,59 @@ impl LociraConfig {
         m.insert(
             "recall.default_token_budget".into(),
             serde_json::json!(self.recall.default_token_budget),
+        );
+        m.insert(
+            "recall.min_rerank_score".into(),
+            serde_json::json!(self.recall.min_rerank_score),
+        );
+        m.insert(
+            "recall.max_playbooks_packed".into(),
+            serde_json::json!(self.recall.max_playbooks_packed),
+        );
+        m.insert(
+            "recall.mmr_lambda".into(),
+            serde_json::json!(self.recall.mmr_lambda),
+        );
+        m.insert(
+            "inference.provider".into(),
+            serde_json::json!(self.inference.provider),
+        );
+        m.insert(
+            "inference.embed_model".into(),
+            serde_json::json!(self.inference.embed_model),
+        );
+        m.insert(
+            "inference.rerank_model".into(),
+            serde_json::json!(self.inference.rerank_model),
+        );
+        m.insert("rsi.enabled".into(), serde_json::json!(self.rsi.enabled));
+        m.insert(
+            "rsi.auto_tune_recall_in_sleep".into(),
+            serde_json::json!(self.rsi.auto_tune_recall_in_sleep),
+        );
+        m.insert(
+            "rsi.auto_apply_cpu_weights".into(),
+            serde_json::json!(self.rsi.auto_apply_cpu_weights),
+        );
+        m.insert(
+            "rsi.max_heldout_drop".into(),
+            serde_json::json!(self.rsi.max_heldout_drop),
+        );
+        m.insert(
+            "rsi.latency_budget_ms".into(),
+            serde_json::json!(self.rsi.latency_budget_ms),
+        );
+        m.insert(
+            "ambient.enabled".into(),
+            serde_json::json!(self.ambient.enabled),
+        );
+        m.insert(
+            "ambient.poll_secs".into(),
+            serde_json::json!(self.ambient.poll_secs),
+        );
+        m.insert(
+            "ambient.min_salience".into(),
+            serde_json::json!(self.ambient.min_salience),
         );
         m.insert(
             "interns.permanent".into(),
@@ -835,6 +1041,89 @@ impl LociraConfig {
                 "recall.default_token_budget" => {
                     if let Some(n) = v.as_u64() {
                         self.recall.default_token_budget = (n as usize).clamp(200, 32000);
+                    }
+                }
+                "recall.min_rerank_score" => {
+                    if let Some(n) = v.as_f64() {
+                        self.recall.min_rerank_score = n.clamp(0.0, 0.95);
+                    }
+                }
+                "recall.max_playbooks_packed" => {
+                    if let Some(n) = v.as_u64() {
+                        self.recall.max_playbooks_packed = (n as usize).clamp(1, 16);
+                    }
+                }
+                "recall.mmr_lambda" => {
+                    if let Some(n) = v.as_f64() {
+                        self.recall.mmr_lambda = n.clamp(0.0, 1.0);
+                    }
+                }
+                "inference.provider" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if InferenceSection::is_valid_provider(&norm) {
+                            self.inference.provider = norm;
+                        }
+                    }
+                }
+                "inference.embed_model" => {
+                    if let Some(s) = v.as_str() {
+                        self.inference.embed_model = s.trim().to_string();
+                    }
+                }
+                "inference.rerank_model" => {
+                    if let Some(s) = v.as_str() {
+                        self.inference.rerank_model = s.trim().to_string();
+                    }
+                }
+                "inference.api_base" => {
+                    if let Some(s) = v.as_str() {
+                        self.inference.api_base = s.trim().to_string();
+                    }
+                }
+                "inference.api_key" => {
+                    if let Some(s) = v.as_str() {
+                        self.inference.api_key = s.trim().to_string();
+                    }
+                }
+                "rsi.enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.rsi.enabled = b;
+                    }
+                }
+                "rsi.auto_tune_recall_in_sleep" => {
+                    if let Some(b) = v.as_bool() {
+                        self.rsi.auto_tune_recall_in_sleep = b;
+                    }
+                }
+                "rsi.auto_apply_cpu_weights" => {
+                    if let Some(b) = v.as_bool() {
+                        self.rsi.auto_apply_cpu_weights = b;
+                    }
+                }
+                "rsi.max_heldout_drop" => {
+                    if let Some(n) = v.as_f64() {
+                        self.rsi.max_heldout_drop = n.clamp(0.0, 0.2);
+                    }
+                }
+                "rsi.latency_budget_ms" => {
+                    if let Some(n) = v.as_f64() {
+                        self.rsi.latency_budget_ms = n.clamp(1.0, 1000.0);
+                    }
+                }
+                "ambient.enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.enabled = b;
+                    }
+                }
+                "ambient.poll_secs" => {
+                    if let Some(n) = v.as_u64() {
+                        self.ambient.poll_secs = n.clamp(3, 3600);
+                    }
+                }
+                "ambient.min_salience" => {
+                    if let Some(n) = v.as_f64() {
+                        self.ambient.min_salience = n.clamp(0.1, 0.99);
                     }
                 }
                 "interns.permanent" => {
