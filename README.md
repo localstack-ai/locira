@@ -82,8 +82,8 @@ Verified with isolated `python3 -I` unit tests ([`benchmarks/EVOLVING_API_CODING
 | **3-Era Evolving-API Coding (`12` tests)** | `Granite-4.2-3B-Q4_K_M` (`CPU`) | Naive `3/12 (25.0%)` | **`12/12 (100.0%)`** | **`+75.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
 | **3-Era Evolving-API Coding (`12` tests)** | `Inkling-2-Mini-IQ4R` (`GPU`) | Naive `2/12 (16.7%)` | **`12/12 (100.0%)`** | **`+83.3 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
 | **3-Era Evolving-API Coding (`12` tests)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `6/12 (50.0%)` | **`12/12 (100.0%)`** | **`+50.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
-| **Official Public `LoCoMo` (`N=97`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | NoMem `8/97 (8.2%)` / Naive `39/97 (40.2%)` | **`37/97 (38.1%)`** | `p50=2.51 ms`, `p95=2.84 ms`; Open-Domain `15.4%` vs Naive `0%` |
-| **Official Public `LongMemEval-S` (`N=60`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `35/60 (58.3%)` | **`34/60 (56.7%)`** *(from `30.0%`)* | **`+26.7 pp`** from stopword/rerank fix; **`90%` (`9/10`)** `temporal-reasoning` vs Naive `80%` (`0/10` `single-session-preference` on FTS5+hashing without neural ONNX embedder) |
+| **Official Public `LoCoMo` (`N=97`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | NoMem `20/97 (20.6%)` / Naive `58/97 (59.8%)` | **`65/97 (67.0%)`** *(Neural ONNX CPU)* | **`+7.2 pp` vs Naive RAG**: Open-Domain **`46.2%`** (2x Naive), Multi-Hop **`87.5%`**, Temporal **`85.0%`**, `47.62 ms` host CPU `p50` |
+| **Official Public `LongMemEval-S` (`N=60`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `44/60 (73.3%)` | **`46/60 (76.7%)`** *(Neural ONNX CPU)* | **`+3.4 pp` vs Naive RAG**: **`10/10 (100%)`** `knowledge-update`, **`40%` vs `30%`** `multi-session`, MaxP sliding-window MiniLM rerank (`268.36 ms p50`) |
 
 ---
 
@@ -144,6 +144,10 @@ locira lesson outcome 2 --success --session sess_3
 
 # Recall across Permanent + Project brains
 locira recall "modifying frontend adapters" --json
+
+# Optional: Pull quantized local CPU ONNX semantic embedder (34 MB) + cross-encoder reranker (23 MB)
+locira models pull --role text_embed
+locira models pull --role reranker
 
 # Launch the 3D Living Brain Visualizer & Live Tuner (http://127.0.0.1:8777)
 locira ui

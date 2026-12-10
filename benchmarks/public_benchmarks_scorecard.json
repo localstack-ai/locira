@@ -1,19 +1,21 @@
 {
-  "timestamp_utc": "2026-12-10T19:19:36Z",
+  "timestamp_utc": "2026-12-10T20:49:04Z",
   "binary": "/home/ai/Projects/Context engine/target/release/locira",
   "model": "Qwen4-35B-A3B-Unbound",
   "endpoint": "http://127.0.0.1:8000/v1",
+  "models_dir": "/tmp/locira_onnx_models/models",
+  "server_mode": true,
   "locomo": {
     "questions_evaluated": 97,
     "cpu_recall_ms": {
-      "p50": 2.51,
-      "p95": 2.84
+      "p50": 47.62,
+      "p95": 60.46
     },
     "arms": {
       "no_memory": {
-        "correct": 8,
+        "correct": 20,
         "total": 97,
-        "f1_sum": 8.0,
+        "f1_sum": 20.0,
         "by_cat": {
           "Single-Hop": {
             "correct": 0,
@@ -44,214 +46,214 @@
             "avg_token_f1": 0.0
           },
           "Adversarial": {
-            "correct": 8,
+            "correct": 20,
             "total": 20,
-            "f1_sum": 8.0,
-            "judge_acc_pct": 40.0,
-            "avg_token_f1": 0.4
+            "f1_sum": 20.0,
+            "judge_acc_pct": 100.0,
+            "avg_token_f1": 1.0
           }
         },
-        "judge_acc_pct": 8.2,
-        "avg_token_f1": 0.082
+        "judge_acc_pct": 20.6,
+        "avg_token_f1": 0.206
       },
       "naive_rag": {
-        "correct": 39,
+        "correct": 58,
         "total": 97,
-        "f1_sum": 15.207762018719045,
+        "f1_sum": 27.090812528307133,
         "by_cat": {
           "Single-Hop": {
-            "correct": 2,
+            "correct": 4,
             "total": 20,
-            "f1_sum": 0.7468966702875998,
-            "judge_acc_pct": 10.0,
-            "avg_token_f1": 0.037
-          },
-          "Temporal": {
-            "correct": 13,
-            "total": 20,
-            "f1_sum": 3.8593124846061584,
-            "judge_acc_pct": 65.0,
-            "avg_token_f1": 0.193
-          },
-          "Open-Domain": {
-            "correct": 0,
-            "total": 13,
-            "f1_sum": 0.09148550724637682,
-            "judge_acc_pct": 0.0,
-            "avg_token_f1": 0.007
-          },
-          "Multi-Hop": {
-            "correct": 17,
-            "total": 24,
-            "f1_sum": 3.5100673565789107,
-            "judge_acc_pct": 70.8,
-            "avg_token_f1": 0.146
-          },
-          "Adversarial": {
-            "correct": 7,
-            "total": 20,
-            "f1_sum": 7.0,
-            "judge_acc_pct": 35.0,
-            "avg_token_f1": 0.35
-          }
-        },
-        "judge_acc_pct": 40.2,
-        "avg_token_f1": 0.157
-      },
-      "locira_v4": {
-        "correct": 37,
-        "total": 97,
-        "f1_sum": 13.972957457108166,
-        "by_cat": {
-          "Single-Hop": {
-            "correct": 2,
-            "total": 20,
-            "f1_sum": 0.8862136598580945,
-            "judge_acc_pct": 10.0,
+            "f1_sum": 0.8880753752787721,
+            "judge_acc_pct": 20.0,
             "avg_token_f1": 0.044
           },
           "Temporal": {
-            "correct": 12,
+            "correct": 15,
             "total": 20,
-            "f1_sum": 3.8594815503485957,
-            "judge_acc_pct": 60.0,
-            "avg_token_f1": 0.193
+            "f1_sum": 3.152557742577406,
+            "judge_acc_pct": 75.0,
+            "avg_token_f1": 0.158
           },
           "Open-Domain": {
-            "correct": 2,
+            "correct": 3,
             "total": 13,
-            "f1_sum": 0.06837280366692132,
-            "judge_acc_pct": 15.4,
-            "avg_token_f1": 0.005
+            "f1_sum": 0.8697260675500678,
+            "judge_acc_pct": 23.1,
+            "avg_token_f1": 0.067
           },
           "Multi-Hop": {
-            "correct": 15,
+            "correct": 18,
             "total": 24,
-            "f1_sum": 3.1588894432345564,
-            "judge_acc_pct": 62.5,
-            "avg_token_f1": 0.132
+            "f1_sum": 4.180453342900888,
+            "judge_acc_pct": 75.0,
+            "avg_token_f1": 0.174
           },
           "Adversarial": {
-            "correct": 6,
+            "correct": 18,
             "total": 20,
-            "f1_sum": 6.0,
-            "judge_acc_pct": 30.0,
-            "avg_token_f1": 0.3
+            "f1_sum": 18.0,
+            "judge_acc_pct": 90.0,
+            "avg_token_f1": 0.9
           }
         },
-        "judge_acc_pct": 38.1,
-        "avg_token_f1": 0.144
+        "judge_acc_pct": 59.8,
+        "avg_token_f1": 0.279
+      },
+      "locira_v4": {
+        "correct": 65,
+        "total": 97,
+        "f1_sum": 24.59538259997104,
+        "by_cat": {
+          "Single-Hop": {
+            "correct": 7,
+            "total": 20,
+            "f1_sum": 1.2310511625924108,
+            "judge_acc_pct": 35.0,
+            "avg_token_f1": 0.062
+          },
+          "Temporal": {
+            "correct": 17,
+            "total": 20,
+            "f1_sum": 3.174294455444576,
+            "judge_acc_pct": 85.0,
+            "avg_token_f1": 0.159
+          },
+          "Open-Domain": {
+            "correct": 6,
+            "total": 13,
+            "f1_sum": 0.8260025568653079,
+            "judge_acc_pct": 46.2,
+            "avg_token_f1": 0.064
+          },
+          "Multi-Hop": {
+            "correct": 21,
+            "total": 24,
+            "f1_sum": 5.364034425068745,
+            "judge_acc_pct": 87.5,
+            "avg_token_f1": 0.224
+          },
+          "Adversarial": {
+            "correct": 14,
+            "total": 20,
+            "f1_sum": 14.0,
+            "judge_acc_pct": 70.0,
+            "avg_token_f1": 0.7
+          }
+        },
+        "judge_acc_pct": 67.0,
+        "avg_token_f1": 0.254
       }
     }
   },
   "longmemeval_s": {
     "questions_evaluated": 60,
     "cpu_recall_ms": {
-      "p50": 3.1,
-      "p95": 4.02
+      "p50": 268.36,
+      "p95": 357.88
     },
     "arms": {
       "naive_rag": {
-        "correct": 35,
+        "correct": 44,
         "total": 60,
-        "f1_sum": 8.8667433700565,
+        "f1_sum": 7.573417064273,
         "by_type": {
           "knowledge-update": {
-            "correct": 7,
+            "correct": 8,
             "total": 10,
-            "f1_sum": 0.4893842582589692,
-            "judge_acc_pct": 70.0,
-            "avg_token_f1": 0.049
+            "f1_sum": 0.4246240008572206,
+            "judge_acc_pct": 80.0,
+            "avg_token_f1": 0.042
           },
           "multi-session": {
             "correct": 3,
             "total": 10,
-            "f1_sum": 0.8592922229285865,
+            "f1_sum": 0.8991969111197214,
             "judge_acc_pct": 30.0,
-            "avg_token_f1": 0.086
+            "avg_token_f1": 0.09
           },
           "single-session-assistant": {
             "correct": 9,
             "total": 10,
-            "f1_sum": 2.1730907600601834,
+            "f1_sum": 1.7759105265073796,
             "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.217
+            "avg_token_f1": 0.178
           },
           "single-session-preference": {
-            "correct": 0,
+            "correct": 7,
             "total": 10,
-            "f1_sum": 0.6184295246488373,
-            "judge_acc_pct": 0.0,
-            "avg_token_f1": 0.062
+            "f1_sum": 1.1239639872644671,
+            "judge_acc_pct": 70.0,
+            "avg_token_f1": 0.112
           },
           "single-session-user": {
-            "correct": 8,
+            "correct": 9,
             "total": 10,
-            "f1_sum": 3.441976819940693,
-            "judge_acc_pct": 80.0,
-            "avg_token_f1": 0.344
+            "f1_sum": 2.0107888235795213,
+            "judge_acc_pct": 90.0,
+            "avg_token_f1": 0.201
           },
           "temporal-reasoning": {
             "correct": 8,
             "total": 10,
-            "f1_sum": 1.284569784219231,
+            "f1_sum": 1.3389328149446904,
             "judge_acc_pct": 80.0,
-            "avg_token_f1": 0.128
+            "avg_token_f1": 0.134
           }
         },
-        "judge_acc_pct": 58.3,
-        "avg_token_f1": 0.148
+        "judge_acc_pct": 73.3,
+        "avg_token_f1": 0.126
       },
       "locira_v4": {
-        "correct": 34,
+        "correct": 46,
         "total": 60,
-        "f1_sum": 8.045782227891799,
+        "f1_sum": 7.342028045087969,
         "by_type": {
           "knowledge-update": {
-            "correct": 6,
+            "correct": 10,
             "total": 10,
-            "f1_sum": 1.3834242380359276,
-            "judge_acc_pct": 60.0,
-            "avg_token_f1": 0.138
+            "f1_sum": 0.43532152749311,
+            "judge_acc_pct": 100.0,
+            "avg_token_f1": 0.044
           },
           "multi-session": {
-            "correct": 2,
+            "correct": 4,
             "total": 10,
-            "f1_sum": 0.7157201524769427,
-            "judge_acc_pct": 20.0,
-            "avg_token_f1": 0.072
+            "f1_sum": 0.8990968673785404,
+            "judge_acc_pct": 40.0,
+            "avg_token_f1": 0.09
           },
           "single-session-assistant": {
             "correct": 9,
             "total": 10,
-            "f1_sum": 2.1658182961801606,
+            "f1_sum": 1.9254452317803337,
             "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.217
+            "avg_token_f1": 0.193
           },
           "single-session-preference": {
-            "correct": 0,
+            "correct": 7,
             "total": 10,
-            "f1_sum": 0.4519396547485137,
-            "judge_acc_pct": 0.0,
-            "avg_token_f1": 0.045
+            "f1_sum": 1.103171296493423,
+            "judge_acc_pct": 70.0,
+            "avg_token_f1": 0.11
           },
           "single-session-user": {
-            "correct": 8,
-            "total": 10,
-            "f1_sum": 2.044234644897683,
-            "judge_acc_pct": 80.0,
-            "avg_token_f1": 0.204
-          },
-          "temporal-reasoning": {
             "correct": 9,
             "total": 10,
-            "f1_sum": 1.284645241552573,
+            "f1_sum": 1.7812962962962966,
             "judge_acc_pct": 90.0,
-            "avg_token_f1": 0.128
+            "avg_token_f1": 0.178
+          },
+          "temporal-reasoning": {
+            "correct": 7,
+            "total": 10,
+            "f1_sum": 1.1976968256462637,
+            "judge_acc_pct": 70.0,
+            "avg_token_f1": 0.12
           }
         },
-        "judge_acc_pct": 56.7,
-        "avg_token_f1": 0.134
+        "judge_acc_pct": 76.7,
+        "avg_token_f1": 0.122
       }
     }
   }

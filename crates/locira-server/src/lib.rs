@@ -11,8 +11,9 @@ use locira_core::attention::dispatch_poke;
 use locira_core::config::SleepSection;
 use locira_core::sleep_llm::{fetch_provider_models, test_sleep_model};
 use locira_core::types::{
-    AttentionStatus, OpenSimProblemRequest, RecallDepth, RecallRequest, RecordSimAttemptRequest,
-    StoreTarget, TelemetryEvent, VerifySimAttemptRequest,
+    AttentionStatus, ItemKind, Modality, OpenSimProblemRequest, Origin, RecallDepth,
+    RecallRequest, RecordSimAttemptRequest, RememberRequest, Sensitivity, StoreTarget,
+    TelemetryEvent, VerifySimAttemptRequest,
 };
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
@@ -70,6 +71,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/sleep", post(post_sleep))
         .route("/v1/sleep/test", post(post_sleep_test))
         .route("/v1/sleep/models", post(post_sleep_models))
+        .route("/v1/remember", post(post_remember))
+        .route("/v1/remember/batch", post(post_remember_batch))
         .route("/v1/recall", post(post_recall))
         .route("/v1/attention/pokes", get(get_attention_pokes))
         .route("/v1/attention/scan", post(post_attention_scan))
@@ -453,6 +456,143 @@ async fn post_sleep_models(
     let eff = merge_sleep_override(&base_sleep, &body);
     let res = fetch_provider_models(&eff).await;
     Json(json!(res))
+}
+
+#[derive(Deserialize)]
+struct HttpRememberBody {
+    content: String,
+    title: Option<String>,
+    kind: Option<String>,
+    permanent: Option<bool>,
+    topic: Option<String>,
+    pinned: Option<bool>,
+    ephemeral: Option<bool>,
+    event_time: Option<i64>,
+    expires_at: Option<i64>,
+    sensitivity: Option<String>,
+    file_anchors: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct HttpRememberBatchBody {
+    items: Vec<HttpRememberBody>,
+}
+
+fn build_remember_request(body: HttpRememberBody) -> RememberRequest {
+    let kind = body
+        .kind
+        .as_deref()
+        .and_then(ItemKind::from_str)
+        .unwrap_or(ItemKind::Fact);
+    let title = body.title.unwrap_or_else(|| {
+        body.content
+            .lines()
+            .next()
+            .unwrap_or("memory")
+            .chars()
+            .take(80)
+            .collect()
+    });
+    let sensitivity = match body.sensitivity.as_deref() {
+        Some("private") => Sensitivity::Private,
+        Some("secret") => Sensitivity::Secret,
+        _ => Sensitivity::Normal,
+    };
+    RememberRequest {
+        kind,
+        modality: Modality::Text,
+        origin: Origin::UserExplicit,
+        title,
+        content: body.content,
+        permanent: body.permanent.unwrap_or(false),
+        topic_path: body.topic,
+        project_uid: None,
+        agent_id: None,
+        branch: None,
+        pinned: body.pinned.unwrap_or(false),
+        ephemeral: body.ephemeral.unwrap_or(false),
+        event_time: body.event_time,
+        expires_at: body.expires_at,
+        sensitivity,
+        file_anchors: body.file_anchors.unwrap_or_default(),
+        region_override: None,
+        metadata_json: None,
+    }
+}
+
+async fn post_remember(
+    State(st): State<AppState>,
+    Json(body): Json<HttpRememberBody>,
+) -> impl IntoResponse {
+    let req = build_remember_request(body);
+    let embed_input = format!("{} {}", req.title, req.content);
+    let vt = st
+        .researcher
+        .infer
+        .embed_text_batch(&[embed_input.as_str()])
+        .await
+        .ok()
+        .and_then(|mut v| v.pop());
+    match st.store.remember(&req, vt.as_ref(), None) {
+        Ok((target, id, uid, region)) => {
+            st.telemetry_sink
+                .emit(TelemetryEvent::MemoryCreated {
+                    item_id: id,
+                    brain_region: region,
+                    title: req.title,
+                })
+                .await;
+            Json(json!({
+                "id": id,
+                "uid": uid,
+                "store": target,
+                "brain_region": region.as_str(),
+            }))
+            .into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_remember_batch(
+    State(st): State<AppState>,
+    Json(body): Json<HttpRememberBatchBody>,
+) -> impl IntoResponse {
+    if body.items.is_empty() {
+        return Json(json!({ "inserted": 0, "ids": [] })).into_response();
+    }
+    let reqs: Vec<RememberRequest> = body.items.into_iter().map(build_remember_request).collect();
+    let embed_texts: Vec<String> = reqs
+        .iter()
+        .map(|r| format!("{} {}", r.title, r.content))
+        .collect();
+    let embed_refs: Vec<&str> = embed_texts.iter().map(|s| s.as_str()).collect();
+    let vecs = st
+        .researcher
+        .infer
+        .embed_text_batch(&embed_refs)
+        .await
+        .ok();
+
+    let mut ids = Vec::with_capacity(reqs.len());
+    for (idx, req) in reqs.iter().enumerate() {
+        let vt = vecs.as_ref().and_then(|v| v.get(idx));
+        match st.store.remember(req, vt, None) {
+            Ok((_target, id, _uid, _region)) => ids.push(id),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string(), "inserted": ids.len() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    Json(json!({ "inserted": ids.len(), "ids": ids })).into_response()
 }
 
 #[derive(Deserialize)]

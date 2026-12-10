@@ -122,7 +122,7 @@ impl LeadResearcher {
                 if has_proj {
                     if let Some(ref tv) = text_vec {
                         self.storage
-                            .query_vec_text(StoreKind::Project, &tv.0, 25, inc_priv)
+                            .query_vec_text(StoreKind::Project, &tv.0, 30, inc_priv)
                             .await
                     } else {
                         Ok(Vec::new())
@@ -302,6 +302,13 @@ impl LeadResearcher {
                 .await;
         }
 
+        let channel_survivors: HashSet<(StoreKind, i64)> = arch_hits
+            .iter()
+            .take(6)
+            .chain(assoc_hits.iter().take(6))
+            .map(|h| (h.store, h.item_id))
+            .collect();
+
         // 3. Stage-1 RRF + Associative Convergence (Spreading Activation)
         let mut fused = fuse_and_converge(
             &all_lists,
@@ -379,7 +386,7 @@ impl LeadResearcher {
         }
         let round2_ms = round2_start.elapsed().as_secs_f64() * 1000.0;
 
-        // Sort Stage-1 and slice Top N for single bulk hydration
+        // Sort Stage-1 and slice Top N (preserving top-6 Archivist & Associator channel hits for Stage-2)
         let mut stage1_vec: Vec<FusedCandidate> = fused.into_values().collect();
         stage1_vec.sort_by(|a, b| {
             b.stage1_score
@@ -387,7 +394,26 @@ impl LeadResearcher {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let top_n = self.config.recall.rerank_top_n.max(10);
-        stage1_vec.truncate(top_n);
+        if stage1_vec.len() > top_n {
+            let mut guaranteed = Vec::with_capacity(channel_survivors.len());
+            let mut rest = Vec::with_capacity(stage1_vec.len());
+            for cand in stage1_vec {
+                if channel_survivors.contains(&(cand.store, cand.item_id)) {
+                    guaranteed.push(cand);
+                } else {
+                    rest.push(cand);
+                }
+            }
+            guaranteed.truncate(top_n);
+            let remaining = top_n.saturating_sub(guaranteed.len());
+            guaranteed.extend(rest.into_iter().take(remaining));
+            guaranteed.sort_by(|a, b| {
+                b.stage1_score
+                    .partial_cmp(&a.stage1_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            stage1_vec = guaranteed;
+        }
 
         let hydrate_keys: Vec<(StoreKind, i64)> =
             stage1_vec.iter().map(|c| (c.store, c.item_id)).collect();
@@ -469,7 +495,7 @@ impl LeadResearcher {
         }
 
         let rerank_scores = if !rerank_skipped && !ordered_items.is_empty() && self.infer.model_ready() {
-            let max_chars = self.config.recall.max_rerank_tokens.max(512) * 4;
+            let max_chars = self.config.recall.max_rerank_tokens.max(512) * 5;
             let docs: Vec<String> = ordered_items
                 .iter()
                 .map(|(_, it)| {
@@ -498,7 +524,7 @@ impl LeadResearcher {
             .zip(rerank_scores)
             .map(|((cand, it), rr)| {
                 let norm_s1 = (cand.stage1_score / max_s1).clamp(0.0, 1.0);
-                let rr_sig = (1.0 / (1.0 + (-rr as f64).exp())).clamp(0.0, 1.0);
+                let rr_sig = (1.0 / (1.0 + (-(rr as f64) / 2.2).exp())).clamp(0.0, 1.0);
                 let salience = compute_salience(
                     it.access_count,
                     it.last_accessed,
@@ -522,7 +548,7 @@ impl LeadResearcher {
                 let base_score = if rerank_skipped {
                     norm_s1
                 } else {
-                    0.68 * rr_sig + 0.32 * norm_s1
+                    0.78 * rr_sig + 0.22 * norm_s1 * (0.25 + 0.75 * rr_sig)
                 };
                 let final_score = base_score * salience * m_mult * it.trust_score * fresh_mult;
 
@@ -552,7 +578,7 @@ impl LeadResearcher {
         let mut packed_token_sets: Vec<HashSet<String>> = Vec::new();
         for (rank, entry) in scored.into_iter().enumerate() {
             let norm_s1 = (entry.2.stage1_score / max_s1).clamp(0.0, 1.0);
-            if rank >= 6 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
+            if rank >= 8 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
                 continue;
             }
             let cand_tokens: HashSet<String> = format!("{} {}", entry.3.title, entry.3.content)

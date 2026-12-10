@@ -4,11 +4,16 @@ use locira_core::config::InferenceSection;
 use locira_core::traits::InferenceProvider;
 use locira_core::types::{QuantizedVec384, QuantizedVec512};
 use locira_core::vector::{quantize_384, quantize_512};
+use ort::environment::Environment;
+use ort::session::{Session, SessionInputValue};
+use ort::value::Tensor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tokenizers::{PaddingParams, Tokenizer, TruncationParams, TruncationStrategy};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelManifestEntry {
@@ -19,6 +24,8 @@ pub struct ModelManifestEntry {
     pub ready: bool,
     #[serde(default)]
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub tokenizer_url: Option<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
 }
@@ -47,14 +54,442 @@ pub struct ModelVerifyEntry {
     pub bytes: u64,
 }
 
-/// Fast local CPU + optional remote OpenAI-compatible InferenceProvider.
-/// Out of the box runs stemmed + canonical-synonym 384d embeddings and cross-scoring (< 2 ms),
-/// while tracking `~/.locira/models/manifest.json` and optional `/v1/embeddings` endpoints.
+static ORT_ENV: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
+
+fn ort_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    anyhow::anyhow!("ort error: {e}")
+}
+
+fn shared_ort_env() -> Result<Environment> {
+    let res = ORT_ENV.get_or_init(|| {
+        ort::init()
+            .with_name("locira")
+            .build()
+            .map_err(|e| format!("ort init failed: {e}"))
+    });
+    match res {
+        Ok(env) => Ok(env.clone()),
+        Err(msg) => anyhow::bail!("{msg}"),
+    }
+}
+
+fn cpu_intra_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 8))
+        .unwrap_or(4)
+}
+
+/// Projects an arbitrary float embedding vector onto 384 dims cleanly:
+/// exact 1:1 copy for native 384-dim models (e.g., BGE-small-en-v1.5),
+/// deterministic signed random projection for other dimensions (preserving cosine).
+pub fn project_to_384(raw: &[f32]) -> QuantizedVec384 {
+    if raw.len() == 384 {
+        return quantize_384(raw);
+    }
+    let mut acc = vec![0.0_f32; 384];
+    for (i, &v) in raw.iter().enumerate() {
+        let mut x = (i as u64).wrapping_add(0x9e3779b97f4a7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+        x ^= x >> 31;
+        let idx = (x as usize) % 384;
+        let sign = if ((x >> 32) & 1) == 0 { 1.0 } else { -1.0 };
+        acc[idx] += v * sign;
+    }
+    quantize_384(&acc)
+}
+
+pub fn split_windows(s: &str, win_chars: usize, stride: usize, max_windows: usize) -> Vec<&str> {
+    if win_chars == 0 || stride == 0 {
+        return vec![s];
+    }
+    let char_offsets: Vec<usize> = s.char_indices().map(|(idx, _)| idx).collect();
+    let total_chars = char_offsets.len();
+    if total_chars <= win_chars || max_windows <= 1 {
+        let end = char_offsets.get(win_chars).copied().unwrap_or(s.len());
+        return vec![&s[..end]];
+    }
+    let mut windows = Vec::new();
+    let mut start_c = 0usize;
+    while start_c < total_chars && windows.len() < max_windows {
+        let end_c = (start_c + win_chars).min(total_chars);
+        let byte_start = char_offsets[start_c];
+        let byte_end = if end_c < total_chars {
+            char_offsets[end_c]
+        } else {
+            s.len()
+        };
+        windows.push(&s[byte_start..byte_end]);
+        if end_c == total_chars {
+            break;
+        }
+        start_c += stride;
+    }
+    // Always ensure the final tail slice is covered if max_windows stopped early
+    let last_covered_end = ((windows.len().saturating_sub(1)) * stride + win_chars).min(total_chars);
+    if last_covered_end < total_chars {
+        let tail_c = total_chars.saturating_sub(win_chars);
+        let tail_start = char_offsets.get(tail_c).copied().unwrap_or(0);
+        if windows.len() >= max_windows {
+            windows.pop();
+        }
+        windows.push(&s[tail_start..]);
+    }
+    windows
+}
+
+pub fn split_head_tail(s: &str, win_chars: usize) -> Vec<&str> {
+    split_windows(s, win_chars, win_chars, 2)
+}
+
+fn l2_normalize(v: &[f32]) -> Vec<f32> {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-8 {
+        v.iter().map(|x| x / norm).collect()
+    } else {
+        v.to_vec()
+    }
+}
+
+pub struct OnnxEmbedEngine {
+    session: Mutex<Session>,
+    tokenizer: Mutex<Tokenizer>,
+    expects_token_type_ids: bool,
+    pad_id: i64,
+}
+
+impl OnnxEmbedEngine {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let model_path = dir.join("model.onnx");
+        let tok_path = dir.join("tokenizer.json");
+        if !model_path.exists() || !tok_path.exists() {
+            anyhow::bail!("missing ONNX model or tokenizer in {}", dir.display());
+        }
+        let env = shared_ort_env()?;
+        let session = Session::builder(&env)
+            .map_err(ort_err)?
+            .with_intra_threads(cpu_intra_threads())
+            .map_err(ort_err)?
+            .commit_from_file(&model_path)
+            .map_err(ort_err)?;
+        let expects_token_type_ids = session
+            .inputs()
+            .iter()
+            .any(|i| i.name() == "token_type_ids");
+        let mut tokenizer = Tokenizer::from_file(&tok_path)
+            .map_err(|e| anyhow::anyhow!("tokenizer load failed: {e}"))?;
+        tokenizer
+            .with_truncation(Some(TruncationParams {
+                max_length: 512,
+                ..Default::default()
+            }))
+            .map_err(|e| anyhow::anyhow!("tokenizer truncation failed: {e}"))?;
+        let pad_id = tokenizer.token_to_id("[PAD]").unwrap_or(0) as i64;
+        tokenizer.with_padding(Some(PaddingParams {
+            pad_id: pad_id as u32,
+            ..Default::default()
+        }));
+
+        Ok(Self {
+            session: Mutex::new(session),
+            tokenizer: Mutex::new(tokenizer),
+            expects_token_type_ids,
+            pad_id,
+        })
+    }
+
+    pub fn embed_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut windows: Vec<(usize, &str)> = Vec::with_capacity(texts.len());
+        for (orig_idx, &t) in texts.iter().enumerate() {
+            if t.chars().count() > 1800 {
+                for slice in split_head_tail(t, 1600) {
+                    windows.push((orig_idx, slice));
+                }
+            } else {
+                windows.push((orig_idx, t));
+            }
+        }
+        windows.sort_by_key(|(_, s)| s.len());
+
+        let mut accum: Vec<Option<Vec<f32>>> = vec![None; texts.len()];
+        for chunk in windows.chunks(16) {
+            let encodings = {
+                let tok = self
+                    .tokenizer
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("embed tokenizer mutex poisoned"))?;
+                let inputs: Vec<&str> = chunk.iter().map(|(_, s)| *s).collect();
+                tok.encode_batch(inputs, true)
+                    .map_err(|e| anyhow::anyhow!("embed tokenize failed: {e}"))?
+            };
+
+            let batch = encodings.len();
+            let max_len = encodings
+                .iter()
+                .map(|e| e.get_ids().len())
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let mut ids_flat = vec![self.pad_id; batch * max_len];
+            let mut mask_flat = vec![0_i64; batch * max_len];
+            let mut types_flat = vec![0_i64; batch * max_len];
+
+            for (b, enc) in encodings.iter().enumerate() {
+                let ids = enc.get_ids();
+                let mask = enc.get_attention_mask();
+                let types = enc.get_type_ids();
+                let row_off = b * max_len;
+                for t in 0..ids.len().min(max_len) {
+                    ids_flat[row_off + t] = ids[t] as i64;
+                    mask_flat[row_off + t] = mask[t] as i64;
+                    types_flat[row_off + t] = types.get(t).copied().unwrap_or(0) as i64;
+                }
+            }
+
+            let mut ort_inputs: Vec<(&'static str, SessionInputValue<'static>)> = vec![
+                (
+                    "input_ids",
+                    Tensor::from_array(([batch, max_len], ids_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ),
+                (
+                    "attention_mask",
+                    Tensor::from_array(([batch, max_len], mask_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ),
+            ];
+            if self.expects_token_type_ids {
+                ort_inputs.push((
+                    "token_type_ids",
+                    Tensor::from_array(([batch, max_len], types_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ));
+            }
+
+            let mut session = self
+                .session
+                .lock()
+                .map_err(|_| anyhow::anyhow!("embed session mutex poisoned"))?;
+            let outputs = session.run(ort_inputs).map_err(ort_err)?;
+            let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?;
+            let dims: &[i64] = &**shape;
+            match dims.len() {
+                3 => {
+                    // [B, S, D] -> CLS pooling (official BAAI/bge-small-en-v1.5 pooling)
+                    let seq_len = dims[1].max(1) as usize;
+                    let hid = dims[2].max(1) as usize;
+                    for (b, &(orig_idx, _)) in chunk.iter().enumerate() {
+                        let start = b * seq_len * hid;
+                        let normed = l2_normalize(&data[start..start + hid]);
+                        match accum[orig_idx] {
+                            Some(ref mut prev) => {
+                                for (dst, src) in prev.iter_mut().zip(normed.iter()) {
+                                    *dst += src;
+                                }
+                            }
+                            None => accum[orig_idx] = Some(normed),
+                        }
+                    }
+                }
+                2 => {
+                    // [B, D]
+                    let hid = dims[1].max(1) as usize;
+                    for (b, &(orig_idx, _)) in chunk.iter().enumerate() {
+                        let start = b * hid;
+                        let normed = l2_normalize(&data[start..start + hid]);
+                        match accum[orig_idx] {
+                            Some(ref mut prev) => {
+                                for (dst, src) in prev.iter_mut().zip(normed.iter()) {
+                                    *dst += src;
+                                }
+                            }
+                            None => accum[orig_idx] = Some(normed),
+                        }
+                    }
+                }
+                other => anyhow::bail!("unexpected ONNX embedding output rank: {other}"),
+            }
+        }
+        Ok(accum
+            .into_iter()
+            .map(|opt| project_to_384(&opt.unwrap_or_else(|| vec![0.0_f32; 384])))
+            .collect())
+    }
+}
+
+pub struct OnnxRerankEngine {
+    session: Mutex<Session>,
+    tokenizer: Mutex<Tokenizer>,
+    expects_token_type_ids: bool,
+    pad_id: i64,
+}
+
+impl OnnxRerankEngine {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let model_path = dir.join("model.onnx");
+        let tok_path = dir.join("tokenizer.json");
+        if !model_path.exists() || !tok_path.exists() {
+            anyhow::bail!("missing ONNX reranker or tokenizer in {}", dir.display());
+        }
+        let env = shared_ort_env()?;
+        let session = Session::builder(&env)
+            .map_err(ort_err)?
+            .with_intra_threads(cpu_intra_threads())
+            .map_err(ort_err)?
+            .commit_from_file(&model_path)
+            .map_err(ort_err)?;
+        let expects_token_type_ids = session
+            .inputs()
+            .iter()
+            .any(|i| i.name() == "token_type_ids");
+        let mut tokenizer = Tokenizer::from_file(&tok_path)
+            .map_err(|e| anyhow::anyhow!("rerank tokenizer load failed: {e}"))?;
+        tokenizer
+            .with_truncation(Some(TruncationParams {
+                max_length: 320,
+                strategy: TruncationStrategy::OnlySecond,
+                ..Default::default()
+            }))
+            .map_err(|e| anyhow::anyhow!("rerank truncation failed: {e}"))?;
+        let pad_id = tokenizer.token_to_id("[PAD]").unwrap_or(0) as i64;
+        tokenizer.with_padding(Some(PaddingParams {
+            pad_id: pad_id as u32,
+            ..Default::default()
+        }));
+
+        Ok(Self {
+            session: Mutex::new(session),
+            tokenizer: Mutex::new(tokenizer),
+            expects_token_type_ids,
+            pad_id,
+        })
+    }
+
+    pub fn rerank_batch(&self, query: &str, docs: &[&str]) -> Result<Vec<f32>> {
+        if docs.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Expand long documents (> 700 chars) into focused 700-char sliding windows (stride 520)
+        // and take MaxP across windows so isolated turns inside mixed chunks score cleanly at full confidence.
+        let mut windows: Vec<(usize, &str)> = Vec::with_capacity(docs.len());
+        for (orig_idx, &doc) in docs.iter().enumerate() {
+            if doc.chars().count() > 700 {
+                for slice in split_windows(doc, 700, 520, 5) {
+                    windows.push((orig_idx, slice));
+                }
+            } else {
+                windows.push((orig_idx, doc));
+            }
+        }
+        windows.sort_by_key(|(_, s)| s.len());
+        let mut out = vec![f32::NEG_INFINITY; docs.len()];
+
+        for win_chunk in windows.chunks(8) {
+            let encodings = {
+                let tok = self
+                    .tokenizer
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("rerank tokenizer mutex poisoned"))?;
+                let pairs: Vec<(&str, &str)> =
+                    win_chunk.iter().map(|(_, slice)| (query, *slice)).collect();
+                tok.encode_batch(pairs, true)
+                    .map_err(|e| anyhow::anyhow!("rerank tokenize failed: {e}"))?
+            };
+
+            let batch = encodings.len();
+            let max_len = encodings
+                .iter()
+                .map(|e| e.get_ids().len())
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let mut ids_flat = vec![self.pad_id; batch * max_len];
+            let mut mask_flat = vec![0_i64; batch * max_len];
+            let mut types_flat = vec![0_i64; batch * max_len];
+
+            for (b, enc) in encodings.iter().enumerate() {
+                let ids = enc.get_ids();
+                let mask = enc.get_attention_mask();
+                let types = enc.get_type_ids();
+                let row_off = b * max_len;
+                for t in 0..ids.len().min(max_len) {
+                    ids_flat[row_off + t] = ids[t] as i64;
+                    mask_flat[row_off + t] = mask[t] as i64;
+                    types_flat[row_off + t] = types.get(t).copied().unwrap_or(0) as i64;
+                }
+            }
+
+            let mut ort_inputs: Vec<(&'static str, SessionInputValue<'static>)> = vec![
+                (
+                    "input_ids",
+                    Tensor::from_array(([batch, max_len], ids_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ),
+                (
+                    "attention_mask",
+                    Tensor::from_array(([batch, max_len], mask_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ),
+            ];
+            if self.expects_token_type_ids {
+                ort_inputs.push((
+                    "token_type_ids",
+                    Tensor::from_array(([batch, max_len], types_flat))
+                        .map_err(ort_err)?
+                        .into(),
+                ));
+            }
+
+            let mut session = self
+                .session
+                .lock()
+                .map_err(|_| anyhow::anyhow!("rerank session mutex poisoned"))?;
+            let outputs = session.run(ort_inputs).map_err(ort_err)?;
+            let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?;
+            let dims: &[i64] = &**shape;
+            match dims.len() {
+                2 if dims[1] == 1 => {
+                    for (b, &(orig_idx, _)) in win_chunk.iter().enumerate() {
+                        out[orig_idx] = out[orig_idx].max(data[b]);
+                    }
+                }
+                2 if dims[1] >= 2 => {
+                    let cols = dims[1] as usize;
+                    for (b, &(orig_idx, _)) in win_chunk.iter().enumerate() {
+                        out[orig_idx] = out[orig_idx].max(data[b * cols + 1]);
+                    }
+                }
+                1 => {
+                    for (b, &(orig_idx, _)) in win_chunk.iter().enumerate() {
+                        out[orig_idx] = out[orig_idx].max(data[b]);
+                    }
+                }
+                other => anyhow::bail!("unexpected ONNX reranker output rank: {other}"),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Fast local CPU + optional real local ONNX + optional remote OpenAI-compatible InferenceProvider.
+/// When quantized ONNX models (`bge-small-en-v1.5-int8` and `ms-marco-MiniLM-L-6-v2-int8`) are present
+/// on disk (under `LOCIRA_MODELS_DIR` or `~/.locira/models`), runs real local neural embeddings &
+/// cross-encoder reranking; otherwise falls back seamlessly to sub-2ms stemmed/synonym CPU vectors.
 pub struct CpuInferenceProvider {
     pub models_dir: PathBuf,
     pub onnx_loaded: bool,
     pub inference_cfg: InferenceSection,
     http: reqwest::Client,
+    embed_onnx: Arc<OnceLock<Option<Arc<OnnxEmbedEngine>>>>,
+    rerank_onnx: Arc<OnceLock<Option<Arc<OnnxRerankEngine>>>>,
 }
 
 impl CpuInferenceProvider {
@@ -76,20 +511,103 @@ impl CpuInferenceProvider {
             onnx_loaded: true,
             inference_cfg,
             http,
+            embed_onnx: Arc::new(OnceLock::new()),
+            rerank_onnx: Arc::new(OnceLock::new()),
         }
     }
 
+    fn resolve_model_dir(&self, subdir: &str) -> Option<PathBuf> {
+        if std::env::var("LOCIRA_DISABLE_ONNX").ok().as_deref() == Some("1") {
+            return None;
+        }
+        if let Ok(override_dir) = std::env::var("LOCIRA_MODELS_DIR") {
+            let trimmed = override_dir.trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed).join(subdir);
+                if candidate.join("model.onnx").exists()
+                    && candidate.join("tokenizer.json").exists()
+                {
+                    return Some(candidate);
+                }
+            }
+        }
+        let candidate = self.models_dir.join(subdir);
+        if candidate.join("model.onnx").exists() && candidate.join("tokenizer.json").exists() {
+            Some(candidate)
+        } else {
+            None
+        }
+    }
+
+    fn get_embed_onnx(&self) -> Option<Arc<OnnxEmbedEngine>> {
+        self.embed_onnx
+            .get_or_init(|| {
+                let dir = self.resolve_model_dir("bge-small-en-v1.5-int8")?;
+                match OnnxEmbedEngine::load(&dir) {
+                    Ok(engine) => Some(Arc::new(engine)),
+                    Err(e) => {
+                        tracing::warn!("Failed to load ONNX embedder at {}: {e}", dir.display());
+                        None
+                    }
+                }
+            })
+            .clone()
+    }
+
+    fn get_rerank_onnx(&self) -> Option<Arc<OnnxRerankEngine>> {
+        self.rerank_onnx
+            .get_or_init(|| {
+                let dir = self.resolve_model_dir("ms-marco-MiniLM-L-6-v2-int8")?;
+                match OnnxRerankEngine::load(&dir) {
+                    Ok(engine) => Some(Arc::new(engine)),
+                    Err(e) => {
+                        tracing::warn!("Failed to load ONNX reranker at {}: {e}", dir.display());
+                        None
+                    }
+                }
+            })
+            .clone()
+    }
+
+    pub fn neural_models_active(&self) -> (bool, bool) {
+        (self.get_embed_onnx().is_some(), self.get_rerank_onnx().is_some())
+    }
+
     async fn try_remote_embed(&self, texts: &[&str]) -> Option<Vec<QuantizedVec384>> {
-        if self.inference_cfg.provider == "cpu_builtin" || texts.is_empty() {
+        if texts.is_empty() {
             return None;
         }
-        let base = self.inference_cfg.effective_api_base();
-        if base.is_empty() {
-            return None;
-        }
-        let url = format!("{}/embeddings", base.trim_end_matches('/'));
+        let env_url = std::env::var("LOCIRA_EMBED_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        let (url, model_name) = if let Some(u) = env_url {
+            let trimmed = u.trim().trim_end_matches('/');
+            let full = if trimmed.ends_with("/embeddings") {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/embeddings")
+            };
+            let m = std::env::var("LOCIRA_EMBED_MODEL")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| self.inference_cfg.embed_model.clone());
+            (full, m)
+        } else {
+            if self.inference_cfg.provider == "cpu_builtin" {
+                return None;
+            }
+            let base = self.inference_cfg.effective_api_base();
+            if base.is_empty() {
+                return None;
+            }
+            (
+                format!("{}/embeddings", base.trim_end_matches('/')),
+                self.inference_cfg.embed_model.clone(),
+            )
+        };
+
         let payload = serde_json::json!({
-            "model": self.inference_cfg.embed_model,
+            "model": model_name,
             "input": texts,
         });
         let mut req = self.http.post(&url).json(&payload);
@@ -105,13 +623,14 @@ impl CpuInferenceProvider {
         let mut out = Vec::with_capacity(texts.len());
         for row in data {
             let emb = row.get("embedding")?.as_array()?;
-            let mut acc = vec![0.0_f32; 384];
-            for (idx, val) in emb.iter().enumerate() {
-                if let Some(f) = val.as_f64() {
-                    acc[idx % 384] += f as f32;
-                }
+            let raw_f32: Vec<f32> = emb
+                .iter()
+                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                .collect();
+            if raw_f32.is_empty() {
+                return None;
             }
-            out.push(quantize_384(&acc));
+            out.push(project_to_384(&raw_f32));
         }
         if out.len() == texts.len() {
             Some(out)
@@ -134,6 +653,10 @@ pub fn default_manifest() -> ModelManifest {
                     "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx"
                         .into(),
                 ),
+                tokenizer_url: Some(
+                    "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/tokenizer.json"
+                        .into(),
+                ),
                 size_bytes: None,
             },
             ModelManifestEntry {
@@ -146,6 +669,10 @@ pub fn default_manifest() -> ModelManifest {
                     "https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/main/onnx/model_quantized.onnx"
                         .into(),
                 ),
+                tokenizer_url: Some(
+                    "https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/main/tokenizer.json"
+                        .into(),
+                ),
                 size_bytes: None,
             },
             ModelManifestEntry {
@@ -155,6 +682,7 @@ pub fn default_manifest() -> ModelManifest {
                 path: "mobileclip-s1-int8/model.onnx".into(),
                 ready: false,
                 source_url: None,
+                tokenizer_url: None,
                 size_bytes: None,
             },
             ModelManifestEntry {
@@ -164,6 +692,7 @@ pub fn default_manifest() -> ModelManifest {
                 path: "whisper-tiny-en-int8/model.onnx".into(),
                 ready: false,
                 source_url: None,
+                tokenizer_url: None,
                 size_bytes: None,
             },
         ],
@@ -179,7 +708,16 @@ pub fn ensure_manifest(models_dir: &Path) -> Result<ModelManifest> {
         return Ok(def);
     }
     let raw = std::fs::read_to_string(&manifest_path)?;
-    let parsed: ModelManifest = serde_json::from_str(&raw).unwrap_or_else(|_| default_manifest());
+    let mut parsed: ModelManifest =
+        serde_json::from_str(&raw).unwrap_or_else(|_| default_manifest());
+    let def = default_manifest();
+    for entry in &mut parsed.models {
+        if entry.tokenizer_url.is_none() {
+            if let Some(d) = def.models.iter().find(|m| m.role == entry.role) {
+                entry.tokenizer_url = d.tokenizer_url.clone();
+            }
+        }
+    }
     Ok(parsed)
 }
 
@@ -230,6 +768,25 @@ pub fn verify_model_manifest(locira_home: &Path) -> Result<ModelVerifyReport> {
     })
 }
 
+async fn download_bytes_or_file(url: &str) -> Result<Vec<u8>> {
+    if let Some(local_path) = url.strip_prefix("file://") {
+        Ok(std::fs::read(local_path)?)
+    } else if Path::new(url).exists() {
+        Ok(std::fs::read(url)?)
+    } else {
+        let resp = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()?
+            .get(url)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("HTTP {} downloading {}", resp.status(), url);
+        }
+        Ok(resp.bytes().await?.to_vec())
+    }
+}
+
 pub async fn pull_model_artifact(
     locira_home: &Path,
     role: &str,
@@ -248,22 +805,7 @@ pub async fn pull_model_artifact(
         .or_else(|| entry.source_url.clone())
         .ok_or_else(|| anyhow::anyhow!("no source_url configured for role '{role}'; pass --url"))?;
 
-    let bytes = if let Some(local_path) = url.strip_prefix("file://") {
-        std::fs::read(local_path)?
-    } else if Path::new(&url).exists() {
-        std::fs::read(&url)?
-    } else {
-        let resp = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()?
-            .get(&url)
-            .send()
-            .await?;
-        if !resp.status().is_success() {
-            anyhow::bail!("HTTP {} downloading {}", resp.status(), url);
-        }
-        resp.bytes().await?.to_vec()
-    };
+    let bytes = download_bytes_or_file(&url).await?;
 
     let dest = models_dir.join(&entry.path);
     if let Some(parent) = dest.parent() {
@@ -272,6 +814,18 @@ pub async fn pull_model_artifact(
     let tmp = dest.with_extension("onnx.tmp");
     std::fs::write(&tmp, &bytes)?;
     std::fs::rename(&tmp, &dest)?;
+
+    if custom_url.is_none() {
+        if let Some(ref tok_url) = entry.tokenizer_url {
+            if let Some(parent) = dest.parent() {
+                let tok_bytes = download_bytes_or_file(tok_url).await?;
+                let tok_dest = parent.join("tokenizer.json");
+                let tok_tmp = parent.join("tokenizer.json.tmp");
+                std::fs::write(&tok_tmp, &tok_bytes)?;
+                std::fs::rename(&tok_tmp, &tok_dest)?;
+            }
+        }
+    }
 
     let mut h = Sha256::new();
     h.update(&bytes);
@@ -295,8 +849,25 @@ impl InferenceProvider for CpuInferenceProvider {
     }
 
     async fn embed_text_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
         if let Some(remote) = self.try_remote_embed(texts).await {
             return Ok(remote);
+        }
+        if let Some(engine) = self.get_embed_onnx() {
+            let owned: Vec<String> = texts.iter().map(|s| (*s).to_string()).collect();
+            let res = tokio::task::spawn_blocking(move || {
+                let refs: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+                engine.embed_batch(&refs)
+            })
+            .await;
+            match res {
+                Ok(Ok(vecs)) if vecs.len() == texts.len() => return Ok(vecs),
+                Ok(Err(e)) => tracing::warn!("ONNX embed failed, falling back to CPU hash: {e}"),
+                Err(e) => tracing::warn!("ONNX embed task join error: {e}"),
+                _ => {}
+            }
         }
         Ok(texts.iter().map(|t| embed_text_384(t)).collect())
     }
@@ -315,6 +886,26 @@ impl InferenceProvider for CpuInferenceProvider {
     }
 
     async fn rerank_batch(&self, query: &str, docs: &[&str]) -> Result<Vec<f32>> {
+        if docs.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(engine) = self.get_rerank_onnx() {
+            let q_owned = query.to_string();
+            let docs_owned: Vec<String> = docs.iter().map(|s| (*s).to_string()).collect();
+            let res = tokio::task::spawn_blocking(move || {
+                let refs: Vec<&str> = docs_owned.iter().map(|s| s.as_str()).collect();
+                engine.rerank_batch(&q_owned, &refs)
+            })
+            .await;
+            match res {
+                Ok(Ok(scores)) if scores.len() == docs.len() => return Ok(scores),
+                Ok(Err(e)) => {
+                    tracing::warn!("ONNX reranker failed, falling back to CPU scorer: {e}");
+                }
+                Err(e) => tracing::warn!("ONNX reranker task join error: {e}"),
+                _ => {}
+            }
+        }
         Ok(docs
             .iter()
             .map(|doc| cross_score_cpu(query, doc))
@@ -581,5 +1172,104 @@ mod tests {
         assert_eq!(report.ready_count, 1);
         assert!(report.entries.iter().any(|e| e.role == "text_embed" && e.checksum_ok && e.ready));
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn project_to_384_preserves_exact_384_and_high_dim_cosine() {
+        let mut a = vec![0.0_f32; 384];
+        a[0] = 1.0;
+        a[17] = -0.5;
+        let qa = project_to_384(&a);
+        assert!(qa.0[0] > 60 && qa.0[17] < -20);
+
+        let mut v1 = vec![0.0_f32; 1024];
+        let mut v2 = vec![0.0_f32; 1024];
+        let mut v3 = vec![0.0_f32; 1024];
+        for i in 0..256 {
+            v1[i] = 1.0;
+            v2[i] = 0.9;
+            v3[512 + i] = 1.0;
+        }
+        let q1 = project_to_384(&v1);
+        let q2 = project_to_384(&v2);
+        let q3 = project_to_384(&v3);
+        assert!(cosine_i8(&q1.0, &q2.0) > 0.85);
+        assert!(cosine_i8(&q1.0, &q3.0).abs() < 0.25);
+    }
+
+    #[test]
+    fn onnx_neural_embed_and_rerank_when_models_present() {
+        let Ok(models_dir) = std::env::var("LOCIRA_MODELS_DIR") else {
+            return;
+        };
+        if !Path::new(&models_dir)
+            .join("bge-small-en-v1.5-int8/model.onnx")
+            .exists()
+        {
+            return;
+        }
+        let tmp_home =
+            std::env::temp_dir().join(format!("locira_onnx_live_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_home);
+        std::fs::create_dir_all(&tmp_home).unwrap();
+
+        let provider = CpuInferenceProvider::new(&tmp_home);
+        let (has_emb, has_rerank) = provider.neural_models_active();
+        assert!(has_emb, "expected ONNX embedder active");
+        assert!(has_rerank, "expected ONNX reranker active");
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let vecs = rt
+            .block_on(provider.embed_text_batch(&[
+                "recommend a cyberpunk sci-fi movie",
+                "I really loved watching Blade Runner last night",
+                "I bought fresh apples at the grocery store",
+            ]))
+            .unwrap();
+        let sim_match = cosine_i8(&vecs[0].0, &vecs[1].0);
+        let sim_noise = cosine_i8(&vecs[0].0, &vecs[2].0);
+        println!("ONNX embed sim_match={sim_match:.4}, sim_noise={sim_noise:.4}");
+        assert!(sim_match > sim_noise + 0.15);
+
+        let scores = rt
+            .block_on(provider.rerank_batch(
+                "What sci-fi movie do I like?",
+                &[
+                    "I really loved watching Blade Runner last night, it is my favorite sci-fi movie.",
+                    "I bought fresh apples at the grocery store",
+                ],
+            ))
+            .unwrap();
+        println!("ONNX rerank sci-fi scores={scores:?}");
+        assert!(scores[0] > scores[1] + 2.0);
+
+        let marcos = rt
+            .block_on(provider.rerank_batch(
+                "What is the capital of France?",
+                &[
+                    "Paris is the capital and most populous city of France.",
+                    "Bananas are yellow tropical fruits rich in potassium.",
+                ],
+            ))
+            .unwrap();
+        println!("ONNX rerank marco scores={marcos:?}");
+        assert!(marcos[0] > 0.0 && marcos[0] > marcos[1] + 5.0);
+
+        let tv_head = "We installed a Sanus VMF408 full-motion wall mount for the living room television with heavy duty drywall anchors and cable concealment. ".repeat(11);
+        let tail_only = "On 2022/11/17 I attended the friends and family sale at Nordstrom and picked up new dresses for twenty percent off.";
+        let tail_doc = format!("{tv_head} {tail_only}");
+        let tail_scores = rt
+            .block_on(provider.rerank_batch(
+                "When did I attend the friends and family sale at Nordstrom?",
+                &[
+                    tail_only,
+                    tail_doc.as_str(),
+                    "Here are some general drywall anchor sizing tips for mounting shelves in a home office.",
+                ],
+            ))
+            .unwrap();
+        println!("ONNX rerank MaxP tail scores={tail_scores:?} (len={})", tail_doc.len());
+        assert!(tail_scores[1] > tail_scores[2] + 5.0);
+        let _ = std::fs::remove_dir_all(&tmp_home);
     }
 }

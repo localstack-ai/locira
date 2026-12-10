@@ -4766,16 +4766,17 @@ impl StorageBackend for DualBrainStore {
         };
         let now = Utc::now().timestamp();
         let terms: Vec<String> = query
-            .split_whitespace()
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
             .filter(|t| t.len() >= 3)
             .map(|t| t.to_ascii_lowercase())
-            .take(5)
+            .filter(|t| !locira_core::is_english_stopword(t))
+            .take(12)
             .collect();
 
         tokio::task::spawn_blocking(move || {
             db.read(|conn| {
                 let mut stmt = conn.prepare_cached(
-                    "SELECT i.id, i.ephemeral, i.event_time, i.created_at, i.title, l.stage
+                    "SELECT i.id, i.ephemeral, i.event_time, i.created_at, i.title, i.summary_l1, l.stage
                      FROM items i
                      LEFT JOIN lessons l ON l.item_id = i.id
                      WHERE i.deleted_at IS NULL
@@ -4792,17 +4793,18 @@ impl StorageBackend for DualBrainStore {
                         let ev: Option<i64> = r.get(2)?;
                         let created: i64 = r.get(3)?;
                         let title: String = r.get(4)?;
-                        let stage: Option<String> = r.get(5)?;
-                        Ok((id, eph, ev, created, title, stage))
+                        let summary_l1: String = r.get(5)?;
+                        let stage: Option<String> = r.get(6)?;
+                        Ok((id, eph, ev, created, title, summary_l1, stage))
                     })?
                     .filter_map(|r| r.ok())
-                    .map(|(id, eph, ev, created, title, stage)| {
+                    .filter_map(|(id, eph, ev, created, title, summary_l1, stage)| {
                         let t_low = title.to_ascii_lowercase();
-                        let term_boost = if terms.iter().any(|t| t_low.contains(t)) {
-                            0.35_f32
-                        } else {
-                            0.0_f32
-                        };
+                        let s_low = summary_l1.to_ascii_lowercase();
+                        let term_hits = terms
+                            .iter()
+                            .filter(|t| t_low.contains(t.as_str()) || s_low.contains(t.as_str()))
+                            .count();
                         let comet_boost = if eph == 1 {
                             ev.map(|e| {
                                 let dt = (now - e).abs() as f32 / 86400.0;
@@ -4816,6 +4818,10 @@ impl StorageBackend for DualBrainStore {
                         } else {
                             0.0
                         };
+                        if comet_boost <= 0.0 && term_hits == 0 {
+                            return None;
+                        }
+                        let term_boost = ((term_hits as f32) * 0.22).min(0.65);
                         let age_days = ((now - created).max(0) as f32) / 86400.0;
                         let recency = (-age_days / 30.0).exp() * 0.35;
                         let stage_boost = match stage.as_deref() {
@@ -4823,13 +4829,13 @@ impl StorageBackend for DualBrainStore {
                             Some("probationary") => 0.15,
                             _ => 0.05,
                         };
-                        CandidateHit {
+                        Some(CandidateHit {
                             item_id: id,
                             store,
                             intern_mask: InternId::Historian.bit(),
                             hop_depth: 0,
                             score: (term_boost + comet_boost + recency + stage_boost).clamp(0.05, 1.0),
-                        }
+                        })
                     })
                     .collect();
 
@@ -6385,6 +6391,180 @@ mod tests {
             );
         }
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn historian_excludes_unrelated_recent_non_ephemeral_episodes() {
+        let base = std::env::temp_dir().join(format!("locira_hist_gate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let lh = base.join("lh");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&lh).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&lh, &proj, "hist-gate", None).unwrap(),
+        );
+        let (_, unrelated_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Session 38 Broadway".into(),
+                    content: "user: I enjoyed watching Broadway musicals on Sunday night.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        let (_, related_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Session 5 Museum Tour".into(),
+                    content: "user: I visited MoMA to see modern art paintings.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let hits = store
+            .query_historian(
+                StoreKind::Project,
+                "How many days passed between my visit to MoMA and Ancient Civilizations?",
+                15,
+                false,
+            )
+            .await
+            .unwrap();
+        let hit_ids: Vec<i64> = hits.iter().map(|h| h.item_id).collect();
+        assert!(!hit_ids.contains(&unrelated_id));
+        assert!(hit_ids.contains(&related_id));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn rare_archivist_channel_hit_survives_converged_flood_into_stage2() {
+        let base = std::env::temp_dir().join(format!("locira_survive_{}", Uuid::now_v7()));
+        let lh = base.join("lh");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&lh, &proj, "survive-test", None).unwrap(),
+        );
+        let infer = Arc::new(TestDummyInfer);
+
+        for i in 0..35 {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Shopping sale thread {i}"),
+                        content: format!(
+                            "user: Friends and family sale deal notification batch #{i} this week."
+                        ),
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let (_, gold_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Session 10 (2022/11/18)".into(),
+                    content: "user: TV mount talk... Yesterday I attended the friends and family sale at Nordstrom for dresses.".into(),
+                    topic_path: None,
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "How many weeks ago did I attend the friends and family sale at Nordstrom?".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                token_budget: 2400,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        assert!(
+            brief.memories.iter().any(|m| m.id == gold_id),
+            "Expected rare-entity Nordstrom episode #{gold_id} to survive Stage-1 flood; got {:?}",
+            brief.memories.iter().map(|m| (m.id, &m.title)).collect::<Vec<_>>()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

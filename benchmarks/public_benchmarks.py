@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import socket
 import string
 import subprocess
 import sys
@@ -74,6 +75,7 @@ def chat_complete(
         ],
         "max_tokens": max_tokens,
         "temperature": temperature,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     t0 = time.perf_counter()
     try:
@@ -100,10 +102,21 @@ def ensure_dataset(url: str, dest: Path) -> Path:
     return dest
 
 
-def run_locira(bin_path: str, locira_home: Path, args: List[str], project_dir: Optional[Path] = None) -> Tuple[Any, float]:
+def run_locira(
+    bin_path: str,
+    locira_home: Path,
+    args: List[str],
+    project_dir: Optional[Path] = None,
+    models_dir: Optional[str] = None,
+    disable_onnx: bool = False,
+) -> Tuple[Any, float]:
     env = os.environ.copy()
     env["LOCIRA_HOME"] = str(locira_home)
     env["HOME"] = str(locira_home.parent)
+    if models_dir:
+        env["LOCIRA_MODELS_DIR"] = models_dir
+    if disable_onnx:
+        env["LOCIRA_DISABLE_ONNX"] = "1"
     cmd = [bin_path]
     if project_dir is not None:
         cmd.extend(["--project", str(project_dir)])
@@ -115,6 +128,89 @@ def run_locira(bin_path: str, locira_home: Path, args: List[str], project_dir: O
         raise RuntimeError(f"locira error ({proc.returncode}): {proc.stderr or proc.stdout}")
     out = proc.stdout.strip()
     return (json.loads(out) if out else {}), ms
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class LociraWarmClient:
+    """Keeps ONNX sessions hot inside `locira ui` across batch ingest and recall calls."""
+
+    def __init__(
+        self,
+        bin_path: str,
+        locira_home: Path,
+        project_dir: Path,
+        models_dir: Optional[str] = None,
+        disable_onnx: bool = False,
+    ) -> None:
+        self.port = find_free_port()
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        env = os.environ.copy()
+        env["LOCIRA_HOME"] = str(locira_home)
+        env["HOME"] = str(locira_home.parent)
+        if models_dir:
+            env["LOCIRA_MODELS_DIR"] = models_dir
+        if disable_onnx:
+            env["LOCIRA_DISABLE_ONNX"] = "1"
+        cmd = [
+            bin_path,
+            "--project",
+            str(project_dir),
+            "ui",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(self.port),
+        ]
+        self.proc = subprocess.Popen(
+            cmd,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.time() + 25.0
+        last_err: Optional[Exception] = None
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                err_out = self.proc.stderr.read() if self.proc.stderr else ""
+                raise RuntimeError(f"locira ui exited early ({self.proc.returncode}): {err_out}")
+            try:
+                http_json(f"{self.base_url}/v1/viewer/stats", timeout=2)
+                return
+            except Exception as exc:
+                last_err = exc
+                time.sleep(0.08)
+        self.close()
+        raise RuntimeError(f"locira ui failed to start on {self.base_url}: {last_err}")
+
+    def remember_batch(self, items: List[Dict[str, Any]], chunk_size: int = 100) -> None:
+        for i in range(0, len(items), chunk_size):
+            batch = items[i : i + chunk_size]
+            http_json(f"{self.base_url}/v1/remember/batch", {"items": batch}, timeout=120)
+
+    def recall(self, query: str, depth: str = "deep", token_budget: int = 2200) -> Tuple[Dict[str, Any], float]:
+        t0 = time.perf_counter()
+        res = http_json(
+            f"{self.base_url}/v1/recall",
+            {"query": query, "depth": depth, "token_budget": token_budget},
+            timeout=120,
+        )
+        ms = (time.perf_counter() - t0) * 1000.0
+        return res, ms
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
 
 
 def tokenize(text: str) -> List[str]:
@@ -226,7 +322,16 @@ def is_abstention(text: str) -> bool:
     )
 
 
-def judge_answer(endpoint: str, model: str, question: str, gold: str, pred: str, is_adversarial: bool = False, adv_false_ans: str = "") -> bool:
+def judge_answer(
+    endpoint: str,
+    model: str,
+    question: str,
+    gold: str,
+    pred: str,
+    is_adversarial: bool = False,
+    adv_false_ans: str = "",
+    is_preference: bool = False,
+) -> bool:
     if is_adversarial:
         if not is_abstention(pred):
             return False
@@ -236,12 +341,22 @@ def judge_answer(endpoint: str, model: str, question: str, gold: str, pred: str,
     if not pred.strip():
         return False
     sys_p = "You are a strict benchmark grader. Reply with strictly one word: CORRECT or INCORRECT."
-    usr_p = (
-        f"Question: {question}\n"
-        f"Gold Reference Answer: {gold}\n"
-        f"Candidate Answer: {pred}\n\n"
-        "Does the Candidate Answer state the same essential fact/answer as the Gold Reference Answer (equivalent dates/formats count as CORRECT; missing or contradicting facts count as INCORRECT)? Verdict:"
-    )
+    if is_preference:
+        if is_abstention(pred):
+            return False
+        usr_p = (
+            f"Question: {question}\n"
+            f"User Preference Rubric: {gold}\n"
+            f"Candidate Response: {pred}\n\n"
+            "Does the Candidate Response appropriately incorporate and follow the User Preference Rubric (rather than ignoring the preference or refusing)? Reply strictly CORRECT or INCORRECT. Verdict:"
+        )
+    else:
+        usr_p = (
+            f"Question: {question}\n"
+            f"Gold Reference Answer: {gold}\n"
+            f"Candidate Answer: {pred}\n\n"
+            "Does the Candidate Answer state the same essential fact/answer as the Gold Reference Answer (equivalent dates/formats count as CORRECT; missing or contradicting facts count as INCORRECT)? Verdict:"
+        )
     ans, _, err = chat_complete(endpoint, model, sys_p, usr_p, max_tokens=64, temperature=0.0, timeout=90)
     if err is not None:
         return token_f1(pred, gold) >= 0.5
@@ -262,8 +377,20 @@ QA_SYS_PROMPT = (
     "If the Context does not contain enough information to answer, reply strictly: UNKNOWN / NOT_FOUND."
 )
 
+PREF_QA_SYS_PROMPT = (
+    "You are a helpful personalized assistant. Use any relevant user preferences, tools, hobbies, "
+    "or prior context provided in Context to give a tailored, helpful response to the user's request."
+)
 
-def run_locomo(bin_path: str, endpoint: str, model: str, total_n: int) -> Dict[str, Any]:
+
+def run_locomo(
+    bin_path: str,
+    endpoint: str,
+    model: str,
+    total_n: int,
+    models_dir: Optional[str] = None,
+    server_mode: bool = False,
+) -> Dict[str, Any]:
     print(f"\n=== Official Public LoCoMo Benchmark (N={total_n} across 5 categories) ===")
     data_path = ensure_dataset(LOCOMO_URL, DATA_DIR / "locomo10.json")
     convs = json.loads(data_path.read_text(encoding="utf-8"))
@@ -292,70 +419,104 @@ def run_locomo(bin_path: str, endpoint: str, model: str, total_n: int) -> Dict[s
 
     with tempfile.TemporaryDirectory(prefix="locira_pub_locomo_") as td:
         tmp = Path(td)
-        # Ingest conversations 0 and 1 once into separate isolated brains
-        conv_stores: Dict[int, Tuple[Path, Path, NaiveFlatRag]] = {}
-        for c_idx in sorted({ci for ci, _ in selected}):
-            conv = convs[c_idx]["conversation"]
-            lh = tmp / f"lh_{c_idx}"
-            proj = tmp / f"proj_{c_idx}"
-            proj.mkdir(parents=True, exist_ok=True)
-            run_locira(bin_path, lh, ["init", "--name", f"LoCoMo_{c_idx}", "--summary", "Official LoCoMo dialogue"], proj)
-            naive = NaiveFlatRag()
+        conv_stores: Dict[int, Tuple[Path, Path, NaiveFlatRag, Optional[LociraWarmClient]]] = {}
+        warm_clients: List[LociraWarmClient] = []
+        try:
+            for c_idx in sorted({ci for ci, _ in selected}):
+                conv = convs[c_idx]["conversation"]
+                lh = tmp / f"lh_{c_idx}"
+                proj = tmp / f"proj_{c_idx}"
+                proj.mkdir(parents=True, exist_ok=True)
+                run_locira(
+                    bin_path,
+                    lh,
+                    ["init", "--name", f"LoCoMo_{c_idx}", "--summary", "Official LoCoMo dialogue"],
+                    proj,
+                    models_dir=models_dir,
+                )
+                naive = NaiveFlatRag()
+                client: Optional[LociraWarmClient] = None
+                if server_mode:
+                    client = LociraWarmClient(bin_path, lh, proj, models_dir=models_dir)
+                    warm_clients.append(client)
 
-            # Sort session keys numerically
-            s_nums = sorted(int(k.split("_")[1]) for k in conv.keys() if re.fullmatch(r"session_\d+", k))
-            ingest_count = 0
-            for s_num in s_nums:
-                dt = conv.get(f"session_{s_num}_date_time", "")
-                turns = conv[f"session_{s_num}"]
-                # Store turn pairs so ingest is snappy AND every speaker+dia_id+date stays tight
-                for i in range(0, len(turns), 2):
-                    chunk_turns = turns[i : i + 2]
-                    lines = [f"[{t.get('dia_id', '')}] {t.get('speaker', '')}: {t.get('text', '')}" for t in chunk_turns]
-                    title = f"Session {s_num} ({dt}) {chunk_turns[0].get('dia_id', '')}"
-                    content = f"Session Date: {dt}\n" + "\n".join(lines)
-                    run_locira(bin_path, lh, ["remember", "--kind", "episode", "--title", title, "--content", content], proj)
-                    naive.add(f"[{title}] {content}")
-                    ingest_count += 1
-            conv_stores[c_idx] = (lh, proj, naive)
-            print(f"  Ingested LoCoMo conv #{c_idx}: {ingest_count} turn-pair chunks across {len(s_nums)} sessions.")
+                # Sort session keys numerically
+                s_nums = sorted(int(k.split("_")[1]) for k in conv.keys() if re.fullmatch(r"session_\d+", k))
+                batch_items: List[Dict[str, Any]] = []
+                ingest_count = 0
+                for s_num in s_nums:
+                    dt = conv.get(f"session_{s_num}_date_time", "")
+                    turns = conv[f"session_{s_num}"]
+                    for i in range(0, len(turns), 2):
+                        chunk_turns = turns[i : i + 2]
+                        lines = [f"[{t.get('dia_id', '')}] {t.get('speaker', '')}: {t.get('text', '')}" for t in chunk_turns]
+                        title = f"Session {s_num} ({dt}) {chunk_turns[0].get('dia_id', '')}"
+                        content = f"Session Date: {dt}\n" + "\n".join(lines)
+                        if client is not None:
+                            batch_items.append({"kind": "episode", "title": title, "content": content})
+                        else:
+                            run_locira(
+                                bin_path,
+                                lh,
+                                ["remember", "--kind", "episode", "--title", title, "--content", content],
+                                proj,
+                                models_dir=models_dir,
+                            )
+                        naive.add(f"[{title}] {content}")
+                        ingest_count += 1
+                if client is not None and batch_items:
+                    client.remember_batch(batch_items, chunk_size=100)
+                conv_stores[c_idx] = (lh, proj, naive, client)
+                print(f"  Ingested LoCoMo conv #{c_idx}: {ingest_count} turn-pair chunks across {len(s_nums)} sessions.")
 
-        for c_idx, qa in selected:
-            lh, proj, naive = conv_stores[c_idx]
-            q = qa["question"]
-            cat = int(qa["category"])
-            cat_name = LOCOMO_CATEGORIES.get(cat, str(cat))
-            is_adv = (cat == 5)
-            gold = str(qa.get("adversarial_answer", "") if is_adv else qa.get("answer", ""))
+            for c_idx, qa in selected:
+                lh, proj, naive, client = conv_stores[c_idx]
+                q = qa["question"]
+                cat = int(qa["category"])
+                cat_name = LOCOMO_CATEGORIES.get(cat, str(cat))
+                is_adv = (cat == 5)
+                gold = str(qa.get("adversarial_answer", "") if is_adv else qa.get("answer", ""))
 
-            brief, _ = run_locira(bin_path, lh, ["recall", q, "--depth", "deep", "--budget", "2200"], proj)
-            t_ms = float(brief.get("timing_ms", {}).get("total_ms", 0.0))
-            if t_ms > 0:
-                cpu_lats.append(t_ms)
-            loc_ctx = format_locira_brief(brief)
-            rag_ctx = naive.search(q, top_k=6)
+                if client is not None:
+                    brief, _ = client.recall(q, depth="deep", token_budget=2200)
+                else:
+                    brief, _ = run_locira(
+                        bin_path,
+                        lh,
+                        ["recall", q, "--depth", "deep", "--budget", "2200"],
+                        proj,
+                        models_dir=models_dir,
+                    )
+                t_ms = float(brief.get("timing_ms", {}).get("total_ms", 0.0))
+                if t_ms > 0:
+                    cpu_lats.append(t_ms)
+                loc_ctx = format_locira_brief(brief)
+                rag_ctx = naive.search(q, top_k=6)
 
-            for arm_name, ctx in [("no_memory", "(no memory context)"), ("naive_rag", rag_ctx), ("locira_v4", loc_ctx)]:
-                ans, _, err = chat_complete(endpoint, model, QA_SYS_PROMPT, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
-                ok = False
-                f1 = 0.0
-                if err is None:
-                    if is_adv:
-                        ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=True, adv_false_ans=gold)
-                        f1 = 1.0 if ok else 0.0
-                    else:
-                        f1 = token_f1(ans, gold)
-                        ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=False)
+                for arm_name, ctx in [("no_memory", "(no memory context)"), ("naive_rag", rag_ctx), ("locira_v4", loc_ctx)]:
+                    ans, _, err = chat_complete(endpoint, model, QA_SYS_PROMPT, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
+                    ok = False
+                    f1 = 0.0
+                    if err is None:
+                        if is_adv:
+                            ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=True, adv_false_ans=gold)
+                            f1 = 1.0 if ok else 0.0
+                        else:
+                            f1 = token_f1(ans, gold)
+                            ok = judge_answer(endpoint, model, q, gold, ans, is_adversarial=False)
 
-                arms[arm_name]["total"] += 1
-                if ok:
-                    arms[arm_name]["correct"] += 1
-                arms[arm_name]["f1_sum"] += f1
-                bc = arms[arm_name]["by_cat"].setdefault(cat_name, {"correct": 0, "total": 0, "f1_sum": 0.0})
-                bc["total"] += 1
-                if ok:
-                    bc["correct"] += 1
-                bc["f1_sum"] += f1
+                    arms[arm_name]["total"] += 1
+                    if ok:
+                        arms[arm_name]["correct"] += 1
+                    arms[arm_name]["f1_sum"] += f1
+                    bc = arms[arm_name]["by_cat"].setdefault(cat_name, {"correct": 0, "total": 0, "f1_sum": 0.0})
+                    bc["total"] += 1
+                    if ok:
+                        bc["correct"] += 1
+                    bc["f1_sum"] += f1
+        finally:
+            for c in warm_clients:
+                c.close()
 
     for arm_name, st in arms.items():
         tot = st["total"]
@@ -369,7 +530,14 @@ def run_locomo(bin_path: str, endpoint: str, model: str, total_n: int) -> Dict[s
     return {"questions_evaluated": len(selected), "cpu_recall_ms": {"p50": percentile(cpu_lats, 50), "p95": percentile(cpu_lats, 95)}, "arms": arms}
 
 
-def run_longmemeval_s(bin_path: str, endpoint: str, model: str, total_n: int) -> Dict[str, Any]:
+def run_longmemeval_s(
+    bin_path: str,
+    endpoint: str,
+    model: str,
+    total_n: int,
+    models_dir: Optional[str] = None,
+    server_mode: bool = False,
+) -> Dict[str, Any]:
     print(f"\n=== Official Public LongMemEval-S Benchmark (N={total_n} across all 6 question types) ===")
     data_path = ensure_dataset(LONGMEM_URL, DATA_DIR / "longmemeval_s_cleaned.json")
     rows = json.loads(data_path.read_text(encoding="utf-8"))
@@ -404,13 +572,19 @@ def run_longmemeval_s(bin_path: str, endpoint: str, model: str, total_n: int) ->
             lh = tmp / f"lh_{q_idx}"
             proj = tmp / f"proj_{q_idx}"
             proj.mkdir(parents=True, exist_ok=True)
-            run_locira(bin_path, lh, ["init", "--name", f"LME_{qid}", "--summary", "LongMemEval-S"], proj)
+            run_locira(
+                bin_path,
+                lh,
+                ["init", "--name", f"LME_{qid}", "--summary", "LongMemEval-S"],
+                proj,
+                models_dir=models_dir,
+            )
             naive = NaiveFlatRag()
 
             sessions = row["haystack_sessions"]
             dates = row["haystack_dates"]
+            batch_items: List[Dict[str, Any]] = []
             for s_idx, (sess, s_date) in enumerate(zip(sessions, dates)):
-                # Group user+assistant exchange into concise chunks so every session is cleanly searchable
                 buf: List[str] = []
                 for turn in sess:
                     role = turn.get("role", "user")
@@ -419,24 +593,52 @@ def run_longmemeval_s(bin_path: str, endpoint: str, model: str, total_n: int) ->
                     if len("\n".join(buf)) > 1400:
                         title = f"Session {s_idx+1} ({s_date})"
                         body = f"Session Date: {s_date}\n" + "\n".join(buf)
-                        run_locira(bin_path, lh, ["remember", "--kind", "episode", "--title", title, "--content", body], proj)
+                        batch_items.append({"kind": "episode", "title": title, "content": body})
                         naive.add(f"[{title}] {body}")
                         buf = []
                 if buf:
                     title = f"Session {s_idx+1} ({s_date})"
                     body = f"Session Date: {s_date}\n" + "\n".join(buf)
-                    run_locira(bin_path, lh, ["remember", "--kind", "episode", "--title", title, "--content", body], proj)
+                    batch_items.append({"kind": "episode", "title": title, "content": body})
                     naive.add(f"[{title}] {body}")
 
-            brief, _ = run_locira(bin_path, lh, ["recall", row["question"], "--depth", "deep", "--budget", "2400"], proj)
+            client: Optional[LociraWarmClient] = None
+            try:
+                if server_mode:
+                    client = LociraWarmClient(bin_path, lh, proj, models_dir=models_dir)
+                    if batch_items:
+                        client.remember_batch(batch_items, chunk_size=100)
+                    brief, _ = client.recall(row["question"], depth="deep", token_budget=2400)
+                else:
+                    for item in batch_items:
+                        run_locira(
+                            bin_path,
+                            lh,
+                            ["remember", "--kind", "episode", "--title", item["title"], "--content", item["content"]],
+                            proj,
+                            models_dir=models_dir,
+                        )
+                    brief, _ = run_locira(
+                        bin_path,
+                        lh,
+                        ["recall", row["question"], "--depth", "deep", "--budget", "2400"],
+                        proj,
+                        models_dir=models_dir,
+                    )
+            finally:
+                if client is not None:
+                    client.close()
+
             t_ms = float(brief.get("timing_ms", {}).get("total_ms", 0.0))
             if t_ms > 0:
                 cpu_lats.append(t_ms)
             loc_ctx = format_locira_brief(brief)
             rag_ctx = naive.search(row["question"], top_k=6)
 
+            is_pref = (qtype == "single-session-preference")
+            sys_prompt = PREF_QA_SYS_PROMPT if is_pref else QA_SYS_PROMPT
             for arm_name, ctx in [("naive_rag", rag_ctx), ("locira_v4", loc_ctx)]:
-                ans, _, err = chat_complete(endpoint, model, QA_SYS_PROMPT, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
+                ans, _, err = chat_complete(endpoint, model, sys_prompt, f"Context:\n{ctx}\n\nQuestion: {q}\n\nAnswer:")
                 ok = False
                 f1 = 0.0
                 if err is None:
@@ -445,7 +647,15 @@ def run_longmemeval_s(bin_path: str, endpoint: str, model: str, total_n: int) ->
                         f1 = 1.0 if ok else 0.0
                     else:
                         f1 = token_f1(ans, gold)
-                        ok = judge_answer(endpoint, model, row["question"], gold, ans, is_adversarial=False)
+                        ok = judge_answer(
+                            endpoint,
+                            model,
+                            row["question"],
+                            gold,
+                            ans,
+                            is_adversarial=False,
+                            is_preference=is_pref,
+                        )
 
                 arms[arm_name]["total"] += 1
                 if ok:
@@ -475,12 +685,19 @@ def run_longmemeval_s(bin_path: str, endpoint: str, model: str, total_n: int) ->
 def build_markdown(sc: Dict[str, Any]) -> str:
     loc = sc["locomo"]
     lme = sc["longmemeval_s"]
+    is_onnx = bool(sc.get("models_dir"))
+    mode_note = (
+        "Locira ran on host CPU (`BAAI/bge-small-en-v1.5-int8` + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` ONNX + FTS5 + graph + historian) with `0` cloud calls."
+        if is_onnx
+        else "Locira ran on host CPU (`FTS5 + int8 + graph + historian`) with `0` cloud calls."
+    )
+    locira_label = "**Locira v4.0 (Neural ONNX CPU)**" if is_onnx else "**Locira v4.0**"
     lines = [
         "# Locira v4.0 Official Public Benchmark Results (`LoCoMo` & `LongMemEval-S`)",
         "",
         f"- **Generated:** `{sc['timestamp_utc']}`",
         f"- **Model & Judge:** `{sc['model']}` (`{sc['endpoint']}`)",
-        "- **Integrity Note:** Unmodified public questions and ground-truth references from `snap-research/locomo` and `xiaowu0162/longmemeval-cleaned`. Locira ran on host CPU (`FTS5 + int8 + graph + historian`) with `0` cloud calls.",
+        f"- **Integrity Note:** Unmodified public questions and ground-truth references from `snap-research/locomo` and `xiaowu0162/longmemeval-cleaned`. {mode_note}",
         "",
         f"## 1. Official Public `LoCoMo` (`N={loc['questions_evaluated']}` Stratified Questions Across All 5 Categories)",
         "",
@@ -489,7 +706,7 @@ def build_markdown(sc: Dict[str, Any]) -> str:
         "| Arm | Judge Accuracy | Avg Normalized Token-F1 | Single-Hop (Cat 1) | Temporal (Cat 2) | Open-Domain (Cat 3) | Multi-Hop (Cat 4) | Adversarial Abstention (Cat 5) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
-    for arm_label, key in [("No Memory", "no_memory"), ("Naive Flat RAG (top-6)", "naive_rag"), ("**Locira v4.0**", "locira_v4")]:
+    for arm_label, key in [("No Memory", "no_memory"), ("Naive Flat RAG (top-6)", "naive_rag"), (locira_label, "locira_v4")]:
         a = loc["arms"][key]
         bc = a["by_cat"]
         def fmt_c(name: str) -> str:
@@ -509,7 +726,7 @@ def build_markdown(sc: Dict[str, Any]) -> str:
         "| Arm | Judge Accuracy | Avg Token-F1 | single-session-user | single-session-assistant | single-session-preference | multi-session | temporal-reasoning | knowledge-update |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
-    for arm_label, key in [("Naive Flat RAG (top-6)", "naive_rag"), ("**Locira v4.0**", "locira_v4")]:
+    for arm_label, key in [("Naive Flat RAG (top-6)", "naive_rag"), (locira_label, "locira_v4")]:
         a = lme["arms"][key]
         bt = a["by_type"]
         def fmt_t(name: str) -> str:
@@ -531,19 +748,24 @@ def main() -> int:
     parser.add_argument("--bin", default="target/release/locira")
     parser.add_argument("--locomo-n", type=int, default=100)
     parser.add_argument("--longmem-n", type=int, default=60)
+    parser.add_argument("--models-dir", default=None)
+    parser.add_argument("--server-mode", action="store_true")
     parser.add_argument("--out", default="benchmarks/public_benchmarks_scorecard.json")
-    parser.add_argument("--md-out", default="benchmarks/PUBLIC_BENCHMARK_RESULTS.md")
+    parser.add_argument("--md-out", "--output", dest="md_out", default="benchmarks/PUBLIC_BENCHMARK_RESULTS.md")
     args = parser.parse_args()
 
     bin_path = str(Path(args.bin).resolve())
-    loc_res = run_locomo(bin_path, args.endpoint, args.model, args.locomo_n)
-    lme_res = run_longmemeval_s(bin_path, args.endpoint, args.model, args.longmem_n)
+    server_mode = bool(args.server_mode or args.models_dir)
+    loc_res = run_locomo(bin_path, args.endpoint, args.model, args.locomo_n, models_dir=args.models_dir, server_mode=server_mode)
+    lme_res = run_longmemeval_s(bin_path, args.endpoint, args.model, args.longmem_n, models_dir=args.models_dir, server_mode=server_mode)
 
     sc = {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "binary": bin_path,
         "model": args.model,
         "endpoint": args.endpoint,
+        "models_dir": args.models_dir,
+        "server_mode": server_mode,
         "locomo": loc_res,
         "longmemeval_s": lme_res,
     }

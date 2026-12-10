@@ -94,24 +94,29 @@ Across all 36 executable checks, Naive Flat RAG collapsed to `11/36 (30.6%)`, wh
 ---
 
 ### 5. Official Unmodified Public Third-Party Benchmarks (`LoCoMo` & `LongMemEval-S`, `Qwen4-35B-A3B-Unbound`)
-Running official unmodified questions from [`snap-research/locomo`](https://github.com/snap-research/locomo) (`N=97` across all 5 categories) and [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (`N=60` across all 6 categories) immediately uncovered 4 real information-retrieval defects in Locira's pre-fix CPU path (English stopwords filling FTS5's 10-token cap, `summary_l1` truncating rerank inputs at 360 chars, stopword inflation inside `cross_score_cpu`, and MMR title-only false deduplication).
-
-Fixing those 4 defects in `locira-core`, `locira-infer-onnx`, and `locira-store-sqlite` yielded:
+Running official unmodified questions from [`snap-research/locomo`](https://github.com/snap-research/locomo) (`N=97` across all 5 categories) and [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (`N=60` across all 6 categories) now includes **real in-process local CPU ONNX inference** (`BAAI/bge-small-en-v1.5-int8` 384d embeddings + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` MaxP sliding-window reranking, `ort` + pure-Rust `tokenizers`), with Stage-1 channel diversity guaranteeing both exact BM25 and neural vector candidates reach Stage-2:
 
 | Public Benchmark | Arm | Judge Accuracy | Avg Token-F1 | Host CPU Recall | Highlights / Honest Gaps |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`LoCoMo` (`N=97`)** | No Memory | `8/97 (8.2%)` | `0.082` | - | `0/20` Single-Hop, `0/20` Temporal, `8/20` Adversarial |
-| **`LoCoMo` (`N=97`)** | Naive Flat RAG (top-6) | `39/97 (40.2%)` | `0.157` | - | `13/20` Temporal, `17/24` Multi-Hop, `0/13` Open-Domain |
-| **`LoCoMo` (`N=97`)** | **Locira v4.0 (post-fix)** | **`37/97 (38.1%)`** | `0.144` | `p50=2.51 ms / p95=2.84 ms` | Temporal doubled (`6/20 -> 12/20`), Multi-Hop doubled (`6/24 -> 15/24`), Open-Domain **`2/13 (15.4%)`** vs Naive `0/13` |
-| **`LongMemEval-S` (`N=60`)** | Naive Flat RAG (top-6) | `35/60 (58.3%)` | `0.148` | - | `8/10` single-user, `9/10` single-asst, `8/10` temporal, `0/10` preference |
-| **`LongMemEval-S` (`N=60`)** | **Locira v4.0 (post-fix)** | **`34/60 (56.7%)`** *(up from `18/60 = 30.0%`)* | `0.134` | `p50=3.10 ms / p95=4.02 ms` | **`+26.7 pp`** from IR fix; beats Naive on **`temporal-reasoning` (`9/10 = 90%` vs `8/10`)**; both scored `0/10` on `single-session-preference` without neural ONNX embeddings |
+| **`LoCoMo` (`N=97`)** | No Memory | `20/97 (20.6%)` | `0.206` | - | `20/20` Adversarial abstention, `0/77` recall |
+| **`LoCoMo` (`N=97`)** | Naive Flat RAG (top-6) | `58/97 (59.8%)` | `0.279` | - | `20.0%` Single-Hop, `23.1%` Open-Domain, `75.0%` Multi-Hop |
+| **`LoCoMo` (`N=97`)** | Locira v4.0 *(Lexical CPU reference)* | `37/97 (38.1%)` | `0.144` | `p50=2.51 ms / p95=2.84 ms` | Zero external model downloads |
+| **`LoCoMo` (`N=97`)** | **Locira v4.0 (Neural ONNX CPU)** | **`65/97 (67.0%)`** | `0.254` | `p50=47.62 ms / p95=60.46 ms` | **`+7.2 pp` over Naive RAG**: Single-Hop **`35.0%`**, Temporal **`85.0%`**, Open-Domain **`46.2%`** (2x Naive), Multi-Hop **`87.5%`** (Adversarial `70%` vs Naive `90%`) |
+| **`LongMemEval-S` (`N=60`)** | Locira v4.0 *(Lexical CPU reference)* | `34/60 (56.7%)` | `0.134` | `p50=3.10 ms / p95=4.02 ms` | Zero external model downloads |
+| **`LongMemEval-S` (`N=60`)** | Naive Flat RAG (top-6) | `44/60 (73.3%)` | `0.126` | - | `80%` knowledge-update, `30%` multi-session, `80%` temporal |
+| **`LongMemEval-S` (`N=60`)** | **Locira v4.0 (Neural ONNX CPU)** | **`46/60 (76.7%)`** | `0.122` | `p50=268.36 ms / p95=357.88 ms` | **`+3.4 pp` over Naive RAG**: **`10/10 (100%)`** `knowledge-update`, **`40%` vs `30%`** `multi-session`, `90%` single-user/assistant, `70%` preference/temporal |
+
+To enable Neural ONNX CPU locally:
+```bash
+locira models pull --role text_embed && locira models pull --role reranker
+```
 
 ---
 
 ## Honest Architectural Boundaries & When NOT to Pick Locira
 
 - **Sub-1B (`0.8B`) Negative-Example Priming & `--small-model`:** Injecting verbatim `DO NOT DO` broken code snippets degraded `Qwen3.5-0.8B` code synthesis (`6/10` vs `9/10` Naive RAG). Adding Locira's **`--small-model` (`small_model_safe: true`)** mode strips `anti_pattern`, redacts warning bodies, and caps episode clutter (`6/10 -> 7/10` on `0.8B`; `4/6` adapt, `3/4` held-out). At `>= 2B`, `Qwen3.5-2B` and `Granite-4.2-3B` both scored `10/10`.
-- **Open-Domain / Preference Queries Without Neural Embeddings (`0/10` `single-session-preference`):** With zero external models pulled, Locira relies on lexical FTS5 + hashing embeddings (`3.1 ms` CPU), which cannot bridge zero-overlap semantic preferences (`"I prefer..."`). Pulling an ONNX embedder via `locira models pull` is recommended for preference-heavy chat workloads.
+- **Adversarial Abstention Tradeoff on Neural Vectors:** Dense neural retrieval surfaces topically similar conversations even for false-premise adversarial questions (`70%` LoCoMo Cat-5 vs `90%` strict TF-IDF). Pair `--small-model` or higher `min_rerank_score` thresholds if strict abstention matters more than fuzzy recall.
 - **10-line static style guide:** If you only need a short static repo instruction file, a plain checked-in `CLAUDE.md` is simpler.
 - **Full-document book/PDF retrieval:** Pair Locira with a dedicated document/page index when querying massive prose books rather than operational memories, lessons, timelines, and decisions.
 
