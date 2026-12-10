@@ -1,3 +1,5 @@
+mod ferro_import;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use locira_core::types::{
@@ -120,6 +122,25 @@ enum Commands {
         host: String,
         #[arg(long, default_value_t = 8777)]
         port: u16,
+    },
+    /// Port memories, media, links, and settings from a running Ferro viewer API
+    ImportFerro {
+        #[arg(long, default_value = "http://127.0.0.1:8766")]
+        url: String,
+        #[arg(long)]
+        permanent: bool,
+        #[arg(long)]
+        auto_split: bool,
+        #[arg(long)]
+        include_private: bool,
+        #[arg(long)]
+        include_media: bool,
+        #[arg(long)]
+        no_settings: bool,
+        #[arg(long, default_value_t = 5000)]
+        limit: usize,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -649,6 +670,50 @@ async fn main() -> Result<()> {
                     report["mastery_graduated"],
                     report["delta_saved_tokens"]
                 );
+            }
+        }
+        Commands::ImportFerro {
+            url,
+            permanent,
+            auto_split,
+            include_private,
+            include_media,
+            no_settings,
+            limit,
+            dry_run,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let infer = CpuInferenceProvider::new(&home);
+            let rep = ferro_import::import_from_ferro(
+                &store,
+                &infer,
+                &ferro_import::FerroImportOptions {
+                    url,
+                    permanent,
+                    auto_split,
+                    include_private,
+                    include_media,
+                    sync_settings: !no_settings,
+                    limit,
+                    dry_run,
+                },
+            )
+            .await?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Imported {} Ferro memories (fetched={}, skipped_existing={}, skipped_secrets={}, media={}, links={}, settings_synced={})",
+                    rep.imported_items,
+                    rep.fetched_items,
+                    rep.skipped_existing,
+                    rep.skipped_secrets,
+                    rep.media_downloaded,
+                    rep.links_imported,
+                    rep.settings_synced
+                );
+                println!("Brain regions: {:?}", rep.by_region);
             }
         }
     }

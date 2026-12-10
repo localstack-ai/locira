@@ -493,6 +493,241 @@ impl DualBrainStore {
         Ok((target, item_id, uid, region))
     }
 
+    /// Idempotently import an item by deterministic `uid` (e.g., `"ferro:101"`),
+    /// preserving original timestamps, decay, trust, tier, lesson stage, and region.
+    /// Returns `(target, item_id, was_inserted, brain_region)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_imported_item(
+        &self,
+        uid: &str,
+        req: &RememberRequest,
+        created_at: i64,
+        last_accessed: i64,
+        tier: &str,
+        decay_score: f64,
+        trust_score: f64,
+        quarantined: bool,
+        lesson_stage: Option<LessonStage>,
+        vec_text: Option<&QuantizedVec384>,
+        vec_visual: Option<&QuantizedVec512>,
+    ) -> Result<(StoreTarget, i64, bool, BrainRegion)> {
+        let target = if req.permanent || self.project_db.is_none() {
+            StoreTarget::Permanent
+        } else {
+            StoreTarget::Project
+        };
+        let db = self.target_db(target)?;
+
+        if let Some((existing_id, existing_reg)) = db.read(|conn| {
+            conn.query_row(
+                "SELECT id, brain_region FROM items WHERE uid = ?1 AND deleted_at IS NULL",
+                params![uid],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(Into::into)
+        })? {
+            let reg = BrainRegion::from_str(&existing_reg).unwrap_or(BrainRegion::Hippocampus);
+            return Ok((target, existing_id, false, reg));
+        }
+
+        let now = Utc::now().timestamp();
+        let clean_title = scrub_secrets(&req.title);
+        let clean_content = scrub_secrets(&req.content);
+        let l0 = make_summary_l0(&clean_title, &clean_content);
+        let l1 = make_summary_l1(&clean_content);
+        let content_hash = str_sha256(&format!("{clean_title}\n{clean_content}"));
+
+        let region = assign_brain_region(
+            req.kind,
+            req.modality,
+            target,
+            lesson_stage,
+            quarantined,
+            trust_score,
+            req.ephemeral,
+            req.pinned,
+            req.region_override,
+        );
+
+        let project_uid = req
+            .project_uid
+            .clone()
+            .or_else(|| self.project_uid.clone());
+        let agent_id = req
+            .agent_id
+            .clone()
+            .unwrap_or_else(|| "ferro".to_string());
+        let meta = req
+            .metadata_json
+            .clone()
+            .unwrap_or_else(|| "{}".to_string());
+        let ts_created = if created_at > 0 { created_at } else { now };
+        let ts_access = if last_accessed > 0 { last_accessed } else { ts_created };
+
+        let item_id = db.write(|conn| {
+            let tx = conn.transaction()?;
+            let topic_id = if let Some(ref tp) = req.topic_path {
+                Some(ensure_topic_tx(&tx, tp, &agent_id, ts_created)?)
+            } else {
+                None
+            };
+
+            tx.execute(
+                "INSERT INTO items(
+                    uid, kind, modality, origin, title, content, summary_l0, summary_l1,
+                    content_hash, topic_id, brain_region, project_uid, agent_id, branch,
+                    tier, compression, pinned, ephemeral, event_time, expires_at,
+                    sensitivity, freshness, valid_from, trust_score, quarantined,
+                    access_count, salience_score, decay_score, created_at, updated_at, last_accessed, metadata_json
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                    ?9, ?10, ?11, ?12, ?13, ?14,
+                    ?15, 'L2', ?16, ?17, ?18, ?19,
+                    ?20, 'fresh', ?21, ?22, ?23,
+                    0, ?24, ?25, ?26, ?27, ?28, ?29
+                 )",
+                params![
+                    uid,
+                    req.kind.as_str(),
+                    req.modality.as_str(),
+                    req.origin.as_str(),
+                    clean_title,
+                    clean_content,
+                    l0,
+                    l1,
+                    content_hash,
+                    topic_id,
+                    region.as_str(),
+                    project_uid,
+                    agent_id,
+                    req.branch,
+                    tier,
+                    req.pinned as i64,
+                    req.ephemeral as i64,
+                    req.event_time,
+                    req.expires_at,
+                    req.sensitivity.as_str(),
+                    ts_created,
+                    trust_score,
+                    quarantined as i64,
+                    if req.pinned { 0.85 } else { 0.5 },
+                    decay_score.clamp(0.0, 1.0),
+                    ts_created,
+                    now,
+                    ts_access,
+                    meta
+                ],
+            )?;
+            let id = tx.last_insert_rowid();
+
+            if let Some(stage) = lesson_stage {
+                let succ = if stage == LessonStage::Graduated { 3 } else { 1 };
+                let sess = if stage == LessonStage::Graduated { 2 } else { 1 };
+                let scope = if target == StoreTarget::Permanent {
+                    "universal"
+                } else {
+                    "project"
+                };
+                tx.execute(
+                    "INSERT INTO lessons(
+                        item_id, scope, stage, trigger_pattern, procedure_text,
+                        success_count, failure_count, distinct_sessions, distinct_projects, graduated_at, last_verified_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, 1, ?8, ?8)",
+                    params![
+                        id,
+                        scope,
+                        stage.as_str(),
+                        clean_title,
+                        clean_content,
+                        succ,
+                        sess,
+                        if stage == LessonStage::Graduated { Some(now) } else { None },
+                    ],
+                )?;
+            }
+
+            tx.execute(
+                "INSERT INTO items_fts(rowid, title, content, summary_l1, ocr_text, transcript_text)
+                 VALUES (?1, ?2, ?3, ?4, '', '')",
+                params![id, clean_title, clean_content, l1],
+            )?;
+
+            if let Some(vt) = vec_text {
+                tx.execute(
+                    "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                    params![id, i8_slice_to_bytes(&vt.0)],
+                )?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                    params![id, quantize_i8_to_bits(&vt.0)],
+                )?;
+            }
+
+            if let Some(vv) = vec_visual {
+                tx.execute(
+                    "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
+                    params![id, i8_slice_to_bytes(&vv.0)],
+                )?;
+            }
+
+            tx.commit()?;
+            Ok(id)
+        })?;
+
+        let lesson_rec = lesson_stage.map(|st| JsonlLesson {
+            scope: if target == StoreTarget::Permanent {
+                "universal".into()
+            } else {
+                "project".into()
+            },
+            stage: st.as_str().into(),
+            trigger_pattern: clean_title.clone(),
+            procedure_text: clean_content.clone(),
+            anti_pattern: None,
+            verification_check: None,
+            success_count: if st == LessonStage::Graduated { 3 } else { 1 },
+            failure_count: 0,
+            distinct_sessions: if st == LessonStage::Graduated { 2 } else { 1 },
+            distinct_projects: 1,
+        });
+
+        let rec = JsonlRecord {
+            uid: uid.to_string(),
+            kind: req.kind.as_str().to_string(),
+            modality: req.modality.as_str().to_string(),
+            origin: req.origin.as_str().to_string(),
+            title: clean_title,
+            content: clean_content,
+            summary_l0: l0,
+            summary_l1: l1,
+            content_hash,
+            topic_path: req.topic_path.clone(),
+            brain_region: region.as_str().to_string(),
+            project_uid,
+            agent_id,
+            branch: req.branch.clone(),
+            pinned: req.pinned,
+            ephemeral: req.ephemeral,
+            event_time: req.event_time,
+            expires_at: req.expires_at,
+            sensitivity: req.sensitivity.as_str().to_string(),
+            freshness: "fresh".into(),
+            valid_from: ts_created,
+            valid_until: None,
+            trust_score,
+            quarantined,
+            deleted_at: None,
+            created_at: ts_created,
+            updated_at: now,
+            lesson: lesson_rec,
+            anchors: vec![],
+        };
+        let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
+
+        Ok((target, item_id, true, region))
+    }
+
     pub fn record_lesson(
         &self,
         req: &RecordLessonRequest,
@@ -776,6 +1011,24 @@ impl DualBrainStore {
         Ok(region)
     }
 
+    pub fn upsert_visual_embedding(
+        &self,
+        target: StoreTarget,
+        item_id: i64,
+        vec: &QuantizedVec512,
+    ) -> Result<()> {
+        let db = self.target_db(target)?;
+        let blob = i8_slice_to_bytes(&vec.0);
+        db.write(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
+                params![item_id, blob],
+            )?;
+            Ok(())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn register_media_asset(
         &self,
         target: StoreTarget,

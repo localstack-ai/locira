@@ -10,6 +10,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+hex.workspace = true
+image.workspace = true
 locira-core = { path = "../locira-core" }
 locira-infer-onnx = { path = "../locira-infer-onnx" }
 locira-mcp = { path = "../locira-mcp" }
@@ -18,7 +20,11 @@ locira-server = { path = "../locira-server" }
 locira-store-sqlite = { path = "../locira-store-sqlite" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
