@@ -1,6 +1,7 @@
 # Locira
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg)](./.github/workflows/ci.yml)
 
 **A local-first, CPU-native Rust cognitive multimodal memory engine that learns like a human and makes small models smarter over time.**
 

@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace
+      - name: Build release binary
+        run: cargo build --release --bin locira
+      - name: Smoke CLI help & fast bench
+        run: |
+          ./target/release/locira --help >/dev/null
+          LOCIRA_HOME=/tmp/ci_locira ./target/release/locira bench --items 200 --json >/dev/null
