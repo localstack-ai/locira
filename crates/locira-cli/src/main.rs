@@ -1,0 +1,788 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use locira_core::types::{
+    EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality, Origin, Outcome, RecallDepth,
+    RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity, StoreTarget, TelemetryEvent,
+};
+use locira_core::{HttpTelemetrySink, InferenceProvider, LeadResearcher, TelemetrySink};
+use locira_infer_onnx::CpuInferenceProvider;
+use locira_mcp::run_stdio_server;
+use locira_media::ingest_file;
+use locira_server::{serve, AppState, BroadcastTelemetrySink};
+use locira_store_sqlite::{export_ctxpack, import_ctxpack, DualBrainStore};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::broadcast;
+
+#[derive(Parser)]
+#[command(name = "locira", version, about = "Locira — CPU-native Cognitive Multimodal Memory Engine")]
+struct Cli {
+    #[arg(long, global = true)]
+    project: Option<PathBuf>,
+
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Initialize .locira/ in the project directory and register in Permanent Brain
+    Init {
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        summary: Option<String>,
+    },
+    /// Ingest an image, audio, video, or document into memory
+    Ingest {
+        path: PathBuf,
+        #[arg(long)]
+        permanent: bool,
+        #[arg(long)]
+        topic: Option<String>,
+    },
+    /// Run Lead Researcher + 7 Specialist Interns recall
+    Recall {
+        query: String,
+        #[arg(long)]
+        image: Option<PathBuf>,
+        #[arg(long, default_value = "fast")]
+        depth: String,
+        #[arg(long, default_value_t = 1500)]
+        budget: usize,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        delta: bool,
+        #[arg(long)]
+        include_private: bool,
+    },
+    /// Remember a typed memory
+    Remember {
+        #[arg(long, default_value = "fact")]
+        kind: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        content: String,
+        #[arg(long)]
+        permanent: bool,
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long)]
+        pin: bool,
+        #[arg(long = "anchor")]
+        anchors: Vec<String>,
+    },
+    /// Manage procedural lessons and Mastery Gate transitions
+    Lesson {
+        #[command(subcommand)]
+        action: LessonCmd,
+    },
+    /// Manage cross-project references in Permanent Brain
+    Projects {
+        #[command(subcommand)]
+        action: ProjectsCmd,
+    },
+    /// Launch 3D Living Brain Visualizer & Live Tuning GUI
+    Ui {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 8766)]
+        port: u16,
+    },
+    /// Run Sleep Consolidation, Mastery Gate graduation sweep & Microglia decay
+    Sleep,
+    /// Explain intern routing & full score breakdown for a query
+    Explain { query: String },
+    /// Run CPU latency & Mastery Gate benchmark harness
+    Bench {
+        #[arg(long, default_value_t = 1000)]
+        items: usize,
+    },
+    /// Export or import portable .ctxpack bundles
+    Pack {
+        #[command(subcommand)]
+        action: PackCmd,
+    },
+    /// Rebuild SQLite DB deterministically from memories.jsonl
+    Rebuild,
+    /// Run MCP server (stdio or http)
+    Mcp {
+        #[arg(long, default_value = "stdio")]
+        transport: String,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 8766)]
+        port: u16,
+    },
+}
+
+#[derive(Subcommand)]
+enum LessonCmd {
+    List {
+        #[arg(long)]
+        permanent: bool,
+    },
+    Add {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        trigger: String,
+        #[arg(long)]
+        procedure: String,
+        #[arg(long)]
+        anti: Option<String>,
+        #[arg(long)]
+        verify: Option<String>,
+        #[arg(long, default_value = "universal")]
+        scope: String,
+        #[arg(long, default_value = "cli_s1")]
+        session: String,
+    },
+    Outcome {
+        item_id: i64,
+        #[arg(long)]
+        success: bool,
+        #[arg(long)]
+        failure: bool,
+        #[arg(long, default_value = "cli_s2")]
+        session: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectsCmd {
+    List,
+    Link {
+        src_id: i64,
+        dst_id: i64,
+        #[arg(long, default_value = "references_project")]
+        rel: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PackCmd {
+    Export {
+        out_path: PathBuf,
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long)]
+        graduated_only: bool,
+    },
+    Import {
+        in_path: PathBuf,
+    },
+}
+
+fn find_project_root(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return Some(p.to_path_buf());
+    }
+    let cwd = std::env::current_dir().ok()?;
+    let mut cur = cwd.as_path();
+    loop {
+        if cur.join(".locira").exists() {
+            return Some(cur.to_path_buf());
+        }
+        cur = cur.parent()?;
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    let home = DualBrainStore::default_locira_home();
+
+    match cli.command {
+        Commands::Init { name, summary } => {
+            let root = cli
+                .project
+                .unwrap_or_else(|| std::env::current_dir().unwrap());
+            let proj_name = name.unwrap_or_else(|| {
+                root.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("project")
+                    .to_string()
+            });
+            let store = DualBrainStore::init_project(&home, &root, &proj_name, summary.as_deref())?;
+            let out = json!({
+                "status": "initialized",
+                "project_uid": store.project_uid,
+                "project_dir": store.project_dir,
+                "permanent_dir": store.permanent_dir,
+            });
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                println!("Initialized Locira brain for '{proj_name}' at {}", root.display());
+            }
+        }
+        Commands::Ingest {
+            path,
+            permanent,
+            topic,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let infer = CpuInferenceProvider::new(&home);
+            let rep = ingest_file(&store, &infer, &path, permanent, topic.as_deref()).await?;
+            let out = json!({
+                "item_id": rep.item_id,
+                "uid": rep.uid,
+                "kind": rep.kind.as_str(),
+                "brain_region": rep.brain_region,
+                "thumb_path": rep.thumb_path,
+                "phash": rep.phash,
+                "chunks_created": rep.chunks_created,
+            });
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                println!(
+                    "Ingested {} -> region={} id={} (chunks={})",
+                    path.display(),
+                    rep.brain_region,
+                    rep.item_id,
+                    rep.chunks_created
+                );
+            }
+        }
+        Commands::Remember {
+            kind,
+            title,
+            content,
+            permanent,
+            topic,
+            pin,
+            anchors,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = CpuInferenceProvider::new(&home);
+            let vt = infer
+                .embed_text_batch(&[format!("{title} {content}").as_str()])
+                .await
+                .ok()
+                .and_then(|mut v| v.pop());
+            let k = ItemKind::from_str(&kind).unwrap_or(ItemKind::Fact);
+            let (target, id, uid, region) = store.remember(
+                &RememberRequest {
+                    kind: k,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: title.clone(),
+                    content,
+                    permanent,
+                    topic_path: topic,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: pin,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: anchors,
+                    region_override: None,
+                    metadata_json: None,
+                },
+                vt.as_ref(),
+                None,
+            )?;
+            let tel = HttpTelemetrySink::from_url(&store.config.read().runtime.ui_telemetry_url);
+            tel.emit(TelemetryEvent::MemoryCreated {
+                item_id: id,
+                brain_region: region,
+                title,
+            })
+            .await;
+
+            let out = json!({ "id": id, "uid": uid, "store": target, "brain_region": region.as_str() });
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                println!("Saved memory #{id} in region={} ({:?})", region.as_str(), target);
+            }
+        }
+        Commands::Recall {
+            query,
+            image,
+            depth,
+            budget,
+            session,
+            delta,
+            include_private,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = Arc::new(CpuInferenceProvider::new(&home));
+            let cfg = store.config.read().clone();
+            let tel = Arc::new(HttpTelemetrySink::from_url(&cfg.runtime.ui_telemetry_url));
+            let researcher = LeadResearcher::new(store, infer, cfg).with_telemetry(tel);
+            let brief = researcher
+                .recall(&RecallRequest {
+                    query,
+                    image_path: image.map(|p| p.display().to_string()),
+                    intent_override: None,
+                    depth: if depth == "deep" {
+                        RecallDepth::Deep
+                    } else {
+                        RecallDepth::Fast
+                    },
+                    token_budget: budget,
+                    session_id: session,
+                    delta,
+                    include_cross_project: true,
+                    include_private,
+                    include_history: false,
+                    source_label: Some("cli".into()),
+                })
+                .await?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&brief)?);
+            } else {
+                println!(
+                    "Intent: {} | Total: {:.2} ms | Playbooks: {} | Memories: {}",
+                    brief.intent,
+                    brief.timing_ms.total_ms,
+                    brief.playbooks_and_rules.len(),
+                    brief.memories.len()
+                );
+                for pb in &brief.playbooks_and_rules {
+                    println!(
+                        "  [PLAYBOOK {:?} | {}] {} -> {}",
+                        pb.stage, pb.brain_region.as_str(), pb.title, pb.procedure_text
+                    );
+                }
+                for m in &brief.memories {
+                    println!(
+                        "  [{:.3} | {} | {:?}] {}: {}",
+                        m.score,
+                        m.brain_region.as_str(),
+                        m.interns,
+                        m.title,
+                        m.content
+                    );
+                }
+            }
+        }
+        Commands::Explain { query } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = Arc::new(CpuInferenceProvider::new(&home));
+            let cfg = store.config.read().clone();
+            let researcher = LeadResearcher::new(store, infer, cfg);
+            let brief = researcher
+                .recall(&RecallRequest {
+                    query,
+                    ..Default::default()
+                })
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&brief)?);
+        }
+        Commands::Lesson { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = CpuInferenceProvider::new(&home);
+            match action {
+                LessonCmd::List { permanent } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let list = store.list_lessons(target)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else {
+                        for (it, l) in list {
+                            println!(
+                                "#{} [{:?} | {:?}] {} (wins={}, fails={}, sessions={}, trust={:.2})",
+                                it.id,
+                                l.stage,
+                                it.brain_region,
+                                it.title,
+                                l.success_count,
+                                l.failure_count,
+                                l.distinct_sessions,
+                                it.trust_score
+                            );
+                        }
+                    }
+                }
+                LessonCmd::Add {
+                    title,
+                    trigger,
+                    procedure,
+                    anti,
+                    verify,
+                    scope,
+                    session,
+                } => {
+                    let vt = infer
+                        .embed_text_batch(&[format!("{title} {trigger} {procedure}").as_str()])
+                        .await
+                        .ok()
+                        .and_then(|mut v| v.pop());
+                    let sc = if scope == "universal" {
+                        LessonScope::Universal
+                    } else {
+                        LessonScope::Project
+                    };
+                    let (target, id, uid, stage) = store.record_lesson(
+                        &RecordLessonRequest {
+                            title,
+                            trigger_pattern: trigger,
+                            procedure_text: procedure,
+                            anti_pattern: anti,
+                            verification_check: verify,
+                            scope: sc,
+                            topic_path: None,
+                            session_id: session,
+                            initial_outcome: Outcome::Success,
+                        },
+                        vt.as_ref(),
+                    )?;
+                    let out = json!({ "id": id, "uid": uid, "store": target, "stage": stage.as_str(), "success_count": 1 });
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&out)?);
+                    } else {
+                        println!("Recorded lesson #{id} as {:?} (1/3 toward Permanent)", stage);
+                    }
+                }
+                LessonCmd::Outcome {
+                    item_id,
+                    success,
+                    failure,
+                    session,
+                    note,
+                } => {
+                    let outcome = if failure {
+                        Outcome::Failure
+                    } else if success {
+                        Outcome::Success
+                    } else {
+                        Outcome::Partial
+                    };
+                    let target = if store.project_db.is_some() {
+                        StoreTarget::Project
+                    } else {
+                        StoreTarget::Permanent
+                    };
+                    let tr = locira_core::traits::StorageBackend::record_evidence(
+                        store.as_ref(),
+                        EvidenceRequest {
+                            item_id,
+                            store: target,
+                            session_id: session,
+                            outcome,
+                            note,
+                        },
+                    )
+                    .await?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&tr)?);
+                    } else {
+                        println!(
+                            "Lesson #{} -> stage={:?} region={} trust={:.2} wins={} graduated={}",
+                            tr.item_id,
+                            tr.new_stage,
+                            tr.brain_region.as_str(),
+                            tr.trust_score,
+                            tr.success_count,
+                            tr.graduated_to_permanent
+                        );
+                    }
+                }
+            }
+        }
+        Commands::Projects { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                ProjectsCmd::List => {
+                    let list = store.list_projects()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else {
+                        for p in list {
+                            println!("{} ({}) -> {}", p.name, p.uid, p.root_path);
+                        }
+                    }
+                }
+                ProjectsCmd::Link { src_id, dst_id, rel } => {
+                    let target = if store.project_db.is_some() {
+                        StoreTarget::Project
+                    } else {
+                        StoreTarget::Permanent
+                    };
+                    let edge_rel = EdgeRel::from_str(&rel).unwrap_or(EdgeRel::ReferencesProject);
+                    let id = store.link_items(target, src_id, dst_id, edge_rel, 1.0, "curated")?;
+                    println!("{}", json!({ "edge_id": id }));
+                }
+            }
+        }
+        Commands::Sleep => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let rep = store.run_sleep_consolidation()?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Sleep complete: links_created={}, graduated={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    rep.links_created,
+                    rep.lessons_graduated,
+                    rep.anchors_checked,
+                    rep.anchors_changed,
+                    rep.items_pruned
+                );
+            }
+        }
+        Commands::Rebuild => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let count = store.rebuild_project_from_jsonl()?;
+            println!("{}", json!({ "rebuilt_items": count }));
+        }
+        Commands::Pack { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                PackCmd::Export {
+                    out_path,
+                    topic,
+                    graduated_only,
+                } => {
+                    let rep = export_ctxpack(&store, &out_path, topic.as_deref(), graduated_only)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                PackCmd::Import { in_path } => {
+                    let rep = import_ctxpack(&store, &in_path)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+            }
+        }
+        Commands::Ui { host, port } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = Arc::new(CpuInferenceProvider::new(&home));
+            let (tx, _rx) = broadcast::channel(128);
+            let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+            let researcher = Arc::new(
+                LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                    .with_telemetry(tel.clone()),
+            );
+            serve(
+                &host,
+                port,
+                AppState {
+                    store,
+                    researcher,
+                    telemetry_tx: tx,
+                    telemetry_sink: tel,
+                },
+            )
+            .await?;
+        }
+        Commands::Mcp {
+            transport,
+            host,
+            port,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            let infer = Arc::new(CpuInferenceProvider::new(&home));
+            let cfg = store.config.read().clone();
+            if transport == "http" {
+                let (tx, _rx) = broadcast::channel(128);
+                let tel: Arc<dyn TelemetrySink> =
+                    Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+                let researcher = Arc::new(
+                    LeadResearcher::new(store.clone(), infer, cfg).with_telemetry(tel.clone()),
+                );
+                serve(
+                    &host,
+                    port,
+                    AppState {
+                        store,
+                        researcher,
+                        telemetry_tx: tx,
+                        telemetry_sink: tel,
+                    },
+                )
+                .await?;
+            } else {
+                let tel: Arc<dyn TelemetrySink> =
+                    Arc::new(HttpTelemetrySink::from_url(&cfg.runtime.ui_telemetry_url));
+                let researcher = Arc::new(
+                    LeadResearcher::new(store.clone(), infer, cfg).with_telemetry(tel.clone()),
+                );
+                run_stdio_server(store, researcher, tel).await?;
+            }
+        }
+        Commands::Bench { items } => {
+            let report = run_cpu_benchmark(items).await?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Bench ({} items): ingest_total={:.1}ms | recall_p50={:.2}ms | recall_p95={:.2}ms | mastery_graduated={} | delta_saved_tokens={}",
+                    report["items"],
+                    report["ingest_ms"],
+                    report["recall_p50_ms"],
+                    report["recall_p95_ms"],
+                    report["mastery_graduated"],
+                    report["delta_saved_tokens"]
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_cpu_benchmark(item_count: usize) -> Result<serde_json::Value> {
+    let base = std::env::temp_dir().join(format!("locira_bench_{}", uuid::Uuid::now_v7()));
+    let home = base.join("home");
+    let proj = base.join("proj");
+    std::fs::create_dir_all(&proj)?;
+
+    let store = Arc::new(DualBrainStore::init_project(&home, &proj, "bench-proj", None)?);
+    let infer = Arc::new(CpuInferenceProvider::new(&home));
+
+    let t_ingest = Instant::now();
+    for i in 0..item_count {
+        let title = format!("Memory item {i} topic_{}", i % 20);
+        let content = format!(
+            "Detailed cognitive memory entry {i} covering api_contract, sqlite_wal, and workflow_{}.",
+            i % 15
+        );
+        let vt = infer
+            .embed_text_batch(&[content.as_str()])
+            .await?
+            .pop();
+        store.remember(
+            &RememberRequest {
+                kind: if i % 7 == 0 { ItemKind::Decision } else { ItemKind::Fact },
+                modality: Modality::Text,
+                origin: Origin::AgentInferred,
+                title,
+                content,
+                permanent: i % 10 == 0,
+                topic_path: Some(format!("bench/group_{}", i % 10)),
+                project_uid: None,
+                agent_id: None,
+                branch: None,
+                pinned: i % 25 == 0,
+                ephemeral: i % 30 == 0,
+                event_time: None,
+                expires_at: None,
+                sensitivity: Sensitivity::Normal,
+                file_anchors: vec![],
+                region_override: None,
+                metadata_json: None,
+            },
+            vt.as_ref(),
+            None,
+        )?;
+    }
+    let ingest_ms = t_ingest.elapsed().as_secs_f64() * 1000.0;
+
+    // Test Mastery Gate 3-win graduation
+    let (_, lid, _, _) = store.record_lesson(
+        &RecordLessonRequest {
+            title: "Bench verify api_contract first".into(),
+            trigger_pattern: "api_contract workflow".into(),
+            procedure_text: "Always check sqlite_wal and api_contract before edits.".into(),
+            anti_pattern: None,
+            verification_check: None,
+            scope: LessonScope::Universal,
+            topic_path: Some("bench/lessons".into()),
+            session_id: "b1".into(),
+            initial_outcome: Outcome::Success,
+        },
+        None,
+    )?;
+    let _ = locira_core::traits::StorageBackend::record_evidence(
+        store.as_ref(),
+        EvidenceRequest {
+            item_id: lid,
+            store: StoreTarget::Project,
+            session_id: "b2".into(),
+            outcome: Outcome::Success,
+            note: None,
+        },
+    )
+    .await?;
+    let tr3 = locira_core::traits::StorageBackend::record_evidence(
+        store.as_ref(),
+        EvidenceRequest {
+            item_id: lid,
+            store: StoreTarget::Project,
+            session_id: "b3".into(),
+            outcome: Outcome::Success,
+            note: None,
+        },
+    )
+    .await?;
+
+    let researcher = LeadResearcher::new(store, infer, locira_core::LociraConfig::default());
+    let mut latencies = Vec::with_capacity(25);
+    for q_idx in 0..25 {
+        let t = Instant::now();
+        let _ = researcher
+            .recall(&RecallRequest {
+                query: format!("api_contract sqlite_wal workflow_{}", q_idx % 10),
+                ..Default::default()
+            })
+            .await?;
+        latencies.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p50 = latencies[latencies.len() / 2];
+    let p95 = latencies[((latencies.len() as f64) * 0.95) as usize];
+
+    // Measure Session Delta token savings
+    let _b1 = researcher
+        .recall(&RecallRequest {
+            query: "api_contract sqlite_wal".into(),
+            session_id: Some("delta_s".into()),
+            delta: true,
+            ..Default::default()
+        })
+        .await?;
+    let b2 = researcher
+        .recall(&RecallRequest {
+            query: "api_contract sqlite_wal".into(),
+            session_id: Some("delta_s".into()),
+            delta: true,
+            ..Default::default()
+        })
+        .await?;
+
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(json!({
+        "items": item_count,
+        "ingest_ms": ingest_ms,
+        "recall_p50_ms": p50,
+        "recall_p95_ms": p95,
+        "mastery_graduated": tr3.graduated_to_permanent,
+        "delta_saved_tokens": b2.token_budget.delta_saved_est,
+        "delta_omitted_count": b2.delta_omitted_ids.len(),
+    }))
+}

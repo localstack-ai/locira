@@ -1,0 +1,731 @@
+use anyhow::Result;
+use locira_core::types::{
+    EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality, Origin, Outcome, RecallDepth,
+    RecallRequest, RecordLessonRequest, RememberRequest, Sensitivity, StoreTarget, TelemetryEvent,
+};
+use locira_core::{LeadResearcher, StorageBackend, TelemetrySink};
+use locira_store_sqlite::{export_ctxpack, DualBrainStore};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[derive(Debug, Deserialize)]
+pub struct JsonRpcReq {
+    pub jsonrpc: Option<String>,
+    pub id: Option<Value>,
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JsonRpcResp {
+    pub jsonrpc: &'static str,
+    pub id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<Value>,
+}
+
+pub fn mcp_tool_definitions() -> Value {
+    json!({
+        "tools": [
+            {
+                "name": "locira_recall",
+                "description": "Recall memories, graduated playbooks, warnings, media, and cross-project context using Lead Researcher + 7 parallel Specialist Interns.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string" },
+                        "image_path": { "type": "string" },
+                        "intent": { "type": "string" },
+                        "depth": { "type": "string", "enum": ["fast", "deep"] },
+                        "token_budget": { "type": "integer" },
+                        "session_id": { "type": "string" },
+                        "delta": { "type": "boolean" },
+                        "include_cross_project": { "type": "boolean" }
+                    },
+                    "required": ["query"]
+                }
+            },
+            {
+                "name": "locira_remember",
+                "description": "Store a typed memory (fact, episode, decision, preference, rule, comet, project_ref, warning) in project or permanent memory.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "type": "string" },
+                        "title": { "type": "string" },
+                        "content": { "type": "string" },
+                        "permanent": { "type": "boolean" },
+                        "topic_path": { "type": "string" },
+                        "file_anchors": { "type": "array", "items": { "type": "string" } },
+                        "pinned": { "type": "boolean" },
+                        "ephemeral": { "type": "boolean" },
+                        "event_time": { "type": "integer" },
+                        "expires_at": { "type": "integer" },
+                        "sensitivity": { "type": "string", "enum": ["normal", "private", "secret"] }
+                    },
+                    "required": ["kind", "title", "content"]
+                }
+            },
+            {
+                "name": "locira_record_lesson",
+                "description": "Record a new procedural lesson or how-to playbook. Starts as candidate (1/3) and only graduates to Permanent Memory after repeated successes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string" },
+                        "trigger_pattern": { "type": "string" },
+                        "procedure_text": { "type": "string" },
+                        "anti_pattern": { "type": "string" },
+                        "verification_check": { "type": "string" },
+                        "scope": { "type": "string", "enum": ["project", "universal"] },
+                        "topic_path": { "type": "string" },
+                        "session_id": { "type": "string" }
+                    },
+                    "required": ["title", "trigger_pattern", "procedure_text", "scope", "session_id"]
+                }
+            },
+            {
+                "name": "locira_report_outcome",
+                "description": "Report success, failure, or partial outcome for a recalled lesson. Advances Mastery Gate toward Permanent graduation or quarantines on failures.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": { "type": "integer" },
+                        "outcome": { "type": "string", "enum": ["success", "failure", "partial"] },
+                        "session_id": { "type": "string" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["item_id", "outcome", "session_id"]
+                }
+            },
+            {
+                "name": "locira_supersede",
+                "description": "Mark an outdated memory superseded_by a newer memory while preserving bi-temporal history.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "old_item_id": { "type": "integer" },
+                        "new_title": { "type": "string" },
+                        "new_content": { "type": "string" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["old_item_id", "new_title", "new_content"]
+                }
+            },
+            {
+                "name": "locira_link",
+                "description": "Create an associative edge between two memory items.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "src_id": { "type": "integer" },
+                        "dst_id": { "type": "integer" },
+                        "rel": { "type": "string" },
+                        "weight": { "type": "number" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["src_id", "dst_id", "rel"]
+                }
+            },
+            {
+                "name": "locira_quarantine",
+                "description": "Quarantine or restore a misleading memory item.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": { "type": "integer" },
+                        "quarantined": { "type": "boolean" },
+                        "reason": { "type": "string" },
+                        "store": { "type": "string", "enum": ["project", "permanent"] }
+                    },
+                    "required": ["item_id", "quarantined"]
+                }
+            },
+            {
+                "name": "locira_register_project",
+                "description": "Register or update a project summary in the Permanent Brain cross-project registry.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "root_path": { "type": "string" },
+                        "summary": { "type": "string" },
+                        "tags": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "required": ["name", "root_path"]
+                }
+            },
+            {
+                "name": "locira_explain",
+                "description": "Explain recall routing, per-Intern traces, convergence, and score breakdown for a query.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string" },
+                        "intent": { "type": "string" }
+                    },
+                    "required": ["query"]
+                }
+            },
+            {
+                "name": "locira_pack_export",
+                "description": "Export curated memories and graduated playbooks into a portable .ctxpack bundle.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "out_path": { "type": "string" },
+                        "topic_path": { "type": "string" },
+                        "graduated_only": { "type": "boolean" }
+                    },
+                    "required": ["out_path"]
+                }
+            }
+        ]
+    })
+}
+
+pub async fn handle_mcp_request(
+    req: JsonRpcReq,
+    store: Arc<DualBrainStore>,
+    researcher: Arc<LeadResearcher>,
+    telemetry: Arc<dyn TelemetrySink>,
+) -> Option<JsonRpcResp> {
+    let id = req.id.clone().unwrap_or(Value::Null);
+    if req.method == "notifications/initialized" || req.id.is_none() && req.method.starts_with("notifications/") {
+        return None;
+    }
+
+    let result = match req.method.as_str() {
+        "initialize" => Ok(json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "locira", "version": "0.1.0" }
+        })),
+        "tools/list" => Ok(mcp_tool_definitions()),
+        "tools/call" => {
+            let name = req.params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            call_tool(name, args, store, researcher, telemetry).await
+        }
+        other => Err(anyhow::anyhow!("Unknown MCP method: {other}")),
+    };
+
+    match result {
+        Ok(res) => Some(JsonRpcResp {
+            jsonrpc: "2.0",
+            id,
+            result: Some(res),
+            error: None,
+        }),
+        Err(err) => Some(JsonRpcResp {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(json!({ "code": -32000, "message": err.to_string() })),
+        }),
+    }
+}
+
+async fn call_tool(
+    name: &str,
+    args: Value,
+    store: Arc<DualBrainStore>,
+    researcher: Arc<LeadResearcher>,
+    telemetry: Arc<dyn TelemetrySink>,
+) -> Result<Value> {
+    let out = match name {
+        "locira_recall" | "locira_explain" => {
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let depth = if args.get("depth").and_then(|v| v.as_str()) == Some("deep") {
+                RecallDepth::Deep
+            } else {
+                RecallDepth::Fast
+            };
+            let req = RecallRequest {
+                query,
+                image_path: args
+                    .get("image_path")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                intent_override: args
+                    .get("intent")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                depth,
+                token_budget: args
+                    .get("token_budget")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1500) as usize,
+                session_id: args
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                delta: args.get("delta").and_then(|v| v.as_bool()).unwrap_or(false),
+                include_cross_project: args
+                    .get("include_cross_project")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                include_private: false,
+                include_history: false,
+                source_label: Some("mcp".into()),
+            };
+            let brief = researcher.recall(&req).await?;
+            serde_json::to_value(brief)?
+        }
+        "locira_remember" => {
+            let kind_s = args.get("kind").and_then(|v| v.as_str()).unwrap_or("fact");
+            let kind = ItemKind::from_str(kind_s).unwrap_or(ItemKind::Fact);
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Memory")
+                .to_string();
+            let content = args
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let vt = researcher
+                .infer
+                .embed_text_batch(&[format!("{title} {content}").as_str()])
+                .await
+                .ok()
+                .and_then(|mut v| v.pop());
+            let anchors = args
+                .get("file_anchors")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let sens = args
+                .get("sensitivity")
+                .and_then(|v| v.as_str())
+                .and_then(Sensitivity::from_str)
+                .unwrap_or(Sensitivity::Normal);
+            let (target, id, uid, region) = store.remember(
+                &RememberRequest {
+                    kind,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: title.clone(),
+                    content,
+                    permanent: args
+                        .get("permanent")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    topic_path: args
+                        .get("topic_path")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: args.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false),
+                    ephemeral: args
+                        .get("ephemeral")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    event_time: args.get("event_time").and_then(|v| v.as_i64()),
+                    expires_at: args.get("expires_at").and_then(|v| v.as_i64()),
+                    sensitivity: sens,
+                    file_anchors: anchors,
+                    region_override: None,
+                    metadata_json: None,
+                },
+                vt.as_ref(),
+                None,
+            )?;
+            telemetry
+                .emit(TelemetryEvent::MemoryCreated {
+                    item_id: id,
+                    brain_region: region,
+                    title,
+                })
+                .await;
+            json!({ "id": id, "uid": uid, "brain_region": region.as_str(), "store": target })
+        }
+        "locira_record_lesson" => {
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Lesson")
+                .to_string();
+            let trigger = args
+                .get("trigger_pattern")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let proc_text = args
+                .get("procedure_text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let scope = if args.get("scope").and_then(|v| v.as_str()) == Some("universal") {
+                LessonScope::Universal
+            } else {
+                LessonScope::Project
+            };
+            let vt = researcher
+                .infer
+                .embed_text_batch(&[format!("{title} {trigger} {proc_text}").as_str()])
+                .await
+                .ok()
+                .and_then(|mut v| v.pop());
+            let (_, id, uid, stage) = store.record_lesson(
+                &RecordLessonRequest {
+                    title,
+                    trigger_pattern: trigger,
+                    procedure_text: proc_text,
+                    anti_pattern: args
+                        .get("anti_pattern")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    verification_check: args
+                        .get("verification_check")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    scope,
+                    topic_path: args
+                        .get("topic_path")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    session_id: args
+                        .get("session_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("mcp_session")
+                        .to_string(),
+                    initial_outcome: Outcome::Success,
+                },
+                vt.as_ref(),
+            )?;
+            let req_n = store.config.read().mastery.min_successes;
+            telemetry
+                .emit(TelemetryEvent::LessonProgress {
+                    item_id: id,
+                    stage,
+                    success_count: 1,
+                    required: req_n,
+                })
+                .await;
+            json!({ "item_id": id, "uid": uid, "stage": stage.as_str(), "success_count": 1, "required": req_n })
+        }
+        "locira_report_outcome" => {
+            let item_id = args.get("item_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let out_s = args
+                .get("outcome")
+                .and_then(|v| v.as_str())
+                .unwrap_or("success");
+            let outcome = Outcome::from_str(out_s).unwrap_or(Outcome::Success);
+            let store_target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let tr = store
+                .record_evidence(EvidenceRequest {
+                    item_id,
+                    store: store_target,
+                    session_id: args
+                        .get("session_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("mcp_session")
+                        .to_string(),
+                    outcome,
+                    note: args
+                        .get("note")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                })
+                .await?;
+            if tr.graduated_to_permanent {
+                telemetry
+                    .emit(TelemetryEvent::ConsolidationMigrate {
+                        item_id: tr.item_id,
+                        from_region: locira_core::types::BrainRegion::Hippocampus,
+                        to_region: tr.brain_region,
+                        stage: tr.new_stage,
+                    })
+                    .await;
+            } else if tr.quarantined {
+                telemetry
+                    .emit(TelemetryEvent::MemoryQuarantined {
+                        item_id: tr.item_id,
+                        reason: "Repeated failures dropped trust below threshold".into(),
+                    })
+                    .await;
+            }
+            serde_json::to_value(tr)?
+        }
+        "locira_supersede" => {
+            let old_id = args.get("old_item_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let new_title = args
+                .get("new_title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Updated");
+            let new_content = args
+                .get("new_content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let vt = researcher
+                .infer
+                .embed_text_batch(&[format!("{new_title} {new_content}").as_str()])
+                .await
+                .ok()
+                .and_then(|mut v| v.pop());
+            let new_id = store.supersede(target, old_id, new_title, new_content, vt.as_ref())?;
+            json!({ "old_id": old_id, "new_id": new_id })
+        }
+        "locira_link" => {
+            let src = args.get("src_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let dst = args.get("dst_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let rel_s = args
+                .get("rel")
+                .and_then(|v| v.as_str())
+                .unwrap_or("relates_to");
+            let rel = EdgeRel::from_str(rel_s).unwrap_or(EdgeRel::RelatesTo);
+            let w = args.get("weight").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let edge_id = store.link_items(target, src, dst, rel, w, "curated")?;
+            json!({ "edge_id": edge_id })
+        }
+        "locira_quarantine" => {
+            let id = args.get("item_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let q = args
+                .get("quarantined")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let target = if args.get("store").and_then(|v| v.as_str()) == Some("permanent")
+                || store.project_db.is_none()
+            {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let region = store.set_quarantine(target, id, q)?;
+            json!({ "item_id": id, "quarantined": q, "brain_region": region.as_str() })
+        }
+        "locira_register_project" => {
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("project")
+                .to_string();
+            let root_path = args
+                .get("root_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or(".")
+                .to_string();
+            let summary = args
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let tags = args
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let uid = uuid::Uuid::now_v7().to_string();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            store.register_project(&locira_core::types::ProjectEntry {
+                uid: uid.clone(),
+                name,
+                root_path,
+                summary,
+                tags,
+                created_at: now,
+                last_active: now,
+            })?;
+            json!({ "project_uid": uid })
+        }
+        "locira_pack_export" => {
+            let out_path = args
+                .get("out_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("locira-export.ctxpack");
+            let topic = args.get("topic_path").and_then(|v| v.as_str());
+            let grad_only = args
+                .get("graduated_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let rep = export_ctxpack(&store, Path::new(out_path), topic, grad_only)?;
+            serde_json::to_value(rep)?
+        }
+        _ => anyhow::bail!("Unknown MCP tool: {name}"),
+    };
+
+    Ok(json!({
+        "content": [
+            { "type": "text", "text": serde_json::to_string_pretty(&out)? }
+        ]
+    }))
+}
+
+pub async fn run_stdio_server(
+    store: Arc<DualBrainStore>,
+    researcher: Arc<LeadResearcher>,
+    telemetry: Arc<dyn TelemetrySink>,
+) -> Result<()> {
+    let stdin = BufReader::new(tokio::io::stdin());
+    let mut stdout = tokio::io::stdout();
+    let mut lines = stdin.lines();
+
+    while let Some(line) = lines.next_line().await? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<JsonRpcReq>(trimmed) else {
+            continue;
+        };
+        if let Some(resp) =
+            handle_mcp_request(req, store.clone(), researcher.clone(), telemetry.clone()).await
+        {
+            let json_line = serde_json::to_string(&resp)?;
+            stdout.write_all(json_line.as_bytes()).await?;
+            stdout.write_all(b"\n").await?;
+            stdout.flush().await?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use locira_core::NoopTelemetry;
+    use locira_infer_onnx::CpuInferenceProvider;
+
+    #[tokio::test]
+    async fn mcp_tools_list_and_mastery_graduation_flow() {
+        let base = std::env::temp_dir().join(format!("locira_mcp_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "mcp-test", None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let researcher = Arc::new(LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        ));
+        let tel = Arc::new(NoopTelemetry);
+
+        // Verify tool name regex ^[A-Za-z0-9_-]{1,64}$
+        let list_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(1)),
+                method: "tools/list".into(),
+                params: json!({}),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
+        assert_eq!(tools.len(), 10);
+        for t in &tools {
+            let name = t["name"].as_str().unwrap();
+            assert!(!name.is_empty() && name.len() <= 64);
+            assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        }
+
+        // Record lesson + 2 additional outcomes via MCP tools
+        let rec_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(2)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_record_lesson",
+                    "arguments": {
+                        "title": "Run cargo test after edits",
+                        "trigger_pattern": "modifying rust files",
+                        "procedure_text": "run cargo test --workspace",
+                        "scope": "universal",
+                        "session_id": "s1"
+                    }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let payload_txt = rec_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        let payload: Value = serde_json::from_str(&payload_txt).unwrap();
+        let item_id = payload["item_id"].as_i64().unwrap();
+        assert_eq!(payload["stage"], "candidate");
+
+        for (i, sess) in ["s2", "s3"].iter().enumerate() {
+            let r = handle_mcp_request(
+                JsonRpcReq {
+                    jsonrpc: Some("2.0".into()),
+                    id: Some(json!(3 + i)),
+                    method: "tools/call".into(),
+                    params: json!({
+                        "name": "locira_report_outcome",
+                        "arguments": { "item_id": item_id, "outcome": "success", "session_id": sess }
+                    }),
+                },
+                store.clone(),
+                researcher.clone(),
+                tel.clone(),
+            )
+            .await
+            .unwrap();
+            let txt = r.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+            let tr: Value = serde_json::from_str(&txt).unwrap();
+            if i == 1 {
+                assert_eq!(tr["new_stage"], "graduated");
+                assert_eq!(tr["graduated_to_permanent"], true);
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

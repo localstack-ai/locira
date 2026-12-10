@@ -1,0 +1,24 @@
+[package]
+name = "locira-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "locira"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+locira-core = { path = "../locira-core" }
+locira-infer-onnx = { path = "../locira-infer-onnx" }
+locira-mcp = { path = "../locira-mcp" }
+locira-media = { path = "../locira-media" }
+locira-server = { path = "../locira-server" }
+locira-store-sqlite = { path = "../locira-store-sqlite" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
