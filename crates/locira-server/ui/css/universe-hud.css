@@ -51,6 +51,8 @@ html, body {
 }
 .btn:hover { border-color: var(--accent); }
 .btn-accent { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border: 0; color: #fff; }
+#btnClearFocus { border-color: rgba(250, 204, 21, 0.68); background: rgba(250, 204, 21, 0.16); color: #fde68a; }
+#btnClearFocus:hover { border-color: #facc15; background: rgba(250, 204, 21, 0.28); }
 .hud-bottom {
   position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
   padding: 10px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;

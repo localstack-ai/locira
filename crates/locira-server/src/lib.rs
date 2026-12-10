@@ -499,9 +499,30 @@ mod tests {
         let js_bytes = axum::body::to_bytes(js_res.into_body(), 1024 * 1024)
             .await
             .unwrap();
-        assert!(std::str::from_utf8(&js_bytes)
+        let js_str = std::str::from_utf8(&js_bytes).unwrap();
+        assert!(js_str.contains("buildAnatomicalBrain"));
+        assert!(js_str.contains("computeBrainScale"));
+        assert!(js_str.contains("createBiologicalNeuronGeometry"));
+        assert!(js_str.contains("buildResearchTeam"));
+        assert!(js_str.contains("beginSearchFocus"));
+
+        let syn_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/js/synapse-fx.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(syn_res.status(), StatusCode::OK);
+        let syn_bytes = axum::body::to_bytes(syn_res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&syn_bytes)
             .unwrap()
-            .contains("buildAnatomicalBrain"));
+            .contains("createAxonTubeMaterial"));
 
         let reg_res = app
             .clone()

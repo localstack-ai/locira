@@ -24,6 +24,7 @@
       autoRotate: true,
       rotateSpeed: 0.08,
       showLabels: true,
+      showTeam: true,
       showEdges: true,
       showCortex: true,
     }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")),
@@ -170,11 +171,45 @@
     $("tbCold").style.width = Math.round(((tiers.cold || 0) / tot) * 100) + "%";
   }
 
+  function clearSearchFocusUI() {
+    if (state.brain) state.brain.clearSearchFocus();
+    if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
+    $("firingStatus").textContent = "Brain Idle";
+  }
+
+  function runDemoTrace(query) {
+    if (!state.brain || !state.data) return;
+    var q = query.toLowerCase();
+    var allNodes = state.brain.getAllNodes();
+    var matched = allNodes.filter(function (n) {
+      return n.item && (
+        (n.item.title || "").toLowerCase().includes(q) ||
+        (n.item.text || "").toLowerCase().includes(q) ||
+        (n.item.brain_region || "").toLowerCase().includes(q)
+      );
+    }).map(function (n) { return n.item.id; });
+    if (!matched.length) matched = allNodes.slice(0, 4).map(function (n) { return n.item.id; });
+
+    handleTelemetryEvent({ type: "recall_start", query: query, intent: "demo_trace", source: "demo" });
+    var edges = (state.data.edges || []).map(function (e) { return [e.src, e.dst]; });
+    handleTelemetryEvent({ type: "intern_hit", intern: "permanent", color: "#60a5fa", node_ids: matched.slice(0, 2) });
+    handleTelemetryEvent({ type: "intern_hit", intern: "archivist", color: "#fb923c", node_ids: matched.slice(0, 3) });
+    handleTelemetryEvent({ type: "intern_hit", intern: "associator", color: "#a855f7", node_ids: matched.slice(1, 4) });
+    handleTelemetryEvent({ type: "intern_hit", intern: "connector", color: "#34d399", node_ids: matched.slice(0, 2) });
+    if (edges.length) handleTelemetryEvent({ type: "spreading_edge", edges: edges.slice(0, 6) });
+    handleTelemetryEvent({ type: "rerank_done", selected_ids: matched.slice(0, 3), scores: {} });
+    handleTelemetryEvent({ type: "brief_ready", total_ms: 1.4, item_count: matched.length });
+  }
+
   function handleTelemetryEvent(ev) {
     if (!ev || !state.brain) return;
     var delayMult = 1.0 / (state.playbackSpeed || 1.0);
     if (ev.type === "recall_start") {
-      $("firingStatus").textContent = "Firing: " + ev.intent;
+      if (ev.intent !== "sleep_consolidation") {
+        state.brain.beginSearchFocus(ev.query);
+        if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+      }
+      $("firingStatus").textContent = "Tracing: " + ev.intent;
       $("recallBar").classList.remove("hidden");
       $("rbLabel").textContent = "Recall: " + (ev.query || "").slice(0, 28);
       state.recalls.unshift({ query: ev.query, ts: new Date().toLocaleTimeString() });
@@ -189,8 +224,12 @@
       });
     } else if (ev.type === "intern_hit") {
       setTimeout(function () {
-        state.brain.fireNodes(ev.node_ids, ev.color);
-      }, Math.round(180 * delayMult));
+        if (ev.intern === "sleep") {
+          state.brain.fireNodes(ev.node_ids, ev.color);
+        } else {
+          state.brain.fireFromIntern(ev.intern, ev.node_ids, ev.color);
+        }
+      }, Math.round(140 * delayMult));
     } else if (ev.type === "spreading_edge") {
       setTimeout(function () {
         state.brain.fireEdges(ev.edges, "#34d399");
@@ -201,12 +240,17 @@
       }, Math.round(850 * delayMult));
     } else if (ev.type === "rerank_done") {
       setTimeout(function () {
-        state.brain.fireNodes(ev.selected_ids, "#ffffff", ev.scores);
-      }, Math.round(1250 * delayMult));
+        state.brain.reportToResearcher(ev.selected_ids, "#ffffff", ev.scores);
+      }, Math.round(1180 * delayMult));
     } else if (ev.type === "brief_ready") {
       setTimeout(function () {
-        $("firingStatus").textContent = "Ready (" + Number(ev.total_ms || 0).toFixed(1) + " ms)";
-      }, Math.round(1600 * delayMult));
+        var ms = Number(ev.total_ms || 0).toFixed(1);
+        if (state.brain.isSearchFrozen && state.brain.isSearchFrozen()) {
+          $("firingStatus").textContent = "Frozen · " + (ev.item_count || 0) + " lit (" + ms + " ms)";
+        } else {
+          $("firingStatus").textContent = "Ready (" + ms + " ms)";
+        }
+      }, Math.round(1500 * delayMult));
     } else if (ev.type === "consolidation_migrate" || ev.type === "memory_created" || ev.type === "memory_quarantined") {
       loadBrain(state.filters.priv);
     }
@@ -234,6 +278,7 @@
     $("setRotateSpeed").value = state.settings.rotateSpeed;
     $("valRotateSpeed").textContent = Number(state.settings.rotateSpeed).toFixed(2);
     $("setShowLabels").checked = state.settings.showLabels !== false;
+    if ($("setShowTeam")) $("setShowTeam").checked = state.settings.showTeam !== false;
     $("setShowEdges").checked = state.settings.showEdges !== false;
     $("setShowCortex").checked = state.settings.showCortex !== false;
 
@@ -317,8 +362,15 @@
     brain.setSettings(state.settings);
 
     window.addEventListener("resize", function () { brain.resize(); });
-    $("btnHome").onclick = function () { brain.resetView(); renderPopup(null); };
+    $("btnHome").onclick = function () { clearSearchFocusUI(); brain.resetView(); renderPopup(null); };
     $("btnResetView").onclick = function () { brain.resetView(); renderPopup(null); };
+    if ($("btnClearFocus")) $("btnClearFocus").onclick = clearSearchFocusUI;
+    window.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        $("searchResults").classList.add("hidden");
+        clearSearchFocusUI();
+      }
+    });
     $("popClose").onclick = function () { renderPopup(null); };
     $("btnGear").onclick = function () { $("settingsMenu").classList.toggle("hidden"); };
     $("btnLayout").onclick = function () {
@@ -343,8 +395,13 @@
     };
 
     $("searchBox").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && e.target.value.trim() && state.data && state.data.baseUrl) {
-        FG.api.recall(state.data.baseUrl, e.target.value.trim());
+      var q = e.target.value.trim();
+      if (e.key === "Enter" && q) {
+        if (state.data && state.data.baseUrl) {
+          FG.api.recall(state.data.baseUrl, q);
+        } else {
+          runDemoTrace(q);
+        }
         $("searchResults").classList.add("hidden");
       }
     });
@@ -353,7 +410,11 @@
       var q = e.target.value.trim().toLowerCase();
       var box = $("searchResults");
       box.innerHTML = "";
-      if (!q) { box.classList.add("hidden"); return; }
+      if (!q) {
+        box.classList.add("hidden");
+        if (brain.isSearchFrozen && brain.isSearchFrozen()) clearSearchFocusUI();
+        return;
+      }
       var matches = brain.getAllNodes().filter(function (n) {
         return n.visible && n.item && n.item.sensitivity !== "secret" &&
           ((n.item.title || "").toLowerCase().includes(q) || (n.item.text || "").toLowerCase().includes(q));
@@ -381,6 +442,7 @@
     $("setAutoRotate").onchange = function (e) { state.settings.autoRotate = e.target.checked; saveSettingsLocal(); };
     $("setRotateSpeed").oninput = function (e) { state.settings.rotateSpeed = Number(e.target.value); $("valRotateSpeed").textContent = Number(e.target.value).toFixed(2); saveSettingsLocal(); };
     $("setShowLabels").onchange = function (e) { state.settings.showLabels = e.target.checked; saveSettingsLocal(); };
+    if ($("setShowTeam")) $("setShowTeam").onchange = function (e) { state.settings.showTeam = e.target.checked; saveSettingsLocal(); };
     $("setShowEdges").onchange = function (e) { state.settings.showEdges = e.target.checked; saveSettingsLocal(); };
     $("setShowCortex").onchange = function (e) { state.settings.showCortex = e.target.checked; saveSettingsLocal(); };
 

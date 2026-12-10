@@ -169,14 +169,37 @@ impl LeadResearcher {
             }
         );
 
-        let mut perm_hits = perm_fts.unwrap_or_default();
-        perm_hits.extend(perm_vec.unwrap_or_default());
+        let perm_fts_raw = perm_fts.unwrap_or_default();
+        let perm_vec_raw = perm_vec.unwrap_or_default();
+        let mut perm_hits = Vec::with_capacity(perm_fts_raw.len() + perm_vec_raw.len());
+        perm_hits.extend(perm_fts_raw.iter().copied());
+        perm_hits.extend(perm_vec_raw.iter().copied());
         for h in &mut perm_hits {
             h.intern_mask |= InternId::Permanent.bit();
         }
 
-        let arch_hits = proj_fts.unwrap_or_default();
-        let assoc_hits = proj_vec.unwrap_or_default();
+        let mut arch_hits = proj_fts.unwrap_or_default();
+        let mut assoc_hits = proj_vec.unwrap_or_default();
+        if !has_proj {
+            if arch_hits.is_empty() {
+                arch_hits = perm_fts_raw
+                    .into_iter()
+                    .map(|mut h| {
+                        h.intern_mask = InternId::Archivist.bit();
+                        h
+                    })
+                    .collect();
+            }
+            if assoc_hits.is_empty() {
+                assoc_hits = perm_vec_raw
+                    .into_iter()
+                    .map(|mut h| {
+                        h.intern_mask = InternId::Associator.bit();
+                        h
+                    })
+                    .collect();
+            }
+        }
         let vis_hits = proj_hist_dedup_visual(proj_vis.unwrap_or_default());
         let hist_hits = proj_hist.unwrap_or_default();
 

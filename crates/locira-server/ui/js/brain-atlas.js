@@ -1,68 +1,137 @@
-/* Sculpted 3D Anatomical Living Brain Atlas (WebGL2 + WebXR, InstancedMesh, Fresnel Sulci Shader). */
+/* Sculpted 3D Anatomical Living Brain, Biological Neurons, Translucent Axon Tubes & 8-Person Research Team. */
 (function () {
   "use strict";
   var FG = (window.FG = window.FG || {});
 
-  var BRAIN_SCALE = 6.2;
-
   var REGIONS = {
-    pfc:           { label: "Prefrontal Cortex", center: [0.0, 0.14, 0.82],   radii: [0.46, 0.34, 0.30], color: "#38bdf8" },
-    hippocampus:   { label: "Hippocampus",       center: [0.0, -0.18, 0.04],  radii: [0.22, 0.14, 0.28], color: "#a855f7" },
-    neocortex:     { label: "Neocortex",         center: [0.0, 0.42, -0.04],  radii: [0.78, 0.42, 0.86], color: "#60a5fa" },
-    basal_ganglia: { label: "Basal Ganglia",     center: [0.0, -0.58, -0.72], radii: [0.42, 0.22, 0.28], color: "#facc15" },
-    occipital:     { label: "Occipital Lobe",    center: [0.0, 0.02, -0.92],  radii: [0.42, 0.28, 0.24], color: "#2dd4bf" },
-    temporal:      { label: "Temporal Lobe",     center: [0.0, -0.26, 0.16],  radii: [0.76, 0.22, 0.44], color: "#fb923c" },
-    amygdala:      { label: "Amygdala",          center: [0.0, -0.24, 0.28],  radii: [0.16, 0.11, 0.12], color: "#f43f5e" },
+    pfc:           { label: "Prefrontal Cortex", center: [0.0, 0.14, 0.80],   radii: [0.46, 0.33, 0.30], color: "#38bdf8" },
+    hippocampus:   { label: "Hippocampus",       center: [0.0, -0.17, 0.04],  radii: [0.24, 0.14, 0.28], color: "#a855f7" },
+    neocortex:     { label: "Neocortex",         center: [0.0, 0.40, -0.04],  radii: [0.76, 0.40, 0.84], color: "#60a5fa" },
+    basal_ganglia: { label: "Basal Ganglia",     center: [0.0, -0.56, -0.70], radii: [0.40, 0.22, 0.28], color: "#facc15" },
+    occipital:     { label: "Occipital Lobe",    center: [0.0, 0.02, -0.90],  radii: [0.42, 0.28, 0.24], color: "#2dd4bf" },
+    temporal:      { label: "Temporal Lobe",     center: [0.0, -0.25, 0.16],  radii: [0.74, 0.22, 0.44], color: "#fb923c" },
+    amygdala:      { label: "Amygdala",          center: [0.0, -0.23, 0.28],  radii: [0.16, 0.11, 0.12], color: "#f43f5e" },
   };
   FG.REGIONS = REGIONS;
+
+  var TEAM_SPECS = [
+    { key: "researcher", role: "Lead Researcher", sub: "Query & Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52] },
+    { key: "permanent",  role: "Permanent",       sub: "Long-Term Rules",   color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94] },
+    { key: "visual",     role: "Visual",          sub: "Occipital Media",   color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72] },
+    { key: "archivist",  role: "Archivist",       sub: "FTS5 Lexicon",      color: "#fb923c", unitPos: [-1.84, 0.10, 0.06] },
+    { key: "associator", role: "Associator",      sub: "Semantic Vectors",  color: "#a855f7", unitPos: [1.84, 0.14, 0.14] },
+    { key: "connector",  role: "Connector",       sub: "Synapse Graph",     color: "#34d399", unitPos: [1.22, 0.94, -1.00] },
+    { key: "historian",  role: "Historian",       sub: "Timeline & Events", color: "#facc15", unitPos: [-1.36, -0.52, 1.06] },
+    { key: "auditor",    role: "Auditor",         sub: "Trust & Safety",    color: "#f43f5e", unitPos: [1.36, -0.52, 1.06] },
+  ];
+
+  function computeBrainScale(itemCount) {
+    return Math.max(6.2, Math.min(26.0, 6.2 * Math.cbrt(Math.max(60, itemCount || 0) / 60)));
+  }
 
   function hash01(seed) {
     var x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
     return x - Math.floor(x);
   }
 
-  function brainPosForItem(it, idx) {
-    var reg = REGIONS[it.brain_region] || REGIONS.hippocampus;
-    var u = hash01(it.id * 3 + 1) * Math.PI * 2;
-    var v = Math.acos(2 * hash01(it.id * 5 + 2) - 1);
-    var rScale = 0.30 + 0.65 * Math.cbrt(hash01(it.id * 7 + 3));
-    if (it.brain_region === "neocortex") rScale = 0.78 + 0.16 * hash01(it.id * 11);
-
-    var side = idx % 2 === 0 ? 1 : -1;
-    var x = reg.center[0] + Math.sin(v) * Math.cos(u) * reg.radii[0] * rScale;
-    if (it.brain_region === "temporal" || it.brain_region === "hippocampus" || it.brain_region === "amygdala") {
-      x = side * (Math.abs(x) * 0.45 + reg.radii[0] * 0.48);
-    } else if (it.brain_region === "neocortex" || it.brain_region === "pfc" || it.brain_region === "occipital") {
-      // Keep out of the central longitudinal fissure
-      if (Math.abs(x) < 0.08) x = side * (0.09 + Math.abs(x));
+  /* Compute non-crowded anatomical coordinates distributed cleanly inside each brain lobe. */
+  function computeRegionPositions(items, brainScale) {
+    var out = new Array(items.length);
+    var buckets = {};
+    for (var i = 0; i < items.length; i++) {
+      var rk = REGIONS[items[i].brain_region] ? items[i].brain_region : "hippocampus";
+      if (!buckets[rk]) buckets[rk] = [];
+      buckets[rk].push(i);
     }
-    var y = reg.center[1] + Math.cos(v) * reg.radii[1] * rScale;
-    var z = reg.center[2] + Math.sin(v) * Math.sin(u) * reg.radii[2] * rScale;
-    return new THREE.Vector3(x * BRAIN_SCALE, y * BRAIN_SCALE, z * BRAIN_SCALE);
+
+    var minSep = Math.max(0.82, Math.min(1.35, 0.95 * Math.pow(brainScale / 6.2, 0.35)));
+    var minSepSq = minSep * minSep;
+
+    Object.keys(buckets).forEach(function (rk) {
+      var idxs = buckets[rk];
+      var reg = REGIONS[rk];
+      var total = idxs.length;
+      for (var k = 0; k < total; k++) {
+        var idx = idxs[k];
+        var it = items[idx];
+        var phi = Math.PI * (3 - Math.sqrt(5));
+        var goldenY = 1 - ((k + 0.5) / Math.max(1, total)) * 2;
+        var radXZ = Math.sqrt(Math.max(0, 1 - goldenY * goldenY));
+        var theta = k * phi + hash01(it.id * 3 + 1) * 1.1;
+
+        var u = Math.cos(theta) * radXZ;
+        var w = Math.sin(theta) * radXZ;
+        var v = goldenY * 0.88 + (hash01(it.id * 5 + 2) * 2 - 1) * 0.12;
+        var rScale = rk === "neocortex"
+          ? (0.70 + 0.22 * hash01(it.id * 11 + 5))
+          : (0.28 + 0.66 * Math.cbrt((k + 0.5) / Math.max(1, total) * 0.65 + hash01(it.id * 7 + 3) * 0.35));
+
+        var side = idx % 2 === 0 ? 1 : -1;
+        var x = reg.center[0] + u * reg.radii[0] * rScale;
+        if (rk === "temporal" || rk === "hippocampus" || rk === "amygdala") {
+          x = side * (Math.abs(x) * 0.42 + reg.radii[0] * 0.48);
+        } else if (rk === "neocortex" || rk === "pfc" || rk === "occipital") {
+          if (Math.abs(x) < 0.09) x = side * (0.10 + Math.abs(x));
+        }
+        var y = reg.center[1] + v * reg.radii[1] * rScale;
+        var z = reg.center[2] + w * reg.radii[2] * rScale;
+        out[idx] = new THREE.Vector3(x * brainScale, y * brainScale, z * brainScale);
+      }
+
+      // Fast local pairwise repulsion pass (capped at <= 250 items per region for instant rebuilds)
+      if (total > 1 && total <= 260) {
+        for (var pass = 0; pass < 2; pass++) {
+          for (var a = 0; a < total; a++) {
+            var pa = out[idxs[a]];
+            for (var b = a + 1; b < total; b++) {
+              var pb = out[idxs[b]];
+              var dx = pa.x - pb.x;
+              var dy = pa.y - pb.y;
+              var dz = pa.z - pb.z;
+              var dSq = dx * dx + dy * dy + dz * dz;
+              if (dSq > 0.0001 && dSq < minSepSq) {
+                var d = Math.sqrt(dSq);
+                var push = (minSep - d) * 0.34 / d;
+                pa.x += dx * push; pa.y += dy * push; pa.z += dz * push;
+                pb.x -= dx * push; pb.y -= dy * push; pb.z -= dz * push;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    return out;
   }
 
-  function semanticPosForItem(it) {
+  function semanticPosForItem(it, brainScale) {
+    var spread = Math.max(9.5, brainScale * 1.65);
     var h1 = hash01(it.id * 13 + 7) * 2 - 1;
     var h2 = hash01(it.id * 17 + 19) * 2 - 1;
     var h3 = hash01(it.id * 23 + 31) * 2 - 1;
-    return new THREE.Vector3(h1 * 9.5, h2 * 6.8, h3 * 9.5);
+    return new THREE.Vector3(h1 * spread, h2 * spread * 0.72, h3 * spread);
   }
 
-  /* Smooth 3D ridged gyri/sulci noise (0 = deep sulcus, 1 = raised gyrus ridge) */
+  /* 2-stage domain-warped organic gyri/sulci field (0 = deep sulcus crease, 1 = plump gyrus ridge) */
   function gyriField(x, y, z) {
-    var f1 = Math.sin(x * 7.2 + Math.cos(z * 5.4) * 1.6) * Math.cos(y * 6.8 + Math.sin(x * 4.9) * 1.4);
-    var f2 = Math.sin(z * 9.6 - y * 6.2 + Math.sin(x * 8.1)) * 0.55;
-    var f3 = Math.cos((x + y - z) * 11.4 + Math.sin(z * 7.7) * 1.3) * 0.30;
+    var wx = x + 0.16 * Math.sin(y * 5.2 + z * 4.1) + 0.10 * Math.cos(z * 7.3 - x * 3.8);
+    var wy = y + 0.16 * Math.sin(z * 5.6 - x * 4.4) + 0.10 * Math.cos(x * 6.9 + y * 3.5);
+    var wz = z + 0.16 * Math.sin(x * 5.0 + y * 4.7) + 0.10 * Math.cos(y * 7.1 - z * 3.9);
+    var f1 = Math.sin(wx * 8.4 + Math.cos(wz * 6.2) * 1.7) * Math.cos(wy * 7.8 + Math.sin(wx * 5.8) * 1.5);
+    var f2 = Math.sin(wz * 11.2 - wy * 7.4 + Math.sin(wx * 9.0)) * 0.55;
+    var f3 = Math.cos((wx + wy - wz) * 13.5 + Math.sin(wz * 8.6) * 1.4) * 0.30;
     var ridge = 1.0 - Math.abs(f1 * 0.55 + f2 * 0.30 + f3 * 0.15);
-    return Math.max(0.0, Math.min(1.0, Math.pow(ridge, 1.55)));
+    return Math.max(0.0, Math.min(1.0, Math.pow(ridge, 1.35)));
   }
 
-  function createCortexMaterial(baseColorHex, rimColorHex, opacityBase) {
+  function createCortexMaterial(baseColorHex, rimColorHex, specColorHex, opacityBase) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uBaseColor: { value: new THREE.Color(baseColorHex) },
         uRimColor: { value: new THREE.Color(rimColorHex) },
+        uSpecColor: { value: new THREE.Color(specColorHex || "#e0f2fe") },
         uOpacity: { value: opacityBase },
+        uDimFactor: { value: 1.0 },
       },
       vertexShader: [
         "attribute float aSulcus;",
@@ -80,20 +149,26 @@
       fragmentShader: [
         "uniform vec3 uBaseColor;",
         "uniform vec3 uRimColor;",
+        "uniform vec3 uSpecColor;",
         "uniform float uOpacity;",
+        "uniform float uDimFactor;",
         "varying vec3 vNormalView;",
         "varying vec3 vViewDir;",
         "varying float vSulcus;",
         "void main() {",
         "  vec3 N = normalize(vNormalView);",
         "  vec3 V = normalize(vViewDir);",
-        "  float ndotv = abs(dot(N, V));",
-        "  float fresnel = pow(1.0 - ndotv, 2.35);",
-        "  float sulcusAO = mix(0.28, 1.15, vSulcus);",
-        "  vec3 sulcusCrease = uBaseColor * 0.32;",
-        "  vec3 gyriSurf = mix(sulcusCrease, uBaseColor, vSulcus);",
-        "  vec3 col = mix(gyriSurf * sulcusAO, uRimColor, clamp(fresnel * 1.25, 0.0, 1.0));",
-        "  float alpha = clamp(uOpacity * (0.55 + 0.45 * vSulcus) + fresnel * 0.52, 0.06, 0.62);",
+        "  vec3 L = normalize(vec3(0.45, 0.72, 0.55));",
+        "  vec3 H = normalize(L + V);",
+        "  float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);",
+        "  float ndotl = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);",
+        "  float fresnel = pow(1.0 - ndotv, 2.2);",
+        "  float spec = pow(max(dot(N, H), 0.0), 22.0) * (0.28 + 0.72 * vSulcus);",
+        "  vec3 sulcusCrease = uBaseColor * 0.16;",
+        "  vec3 gyrusSurf = mix(sulcusCrease, uBaseColor * (0.68 + 0.55 * ndotl), smoothstep(0.12, 0.92, vSulcus));",
+        "  vec3 col = mix(gyrusSurf, uRimColor * 1.18, clamp(fresnel * 1.25, 0.0, 1.0)) + uSpecColor * spec * 0.65;",
+        "  col *= mix(0.38, 1.0, uDimFactor);",
+        "  float alpha = clamp((uOpacity * (0.48 + 0.58 * vSulcus) + fresnel * 0.44 + spec * 0.24) * uDimFactor, 0.04, 0.66);",
         "  gl_FragColor = vec4(col, alpha);",
         "}",
       ].join("\n"),
@@ -104,7 +179,7 @@
   }
 
   function sculptHemisphereGeometry(side) {
-    var geo = new THREE.SphereGeometry(1.0, 64, 48);
+    var geo = new THREE.SphereGeometry(1.0, 96, 72);
     var pos = geo.attributes.position;
     var sulcusAttr = new Float32Array(pos.count);
 
@@ -113,56 +188,43 @@
       var uy = pos.getY(i);
       var uz = pos.getZ(i);
 
-      // 1. Real encephalon silhouette proportions
-      var x = ux * 0.50;
-      var y = uy * 0.80;
-      var z = uz * 1.18;
+      var x = ux * 0.49;
+      var y = uy * 0.79;
+      var z = uz * 1.17;
 
-      // Taper frontal pole (+Z) & occipital pole (-Z), lift parietal dome
       var frontFactor = Math.max(0.0, uz);
       var backFactor = Math.max(0.0, -uz);
       x *= 1.0 - 0.16 * frontFactor * frontFactor - 0.22 * backFactor * backFactor;
       y *= 1.0 - 0.14 * frontFactor * frontFactor - 0.16 * backFactor * backFactor;
-      y += 0.10 * Math.exp(-uz * uz * 2.2) * (1.0 - Math.max(0.0, -uy));
+      y += 0.11 * Math.exp(-uz * uz * 2.2) * (1.0 - Math.max(0.0, -uy));
 
-      // Flatten base of frontal & occipital lobes slightly
-      if (y < -0.25) {
-        y = -0.25 + (y + 0.25) * 0.42;
-      }
+      if (y < -0.25) y = -0.25 + (y + 0.25) * 0.42;
 
-      // 2. Bulge Temporal Lobe laterally & inferiorly on lateral lower side (z in [-0.25, 0.55])
       var tempMask = Math.exp(-Math.pow((uz - 0.14) / 0.46, 2.0)) * Math.exp(-Math.pow((uy + 0.36) / 0.34, 2.0));
       var lateralMask = Math.max(0.0, side * ux);
-      x += side * tempMask * lateralMask * 0.20;
+      x += side * tempMask * lateralMask * 0.21;
       y -= tempMask * 0.22;
       z += tempMask * 0.08;
 
-      // 3. Carve Sylvian (Lateral) Fissure above temporal lobe
       var sylvianLine = -0.14 + 0.30 * (uz - 0.15);
       var distSyl = Math.abs(uy - sylvianLine);
       if (uz > -0.35 && uz < 0.65 && lateralMask > 0.25) {
-        var sylGroove = Math.exp(-Math.pow(distSyl / 0.09, 2.0)) * lateralMask;
-        x -= side * sylGroove * 0.09;
+        var sylGroove = Math.exp(-Math.pow(distSyl / 0.085, 2.0)) * lateralMask;
+        x -= side * sylGroove * 0.095;
       }
 
-      // 4. Carve Longitudinal Fissure down the midline
-      if (side * x < 0.02) {
-        x = side * (0.04 + (side * x + 1.0) * 0.015);
-      }
-      // Shift hemisphere slightly away from midline
+      if (side * x < 0.02) x = side * (0.04 + (side * x + 1.0) * 0.015);
       x += side * 0.38;
 
-      // 5. Multi-octave Gyri & Sulci folds
-      var ridge = gyriField(x * 1.15, y * 1.15, z * 1.15);
-      // Soften folds on flat medial wall
+      var ridge = gyriField(x * 1.18, y * 1.18, z * 1.18);
       var medialFade = Math.min(1.0, Math.abs(x - side * 0.04) * 3.0);
-      var disp = (ridge - 0.45) * 0.072 * medialFade;
+      var disp = (ridge - 0.42) * 0.082 * medialFade;
       var len = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1.0;
       x += (ux / len) * disp;
       y += (uy / len) * disp;
       z += (uz / len) * disp;
 
-      pos.setXYZ(i, x * BRAIN_SCALE, y * BRAIN_SCALE, z * BRAIN_SCALE);
+      pos.setXYZ(i, x, y, z);
       sulcusAttr[i] = ridge;
     }
 
@@ -172,7 +234,7 @@
   }
 
   function sculptCerebellumLobe(side) {
-    var geo = new THREE.SphereGeometry(1.0, 42, 32);
+    var geo = new THREE.SphereGeometry(1.0, 54, 40);
     var pos = geo.attributes.position;
     var sulcusAttr = new Float32Array(pos.count);
 
@@ -181,18 +243,17 @@
       var uy = pos.getY(i);
       var uz = pos.getZ(i);
 
-      var x = ux * 0.38 + side * 0.32;
+      var x = ux * 0.38 + side * 0.31;
       var y = uy * 0.27 - 0.56;
-      var z = uz * 0.32 - 0.72;
+      var z = uz * 0.33 - 0.71;
 
-      // Horizontal cerebellar folia striations
-      var folia = 0.5 + 0.5 * Math.sin(uy * 26.0 + ux * 2.5);
-      var disp = (folia - 0.5) * 0.028;
+      var folia = 0.5 + 0.5 * Math.sin(uy * 34.0 + ux * 2.8 + uz * 1.6);
+      var disp = (folia - 0.5) * 0.030;
       x += ux * disp;
       y += uy * disp;
       z += uz * disp;
 
-      pos.setXYZ(i, x * BRAIN_SCALE, y * BRAIN_SCALE, z * BRAIN_SCALE);
+      pos.setXYZ(i, x, y, z);
       sulcusAttr[i] = folia;
     }
     geo.setAttribute("aSulcus", new THREE.BufferAttribute(sulcusAttr, 1));
@@ -202,26 +263,24 @@
 
   function buildBrainstemGeometry() {
     var curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, -0.18 * BRAIN_SCALE, -0.16 * BRAIN_SCALE),
-      new THREE.Vector3(0, -0.44 * BRAIN_SCALE, -0.20 * BRAIN_SCALE),
-      new THREE.Vector3(0, -0.76 * BRAIN_SCALE, -0.32 * BRAIN_SCALE),
-      new THREE.Vector3(0, -1.16 * BRAIN_SCALE, -0.42 * BRAIN_SCALE),
+      new THREE.Vector3(0, -0.18, -0.16),
+      new THREE.Vector3(0, -0.44, -0.20),
+      new THREE.Vector3(0, -0.76, -0.32),
+      new THREE.Vector3(0, -1.18, -0.43),
     ]);
-    var geo = new THREE.TubeGeometry(curve, 24, 0.16 * BRAIN_SCALE, 20, false);
+    var geo = new THREE.TubeGeometry(curve, 28, 0.16, 22, false);
     var pos = geo.attributes.position;
     var sulcusAttr = new Float32Array(pos.count);
     for (var i = 0; i < pos.count; i++) {
       var x = pos.getX(i);
       var y = pos.getY(i);
       var z = pos.getZ(i);
-      var yn = y / BRAIN_SCALE;
-      // Anterior Pons bulge around y = -0.48, taper downward into medulla
-      var pons = Math.exp(-Math.pow((yn + 0.48) / 0.16, 2.0));
-      var taper = yn < -0.5 ? Math.max(0.55, 1.0 + (yn + 0.5) * 0.65) : 1.0;
-      x *= taper * (1.0 + pons * 0.32);
-      if (z > -0.22 * BRAIN_SCALE) z += pons * 0.08 * BRAIN_SCALE;
+      var pons = Math.exp(-Math.pow((y + 0.48) / 0.16, 2.0));
+      var taper = y < -0.5 ? Math.max(0.55, 1.0 + (y + 0.5) * 0.62) : 1.0;
+      x *= taper * (1.0 + pons * 0.34);
+      if (z > -0.22) z += pons * 0.085;
       pos.setXYZ(i, x, y, z);
-      sulcusAttr[i] = 0.65;
+      sulcusAttr[i] = 0.72;
     }
     geo.setAttribute("aSulcus", new THREE.BufferAttribute(sulcusAttr, 1));
     geo.computeVertexNormals();
@@ -230,78 +289,443 @@
 
   function buildAnatomicalBrain(scene) {
     var group = new THREE.Group();
-    var cortexMat = createCortexMaterial("#1d4ed8", "#38bdf8", 0.14);
-    var cortexWireMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.045,
-    });
+    var cortexMat = createCortexMaterial("#2563eb", "#7dd3fc", "#f0f9ff", 0.22);
+    var cerebMat = createCortexMaterial("#b45309", "#fbbf24", "#fef3c7", 0.30);
+    var stemMat = createCortexMaterial("#92400e", "#f59e0b", "#fde68a", 0.34);
 
     [-1, 1].forEach(function (side) {
-      var hemiGeo = sculptHemisphereGeometry(side);
-      group.add(new THREE.Mesh(hemiGeo, cortexMat));
-      group.add(new THREE.Mesh(hemiGeo, cortexWireMat));
+      group.add(new THREE.Mesh(sculptHemisphereGeometry(side), cortexMat));
+      group.add(new THREE.Mesh(sculptCerebellumLobe(side), cerebMat));
     });
-
-    var cerebMat = createCortexMaterial("#0f766e", "#facc15", 0.18);
-    [-1, 1].forEach(function (side) {
-      var cGeo = sculptCerebellumLobe(side);
-      group.add(new THREE.Mesh(cGeo, cerebMat));
-    });
-
-    var stemMat = createCortexMaterial("#1e3a8a", "#60a5fa", 0.22);
     group.add(new THREE.Mesh(buildBrainstemGeometry(), stemMat));
 
-    // Inner Corpus Callosum arch
     var ccCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.06 * BRAIN_SCALE, 0.36 * BRAIN_SCALE),
-      new THREE.Vector3(0, 0.20 * BRAIN_SCALE, 0.04 * BRAIN_SCALE),
-      new THREE.Vector3(0, 0.08 * BRAIN_SCALE, -0.34 * BRAIN_SCALE),
+      new THREE.Vector3(0, 0.06, 0.36),
+      new THREE.Vector3(0, 0.20, 0.04),
+      new THREE.Vector3(0, 0.08, -0.34),
     ]);
-    var ccGeo = new THREE.TubeGeometry(ccCurve, 20, 0.09 * BRAIN_SCALE, 10, false);
+    var ccGeo = new THREE.TubeGeometry(ccCurve, 20, 0.09, 10, false);
     ccGeo.scale(1.8, 0.55, 1.0);
-    group.add(new THREE.Mesh(ccGeo, new THREE.MeshBasicMaterial({
-      color: 0x93c5fd,
-      transparent: true,
-      opacity: 0.12,
-      depthWrite: false,
-    })));
+    var ccMat = new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.10, depthWrite: false });
+    group.add(new THREE.Mesh(ccGeo, ccMat));
 
-    // Paired Hippocampal arches (violet) & Amygdala almonds (crimson)
     [-1, 1].forEach(function (side) {
       var hipCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.20 * BRAIN_SCALE, -0.18 * BRAIN_SCALE, 0.20 * BRAIN_SCALE),
-        new THREE.Vector3(side * 0.24 * BRAIN_SCALE, -0.14 * BRAIN_SCALE, -0.04 * BRAIN_SCALE),
-        new THREE.Vector3(side * 0.18 * BRAIN_SCALE, -0.02 * BRAIN_SCALE, -0.24 * BRAIN_SCALE),
+        new THREE.Vector3(side * 0.20, -0.18, 0.20),
+        new THREE.Vector3(side * 0.24, -0.14, -0.04),
+        new THREE.Vector3(side * 0.18, -0.02, -0.24),
       ]);
-      var hipMesh = new THREE.Mesh(
-        new THREE.TubeGeometry(hipCurve, 16, 0.045 * BRAIN_SCALE, 8, false),
-        new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.24, depthWrite: false })
-      );
-      group.add(hipMesh);
-
+      group.add(new THREE.Mesh(
+        new THREE.TubeGeometry(hipCurve, 16, 0.042, 8, false),
+        new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.16, depthWrite: false })
+      ));
       var amyg = new THREE.Mesh(
-        new THREE.SphereGeometry(0.065 * BRAIN_SCALE, 12, 10),
-        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.28, depthWrite: false })
+        new THREE.SphereGeometry(0.06, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.20, depthWrite: false })
       );
-      amyg.position.set(side * 0.20 * BRAIN_SCALE, -0.22 * BRAIN_SCALE, 0.28 * BRAIN_SCALE);
+      amyg.position.set(side * 0.20, -0.22, 0.28);
       group.add(amyg);
     });
 
-    // Subtle anatomical region landmark beacons (always visible even on an empty brain)
-    Object.keys(REGIONS).forEach(function (rk) {
-      var reg = REGIONS[rk];
-      var beacon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.18, 10, 8),
-        new THREE.MeshBasicMaterial({ color: reg.color, transparent: true, opacity: 0.35 })
-      );
-      beacon.position.set(reg.center[0] * BRAIN_SCALE, reg.center[1] * BRAIN_SCALE, reg.center[2] * BRAIN_SCALE);
-      group.add(beacon);
+    scene.add(group);
+    return {
+      group: group,
+      materials: [cortexMat, cerebMat, stemMat],
+      setDimFactor: function (v) {
+        cortexMat.uniforms.uDimFactor.value = v;
+        cerebMat.uniforms.uDimFactor.value = v;
+        stemMat.uniforms.uDimFactor.value = v;
+        ccMat.opacity = 0.10 * v;
+      },
+    };
+  }
+
+  /* Append a tapered curved 5-sided dendrite branch into raw vertex/normal/aPart arrays. */
+  function appendTaperedBranch(curve, segs, rStart, rEnd, pStart, pEnd, outPos, outNorm, outPart) {
+    var radSegs = 5;
+    var frames = curve.computeFrenetFrames(segs, false);
+    var rings = [];
+    for (var s = 0; s <= segs; s++) {
+      var t = s / segs;
+      var pt = curve.getPointAt(t);
+      var N = frames.normals[s];
+      var B = frames.binormals[s];
+      // Taper smoothly with gentle flare at soma root
+      var flare = t < 0.2 ? (1.0 + (0.2 - t) * 1.8) : 1.0;
+      var r = (rStart + (rEnd - rStart) * t) * flare;
+      var ring = [];
+      for (var j = 0; j < radSegs; j++) {
+        var ang = (j / radSegs) * Math.PI * 2;
+        var ca = Math.cos(ang), sa = Math.sin(ang);
+        var nx = N.x * ca + B.x * sa;
+        var ny = N.y * ca + B.y * sa;
+        var nz = N.z * ca + B.z * sa;
+        ring.push({
+          px: pt.x + nx * r, py: pt.y + ny * r, pz: pt.z + nz * r,
+          nx: nx, ny: ny, nz: nz, part: pStart + (pEnd - pStart) * t,
+        });
+      }
+      rings.push(ring);
+    }
+    for (var s2 = 0; s2 < segs; s2++) {
+      var r0 = rings[s2], r1 = rings[s2 + 1];
+      for (var j2 = 0; j2 < radSegs; j2++) {
+        var jn = (j2 + 1) % radSegs;
+        var a = r0[j2], b = r0[jn], c = r1[j2], d = r1[jn];
+        outPos.push(a.px, a.py, a.pz, c.px, c.py, c.pz, b.px, b.py, b.pz);
+        outNorm.push(a.nx, a.ny, a.nz, c.nx, c.ny, c.nz, b.nx, b.ny, b.nz);
+        outPart.push(a.part, c.part, b.part);
+        outPos.push(b.px, b.py, b.pz, c.px, c.py, c.pz, d.px, d.py, d.pz);
+        outNorm.push(b.nx, b.ny, b.nz, c.nx, c.ny, c.nz, d.nx, d.ny, d.nz);
+        outPart.push(b.part, c.part, d.part);
+      }
+    }
+  }
+
+  /* Create 1 sculpted biological neuron BufferGeometry (soma + 7 branching curved dendrites). */
+  function createBiologicalNeuronGeometry() {
+    var dirs = [
+      new THREE.Vector3( 1.0,  0.35,  0.20).normalize(),
+      new THREE.Vector3(-0.9,  0.42, -0.32).normalize(),
+      new THREE.Vector3( 0.25, 0.96, -0.22).normalize(),
+      new THREE.Vector3(-0.30, -0.92, 0.30).normalize(),
+      new THREE.Vector3( 0.35, -0.22, 0.92).normalize(),
+      new THREE.Vector3(-0.42,  0.18,-0.88).normalize(),
+      new THREE.Vector3( 0.72, -0.58,-0.40).normalize(),
+    ];
+
+    var somaGeo = new THREE.SphereGeometry(0.24, 14, 10).toNonIndexed();
+    var sPos = somaGeo.attributes.position;
+    var sNorm = somaGeo.attributes.normal;
+    var outPos = [];
+    var outNorm = [];
+    var outPart = [];
+
+    for (var i = 0; i < sPos.count; i++) {
+      var x = sPos.getX(i), y = sPos.getY(i), z = sPos.getZ(i);
+      var vx = new THREE.Vector3(x, y, z).normalize();
+      var pull = 0.0;
+      for (var d = 0; d < dirs.length; d++) {
+        var dot = Math.max(0.0, vx.dot(dirs[d]));
+        pull += Math.pow(dot, 5.0) * 0.11;
+      }
+      var scale = 1.0 + pull;
+      outPos.push(x * scale, y * scale, z * scale);
+      outNorm.push(sNorm.getX(i), sNorm.getY(i), sNorm.getZ(i));
+      outPart.push(0.0);
+    }
+
+    dirs.forEach(function (dir, idx) {
+      var len = 0.62 + (idx % 3) * 0.14;
+      var ortho = new THREE.Vector3(dir.y, -dir.z, dir.x).normalize();
+      var p0 = dir.clone().multiplyScalar(0.18);
+      var p1 = dir.clone().multiplyScalar(len * 0.45).addScaledVector(ortho, 0.14 * (idx % 2 === 0 ? 1 : -1));
+      var p2 = dir.clone().multiplyScalar(len).addScaledVector(ortho, -0.09 * (idx % 2 === 0 ? 1 : -1));
+      var curve = new THREE.CatmullRomCurve3([p0, p1, p2]);
+      appendTaperedBranch(curve, 6, 0.062, 0.008, 0.12, 1.0, outPos, outNorm, outPart);
+
+      // Forked secondary twig on 3 primary dendrites
+      if (idx < 3) {
+        var forkOrigin = p1.clone();
+        var sideDir = ortho.clone().multiplyScalar(idx % 2 === 0 ? 1 : -1).addScaledVector(dir, 0.55).normalize();
+        var forkEnd = forkOrigin.clone().addScaledVector(sideDir, 0.34);
+        var forkMid = forkOrigin.clone().lerp(forkEnd, 0.5).add(new THREE.Vector3(0, 0.07, 0));
+        var fCurve = new THREE.CatmullRomCurve3([forkOrigin, forkMid, forkEnd]);
+        appendTaperedBranch(fCurve, 4, 0.032, 0.006, 0.50, 1.0, outPos, outNorm, outPart);
+      }
     });
 
-    scene.add(group);
-    return group;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(outPos, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(outNorm, 3));
+    geo.setAttribute("aPart", new THREE.Float32BufferAttribute(outPart, 1));
+    return geo;
+  }
+
+  /* Build 1 merged 3D BufferGeometry of translucent curved axon tubes connecting ALL neurons. */
+  function buildMergedAxonTubes(edges, nodes, nodeById) {
+    var positions = [];
+    var normals = [];
+    var progresses = [];
+    var pulseStarts = [];
+    var pulseDurs = [];
+    var pulseDirs = [];
+    var baseColors = [];
+    var pulseColors = [];
+    var lits = [];
+    var tractEntries = [];
+    var adjByNodeId = {};
+    var pairSeen = {};
+
+    function addPair(srcId, dstId, baseCol, isReal) {
+      if (srcId === dstId) return;
+      var k = Math.min(srcId, dstId) + ":" + Math.max(srcId, dstId);
+      if (pairSeen[k]) return;
+      var a = nodeById[srcId];
+      var b = nodeById[dstId];
+      if (!a || !b) return;
+      pairSeen[k] = true;
+
+      var mid = a.pos.clone().add(b.pos).multiplyScalar(0.5);
+      // Bow outward slightly so interior white-matter tracts arc gracefully
+      var dirOut = mid.lengthSq() > 0.01 ? mid.clone().normalize() : new THREE.Vector3(0, 1, 0);
+      mid.addScaledVector(dirOut, Math.min(1.6, a.pos.distanceTo(b.pos) * 0.14));
+      mid.y += isReal ? 0.45 : 0.20;
+      var curve = new THREE.QuadraticBezierCurve3(a.pos, mid, b.pos);
+
+      var segs = 8;
+      var radSegs = 5;
+      var frames = curve.computeFrenetFrames(segs, false);
+      var startVert = positions.length / 3;
+
+      var rings = [];
+      for (var s = 0; s <= segs; s++) {
+        var t = s / segs;
+        var pt = curve.getPointAt(t);
+        var N = frames.normals[s];
+        var B = frames.binormals[s];
+        // Wider near somas, slender waist in middle
+        var waist = 1.0 - 0.45 * Math.sin(t * Math.PI);
+        var r = (isReal ? 0.044 : 0.032) * waist;
+        var ring = [];
+        for (var j = 0; j < radSegs; j++) {
+          var ang = (j / radSegs) * Math.PI * 2;
+          var ca = Math.cos(ang), sa = Math.sin(ang);
+          var nx = N.x * ca + B.x * sa;
+          var ny = N.y * ca + B.y * sa;
+          var nz = N.z * ca + B.z * sa;
+          ring.push({ px: pt.x + nx * r, py: pt.y + ny * r, pz: pt.z + nz * r, nx: nx, ny: ny, nz: nz, prog: t });
+        }
+        rings.push(ring);
+      }
+
+      var cR = baseCol.r, cG = baseCol.g, cB = baseCol.b;
+      function pushVert(v) {
+        positions.push(v.px, v.py, v.pz);
+        normals.push(v.nx, v.ny, v.nz);
+        progresses.push(v.prog);
+        pulseStarts.push(-1.0);
+        pulseDurs.push(0.70);
+        pulseDirs.push(1.0);
+        baseColors.push(cR, cG, cB);
+        pulseColors.push(0.22, 0.74, 0.97);
+        lits.push(0.0);
+      }
+
+      for (var s2 = 0; s2 < segs; s2++) {
+        var r0 = rings[s2], r1 = rings[s2 + 1];
+        for (var j2 = 0; j2 < radSegs; j2++) {
+          var jn = (j2 + 1) % radSegs;
+          var va = r0[j2], vb = r0[jn], vc = r1[j2], vd = r1[jn];
+          pushVert(va); pushVert(vc); pushVert(vb);
+          pushVert(vb); pushVert(vc); pushVert(vd);
+        }
+      }
+
+      var vertCount = positions.length / 3 - startVert;
+      var tractIdx = tractEntries.length;
+      tractEntries.push({ src: srcId, dst: dstId, startVert: startVert, vertCount: vertCount });
+      if (!adjByNodeId[srcId]) adjByNodeId[srcId] = [];
+      if (!adjByNodeId[dstId]) adjByNodeId[dstId] = [];
+      adjByNodeId[srcId].push({ tractIdx: tractIdx, neighborId: dstId, forward: true });
+      adjByNodeId[dstId].push({ tractIdx: tractIdx, neighborId: srcId, forward: false });
+    }
+
+    // 1. Add all real database edges (up to 1,200)
+    (edges || []).slice(0, 1200).forEach(function (e) {
+      var a = nodeById[e.src];
+      if (!a) return;
+      addPair(e.src, e.dst, a.baseColor, true);
+    });
+
+    // 2. Ensure every neuron has at least 2 translucent axon connections (nearest in lobe or brain)
+    var maxTubes = 1800;
+    for (var i = 0; i < nodes.length && tractEntries.length < maxTubes; i++) {
+      var n = nodes[i];
+      var deg = adjByNodeId[n.item.id] ? adjByNodeId[n.item.id].length : 0;
+      if (deg >= 2) continue;
+
+      var best1 = null, d1 = Infinity;
+      var best2 = null, d2 = Infinity;
+      var step = nodes.length > 600 ? Math.max(1, Math.floor(nodes.length / 240)) : 1;
+      for (var j = (i % step); j < nodes.length; j += step) {
+        if (i === j) continue;
+        var m = nodes[j];
+        var d = n.pos.distanceToSquared(m.pos);
+        // Slightly prefer same anatomical lobe
+        var effD = n.item.brain_region === m.item.brain_region ? d * 0.45 : d;
+        if (effD < d1) {
+          d2 = d1; best2 = best1;
+          d1 = effD; best1 = m;
+        } else if (effD < d2) {
+          d2 = effD; best2 = m;
+        }
+      }
+      if (best1) addPair(n.item.id, best1.item.id, n.baseColor, false);
+      if (deg === 0 && best2 && tractEntries.length < maxTubes) addPair(n.item.id, best2.item.id, n.baseColor, false);
+    }
+
+    var geo = null;
+    if (positions.length > 0) {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute("aProgress", new THREE.Float32BufferAttribute(progresses, 1));
+      geo.setAttribute("aPulseStart", new THREE.Float32BufferAttribute(pulseStarts, 1));
+      geo.setAttribute("aPulseDur", new THREE.Float32BufferAttribute(pulseDurs, 1));
+      geo.setAttribute("aPulseDir", new THREE.Float32BufferAttribute(pulseDirs, 1));
+      geo.setAttribute("aBaseColor", new THREE.Float32BufferAttribute(baseColors, 3));
+      geo.setAttribute("aPulseColor", new THREE.Float32BufferAttribute(pulseColors, 3));
+      geo.setAttribute("aLit", new THREE.Float32BufferAttribute(lits, 1));
+    }
+
+    return { geometry: geo, entries: tractEntries, adj: adjByNodeId };
+  }
+
+  /* Create 1 transient curved translucent 3D launch/return beam tube with streak attributes. */
+  function createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration) {
+    var mid = startPos.clone().lerp(endPos, 0.5);
+    mid.y += Math.max(0.55, startPos.distanceTo(endPos) * 0.12);
+    var curve = new THREE.QuadraticBezierCurve3(startPos, mid, endPos);
+    var geo = new THREE.TubeGeometry(curve, 18, 0.055, 7, false);
+    var count = geo.attributes.position.count;
+    var uv = geo.attributes.uv;
+
+    var prog = new Float32Array(count);
+    var pStart = new Float32Array(count);
+    var pDur = new Float32Array(count);
+    var pDir = new Float32Array(count);
+    var bCol = new Float32Array(count * 3);
+    var pCol = new Float32Array(count * 3);
+    var lit = new Float32Array(count);
+    var col = new THREE.Color(colorHex || "#38bdf8");
+
+    for (var i = 0; i < count; i++) {
+      prog[i] = uv ? uv.getX(i) : 0.5;
+      pStart[i] = startTime;
+      pDur[i] = duration;
+      pDir[i] = 1.0;
+      bCol[i * 3] = col.r; bCol[i * 3 + 1] = col.g; bCol[i * 3 + 2] = col.b;
+      pCol[i * 3] = col.r; pCol[i * 3 + 1] = col.g; pCol[i * 3 + 2] = col.b;
+      lit[i] = 1.0;
+    }
+
+    geo.setAttribute("aProgress", new THREE.BufferAttribute(prog, 1));
+    geo.setAttribute("aPulseStart", new THREE.BufferAttribute(pStart, 1));
+    geo.setAttribute("aPulseDur", new THREE.BufferAttribute(pDur, 1));
+    geo.setAttribute("aPulseDir", new THREE.BufferAttribute(pDir, 1));
+    geo.setAttribute("aBaseColor", new THREE.BufferAttribute(bCol, 3));
+    geo.setAttribute("aPulseColor", new THREE.BufferAttribute(pCol, 3));
+    geo.setAttribute("aLit", new THREE.BufferAttribute(lit, 1));
+
+    var mat = FG.synapse.createAxonTubeMaterial();
+    mat.uniforms.uBaseOpacity.value = 0.28;
+    var mesh = new THREE.Mesh(geo, mat);
+    return { mesh: mesh, mat: mat };
+  }
+
+  function makeRoleSprite(name, sub, colorHex) {
+    var c = document.createElement("canvas");
+    c.width = 384; c.height = 112;
+    var ctx = c.getContext("2d");
+    ctx.fillStyle = "rgba(8, 15, 32, 0.82)";
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(8, 10, 368, 92, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = colorHex;
+    ctx.beginPath();
+    ctx.arc(38, 42, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText(name, 62, 50);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "20px sans-serif";
+    ctx.fillText(sub, 62, 82);
+
+    var tex = new THREE.CanvasTexture(c);
+    var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    var sp = new THREE.Sprite(mat);
+    sp.scale.set(3.2, 0.94, 1);
+    return sp;
+  }
+
+  function buildResearchTeam(scene) {
+    var teamGroup = new THREE.Group();
+    var profile = [
+      new THREE.Vector2(0.00, -1.00),
+      new THREE.Vector2(0.32, -1.00),
+      new THREE.Vector2(0.24, -0.45),
+      new THREE.Vector2(0.42,  0.10),
+      new THREE.Vector2(0.14,  0.24),
+      new THREE.Vector2(0.12,  0.34),
+      new THREE.Vector2(0.21,  0.50),
+      new THREE.Vector2(0.23,  0.66),
+      new THREE.Vector2(0.16,  0.82),
+      new THREE.Vector2(0.00,  0.86),
+    ];
+    var bodyGeo = new THREE.LatheGeometry(profile, 20);
+    var ringGeo = new THREE.RingGeometry(0.42, 0.56, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    var members = {};
+    TEAM_SPECS.forEach(function (spec) {
+      var g = new THREE.Group();
+      var holoMat = FG.synapse.createHologramPersonMaterial(spec.color);
+      var body = new THREE.Mesh(bodyGeo, holoMat);
+      g.add(body);
+
+      var ringMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(spec.color),
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      var ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = -1.0;
+      g.add(ring);
+
+      var sprite = makeRoleSprite(spec.role, spec.sub, spec.color);
+      sprite.position.set(0, 1.38, 0);
+      g.add(sprite);
+
+      teamGroup.add(g);
+      members[spec.key] = {
+        spec: spec,
+        group: g,
+        holoMat: holoMat,
+        ringMat: ringMat,
+        sprite: sprite,
+        activeUntil: 0,
+        worldAnchor: new THREE.Vector3(),
+      };
+    });
+
+    scene.add(teamGroup);
+
+    function layout(brainScale, showLabels) {
+      var figScale = Math.max(1.15, Math.min(2.6, brainScale * 0.175));
+      Object.keys(members).forEach(function (k) {
+        var m = members[k];
+        var up = m.spec.unitPos;
+        m.group.position.set(up[0] * brainScale, up[1] * brainScale, up[2] * brainScale);
+        m.group.scale.setScalar(figScale);
+        m.group.lookAt(0, up[1] * brainScale * 0.25, 0);
+        m.worldAnchor.copy(m.group.position).add(new THREE.Vector3(0, 0.12 * figScale, 0));
+        m.sprite.visible = !!showLabels;
+      });
+    }
+
+    layout(6.2, true);
+    return { group: teamGroup, members: members, layout: layout };
   }
 
   FG.scene = {
@@ -312,12 +736,12 @@
 
       var scene = new THREE.Scene();
       scene.background = new THREE.Color(0x030611);
-      scene.fog = new THREE.FogExp2(0x030611, 0.015);
+      scene.fog = new THREE.FogExp2(0x030611, 0.012);
 
-      var camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 200);
-      // Classic 3/4 lateral-anterior brain view showing frontal, temporal, occipital, cerebellum & brainstem
-      var DEFAULT_CAM = { yaw: 1.05, pitch: 0.16, dist: 23.5 };
-      var camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.6, 0) };
+      var camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 320);
+      var currentScale = 6.2;
+      var DEFAULT_CAM = { yaw: 0.92, pitch: 0.20, dist: currentScale * 4.2 };
+      var camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
 
       function updateCamera() {
         camera.position.set(
@@ -329,21 +753,40 @@
       }
       updateCamera();
 
-      var cortexShell = buildAnatomicalBrain(scene);
+      var brainShell = buildAnatomicalBrain(scene);
+      brainShell.group.scale.setScalar(currentScale);
+
       var neuronGroup = new THREE.Group();
       scene.add(neuronGroup);
 
-      var settings = { autoRotate: true, rotateSpeed: 0.08, showLabels: true, showEdges: true, showCortex: true };
+      var beamGroup = new THREE.Group();
+      scene.add(beamGroup);
+      var beamMaterials = [];
+
+      var teamRig = buildResearchTeam(scene);
+
+      var settings = { autoRotate: true, rotateSpeed: 0.08, showLabels: true, showEdges: true, showCortex: true, showTeam: true };
       var layoutMode = "brain";
       var nodes = [];
       var nodeById = {};
+      var neuronBaseGeo = createBiologicalNeuronGeometry();
+      var neuronMat = FG.synapse.createNeuronMaterial();
       var instMesh = null;
       var haloMesh = null;
+      var instAttrColor = null, instAttrFire = null, instAttrFireColor = null, instAttrFrozen = null, instAttrPhase = null;
       var tractLines = null;
-      var tractMat = FG.synapse.createTractMaterial();
+      var tractMat = FG.synapse.createAxonTubeMaterial();
       var tractEntries = [];
+      var adjByNodeId = {};
       var activeFilter = function () { return true; };
+
       var fireMap = {};
+      var litNodeMap = {};
+      var searchFocusActive = false;
+      var cortexDimCurrent = 1.0;
+      var cortexDimTarget = 1.0;
+      var pendingTimeouts = [];
+
       var clock = new THREE.Clock();
       var vrCtrl = FG.vr ? FG.vr.attach(renderer, scene, camera, pickFromRay) : null;
 
@@ -388,7 +831,9 @@
       });
       canvas.addEventListener("wheel", function (e) {
         e.preventDefault();
-        camState.dist = Math.max(5.5, Math.min(60, camState.dist * (1 + e.deltaY * 0.001)));
+        var minD = currentScale * 0.65;
+        var maxD = currentScale * 10.0;
+        camState.dist = Math.max(minD, Math.min(maxD, camState.dist * (1 + e.deltaY * 0.001)));
         updateCamera();
       }, { passive: false });
 
@@ -404,27 +849,105 @@
         }
       }
 
+      function clearBeams() {
+        while (pendingTimeouts.length) clearTimeout(pendingTimeouts.pop());
+        while (beamGroup.children.length) {
+          var ch = beamGroup.children[0];
+          beamGroup.remove(ch);
+          if (ch.geometry) ch.geometry.dispose();
+          if (ch.material) ch.material.dispose();
+        }
+        beamMaterials = [];
+      }
+
+      function addBeam(startPos, endPos, colorHex, startTime, duration) {
+        var b = createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration);
+        beamGroup.add(b.mesh);
+        beamMaterials.push(b.mat);
+      }
+
+      function pulseTract(tractIdx, forward, colorHex, startTime, duration) {
+        if (!tractLines) return;
+        var tr = tractEntries[tractIdx];
+        if (!tr) return;
+        var g = tractLines.geometry;
+        var aStart = g.attributes.aPulseStart;
+        var aDur = g.attributes.aPulseDur;
+        var aDir = g.attributes.aPulseDir;
+        var aCol = g.attributes.aPulseColor;
+        var aLit = g.attributes.aLit;
+        var c = new THREE.Color(colorHex || "#38bdf8");
+        var dirVal = forward ? 1.0 : -1.0;
+
+        for (var v = tr.startVert; v < tr.startVert + tr.vertCount; v++) {
+          aStart.setX(v, startTime);
+          aDur.setX(v, duration);
+          aDir.setX(v, dirVal);
+          aCol.setXYZ(v, c.r, c.g, c.b);
+          aLit.setX(v, 1.0);
+        }
+        aStart.needsUpdate = true;
+        aDur.needsUpdate = true;
+        aDir.needsUpdate = true;
+        aCol.needsUpdate = true;
+        aLit.needsUpdate = true;
+      }
+
       function rebuildGeometry(data) {
-        if (instMesh) { neuronGroup.remove(instMesh); instMesh.geometry.dispose(); instMesh.material.dispose(); instMesh = null; }
+        clearBeams();
+        if (instMesh) { neuronGroup.remove(instMesh); instMesh.geometry.dispose(); instMesh = null; }
         if (haloMesh) { neuronGroup.remove(haloMesh); haloMesh.geometry.dispose(); haloMesh.material.dispose(); haloMesh = null; }
         if (tractLines) { neuronGroup.remove(tractLines); tractLines.geometry.dispose(); tractLines = null; }
 
         var items = data.items || [];
         nodes = [];
         nodeById = {};
+        fireMap = {};
+        litNodeMap = {};
         var count = Math.min(items.length, 20000);
+
+        currentScale = computeBrainScale(count);
+        brainShell.group.scale.setScalar(currentScale);
+        DEFAULT_CAM.dist = currentScale * 4.2;
+        camState.dist = DEFAULT_CAM.dist;
+        camera.far = Math.max(320, currentScale * 18);
+        camera.updateProjectionMatrix();
+        scene.fog.density = 0.012 * (6.2 / currentScale);
+        teamRig.layout(currentScale, settings.showLabels);
+        updateCamera();
+
         if (count === 0) return;
 
-        var geo = new THREE.SphereGeometry(0.22, 12, 10);
-        var mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-        instMesh = new THREE.InstancedMesh(geo, mat, count);
+        var brainPositions = computeRegionPositions(items.slice(0, count), currentScale);
+        var nScaleBase = Math.max(0.75, Math.min(1.5, currentScale / 7.2));
+
+        var nGeo = neuronBaseGeo.clone();
+        var colArr = new Float32Array(count * 3);
+        var fireArr = new Float32Array(count);
+        var fireColArr = new Float32Array(count * 3);
+        var frozenArr = new Float32Array(count);
+        var phaseArr = new Float32Array(count);
+
+        instAttrColor = new THREE.InstancedBufferAttribute(colArr, 3);
+        instAttrFire = new THREE.InstancedBufferAttribute(fireArr, 1);
+        instAttrFireColor = new THREE.InstancedBufferAttribute(fireColArr, 3);
+        instAttrFrozen = new THREE.InstancedBufferAttribute(frozenArr, 1);
+        instAttrPhase = new THREE.InstancedBufferAttribute(phaseArr, 1);
+
+        nGeo.setAttribute("aColor", instAttrColor);
+        nGeo.setAttribute("aFire", instAttrFire);
+        nGeo.setAttribute("aFireColor", instAttrFireColor);
+        nGeo.setAttribute("aFrozen", instAttrFrozen);
+        nGeo.setAttribute("aPhase", instAttrPhase);
+
+        instMesh = new THREE.InstancedMesh(nGeo, neuronMat, count);
         instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-        var hGeo = new THREE.SphereGeometry(0.46, 10, 8);
+        var hGeo = new THREE.SphereGeometry(0.42, 10, 8);
         var hMat = new THREE.MeshBasicMaterial({
           color: 0xffffff,
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.24,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -432,16 +955,19 @@
         haloMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
         var dummy = new THREE.Object3D();
-        var col = new THREE.Color();
+        var euler = new THREE.Euler();
 
         for (var i = 0; i < count; i++) {
           var it = items[i];
-          var bp = brainPosForItem(it, i);
-          var sp = semanticPosForItem(it);
+          var bp = brainPositions[i];
+          var sp = semanticPosForItem(it, currentScale);
           var reg = REGIONS[it.brain_region] || REGIONS.hippocampus;
           var baseCol = new THREE.Color(reg.color);
-          var radius = it.pinned ? 1.38 : (it.lesson_stage === "graduated" ? 1.30 : 0.92);
-          if (it.ephemeral) radius = 1.22;
+          var radius = (it.pinned ? 1.28 : (it.lesson_stage === "graduated" ? 1.20 : 0.92)) * nScaleBase;
+          if (it.ephemeral) radius = 1.16 * nScaleBase;
+
+          euler.set(hash01(it.id * 31) * 6.28, hash01(it.id * 37) * 6.28, hash01(it.id * 41) * 6.28);
+          var quat = new THREE.Quaternion().setFromEuler(euler);
 
           var node = {
             idx: i,
@@ -449,6 +975,7 @@
             brainPos: bp,
             semPos: sp,
             pos: bp.clone(),
+            quat: quat,
             baseColor: baseCol,
             radius: radius,
             visible: true,
@@ -458,61 +985,39 @@
           nodeById[it.id] = node;
 
           dummy.position.copy(node.pos);
+          dummy.quaternion.copy(quat);
           dummy.scale.setScalar(radius);
           dummy.updateMatrix();
           instMesh.setMatrixAt(i, dummy.matrix);
+
+          dummy.scale.setScalar(radius * 0.95);
+          dummy.updateMatrix();
           haloMesh.setMatrixAt(i, dummy.matrix);
-          col.copy(baseCol);
-          instMesh.setColorAt(i, col);
-          haloMesh.setColorAt(i, col);
+          haloMesh.setColorAt(i, baseCol);
+
+          colArr[i * 3] = baseCol.r; colArr[i * 3 + 1] = baseCol.g; colArr[i * 3 + 2] = baseCol.b;
+          fireArr[i] = 0.0;
+          fireColArr[i * 3] = baseCol.r; fireColArr[i * 3 + 1] = baseCol.g; fireColArr[i * 3 + 2] = baseCol.b;
+          frozenArr[i] = searchFocusActive ? 1.0 : 0.0;
+          phaseArr[i] = hash01(it.id * 19) * 6.28;
         }
+
         instMesh.instanceMatrix.needsUpdate = true;
         haloMesh.instanceMatrix.needsUpdate = true;
-        if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
         if (haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true;
+        instAttrColor.needsUpdate = true;
+        instAttrFire.needsUpdate = true;
+        instAttrFireColor.needsUpdate = true;
+        instAttrFrozen.needsUpdate = true;
         neuronGroup.add(instMesh);
         neuronGroup.add(haloMesh);
 
-        // Merged White-Matter Bezier Tracts (1 draw call)
-        var edges = data.edges || [];
-        var positions = [];
-        var progresses = [];
-        var pulseStarts = [];
-        var baseColors = [];
-        var pulseColors = [];
-        tractEntries = [];
-
-        edges.forEach(function (e) {
-          var a = nodeById[e.src];
-          var b = nodeById[e.dst];
-          if (!a || !b) return;
-          var mid = a.pos.clone().add(b.pos).multiplyScalar(0.5);
-          // Arch gently through interior white-matter corpus callosum
-          mid.y += 1.1;
-          mid.multiplyScalar(0.84);
-          var curve = new THREE.QuadraticBezierCurve3(a.pos, mid, b.pos);
-          var pts = curve.getPoints(16);
-          var startVert = positions.length / 3;
-          var cA = a.baseColor;
-          for (var s = 0; s < pts.length - 1; s++) {
-            var p0 = pts[s], p1 = pts[s + 1];
-            positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
-            progresses.push(s / (pts.length - 1), (s + 1) / (pts.length - 1));
-            pulseStarts.push(-1, -1);
-            baseColors.push(cA.r, cA.g, cA.b, cA.r, cA.g, cA.b);
-            pulseColors.push(0.22, 0.74, 0.97, 0.22, 0.74, 0.97);
-          }
-          tractEntries.push({ src: e.src, dst: e.dst, startVert: startVert, vertCount: (pts.length - 1) * 2 });
-        });
-
-        if (positions.length > 0) {
-          var tGeo = new THREE.BufferGeometry();
-          tGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-          tGeo.setAttribute("aProgress", new THREE.Float32BufferAttribute(progresses, 1));
-          tGeo.setAttribute("aPulseStart", new THREE.Float32BufferAttribute(pulseStarts, 1));
-          tGeo.setAttribute("aBaseColor", new THREE.Float32BufferAttribute(baseColors, 3));
-          tGeo.setAttribute("aPulseColor", new THREE.Float32BufferAttribute(pulseColors, 3));
-          tractLines = new THREE.LineSegments(tGeo, tractMat);
+        // Merged Fully Connected Translucent 3D Axon Tubes
+        var tubeNet = buildMergedAxonTubes(data.edges || [], nodes, nodeById);
+        tractEntries = tubeNet.entries;
+        adjByNodeId = tubeNet.adj;
+        if (tubeNet.geometry) {
+          tractLines = new THREE.Mesh(tubeNet.geometry, tractMat);
           tractLines.visible = settings.showEdges;
           neuronGroup.add(tractLines);
         }
@@ -520,82 +1025,150 @@
 
       var dummyTick = new THREE.Object3D();
       var tmpColor = new THREE.Color();
-      var whiteColor = new THREE.Color(0xffffff);
 
       function renderLoop() {
         var dt = clock.getDelta();
         var elapsed = clock.elapsedTime;
         tractMat.uniforms.uTime.value = elapsed;
+        neuronMat.uniforms.uTime.value = elapsed;
+        for (var bm = 0; bm < beamMaterials.length; bm++) {
+          beamMaterials[bm].uniforms.uTime.value = elapsed;
+        }
 
-        if (settings.autoRotate && !drag) {
+        // Smoothly lerp cortex shell opacity dim during search focus
+        cortexDimCurrent += (cortexDimTarget - cortexDimCurrent) * 0.12;
+        brainShell.setDimFactor(cortexDimCurrent);
+
+        if (settings.autoRotate && !drag && !searchFocusActive) {
           camState.yaw += settings.rotateSpeed * dt;
           updateCamera();
         }
-        cortexShell.visible = settings.showCortex && layoutMode === "brain";
+        brainShell.group.visible = settings.showCortex && layoutMode === "brain";
         if (tractLines) tractLines.visible = settings.showEdges;
+        teamRig.group.visible = settings.showTeam !== false && layoutMode === "brain";
+
+        // Animate Research Team hologram pulses
+        Object.keys(teamRig.members).forEach(function (k) {
+          var m = teamRig.members[k];
+          m.holoMat.uniforms.uTime.value = elapsed;
+          var activeAmt = m.activeUntil > elapsed ? Math.min(1.0, (m.activeUntil - elapsed) / 1.4) : 0.0;
+          m.holoMat.uniforms.uActive.value = activeAmt;
+          m.ringMat.opacity = 0.28 + activeAmt * 0.65;
+        });
 
         if (instMesh) {
           var dirtyMatrix = false;
-          var dirtyColor = false;
+          var dirtyFire = false;
+          var dirtyFrozen = false;
+          var dirtyHalo = false;
+
           for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
             var targetPos = layoutMode === "brain" ? n.brainPos : n.semPos;
-            if (n.pos.distanceToSquared(targetPos) > 0.0005) {
+            var posMoved = false;
+            if (!searchFocusActive && n.pos.distanceToSquared(targetPos) > 0.0005) {
               n.pos.lerp(targetPos, 0.14);
+              posMoved = true;
               dirtyMatrix = true;
             }
+
+            var isLit = !searchFocusActive || !!litNodeMap[n.item.id];
+            var wantFrozen = (searchFocusActive && !isLit) ? 1.0 : 0.0;
+            if (Math.abs(instAttrFrozen.getX(i) - wantFrozen) > 0.01) {
+              instAttrFrozen.setX(i, wantFrozen);
+              dirtyFrozen = true;
+              dirtyMatrix = true;
+            }
+
             var fire = fireMap[n.item.id];
             var boost = 0.0;
+            var fireScale = 0.0;
             if (fire) {
               var age = elapsed - fire.t;
-              if (age < 2.4) {
-                boost = Math.max(0, 1.0 - age / 2.4);
+              if (age < 0.0) {
+                // Pending arrival from intern beam
+                boost = 0.0;
+              } else if (age < 2.2) {
+                boost = Math.max(0.0, 1.0 - age / 2.2);
+                fireScale = boost;
                 dirtyMatrix = true;
-                dirtyColor = true;
+                dirtyFire = true;
+                dirtyHalo = true;
               } else {
                 delete fireMap[n.item.id];
                 dirtyMatrix = true;
-                dirtyColor = true;
+                dirtyFire = true;
+                dirtyHalo = true;
               }
+            } else if (searchFocusActive && isLit) {
+              fireScale = 0.35;
             }
-            if (dirtyMatrix) {
-              var sc = n.visible ? n.radius * (1.0 + boost * 1.25) : 0.0001;
+
+            if (Math.abs(instAttrFire.getX(i) - fireScale) > 0.01) {
+              instAttrFire.setX(i, fireScale);
+              dirtyFire = true;
+            }
+
+            if (dirtyMatrix || posMoved) {
+              var sc = !n.visible ? 0.0001 : (wantFrozen > 0.5 ? n.radius * 0.85 : n.radius * (1.0 + boost * 0.72));
               dummyTick.position.copy(n.pos);
+              dummyTick.quaternion.copy(n.quat);
               dummyTick.scale.setScalar(sc);
               dummyTick.updateMatrix();
               instMesh.setMatrixAt(i, dummyTick.matrix);
+
               if (haloMesh) {
-                dummyTick.scale.setScalar(n.visible ? sc * (1.0 + boost * 0.65) : 0.0001);
+                var hsc = (!n.visible || wantFrozen > 0.5) ? 0.0001 : sc * (0.95 + boost * 1.1);
+                dummyTick.scale.setScalar(hsc);
                 dummyTick.updateMatrix();
                 haloMesh.setMatrixAt(i, dummyTick.matrix);
               }
             }
-            if (dirtyColor) {
-              tmpColor.copy(n.baseColor).lerp(fire ? fire.color : whiteColor, boost * 0.85);
-              instMesh.setColorAt(i, tmpColor);
-              if (haloMesh) haloMesh.setColorAt(i, tmpColor);
+            if (dirtyHalo && haloMesh) {
+              tmpColor.copy(n.baseColor).lerp(fire ? fire.color : n.baseColor, Math.max(boost, fireScale));
+              haloMesh.setColorAt(i, tmpColor);
             }
           }
+
           if (dirtyMatrix) {
             instMesh.instanceMatrix.needsUpdate = true;
             if (haloMesh) haloMesh.instanceMatrix.needsUpdate = true;
           }
-          if (dirtyColor) {
-            if (instMesh.instanceColor) instMesh.instanceColor.needsUpdate = true;
-            if (haloMesh && haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true;
+          if (dirtyFire) {
+            instAttrFire.needsUpdate = true;
+            instAttrFireColor.needsUpdate = true;
           }
+          if (dirtyFrozen) instAttrFrozen.needsUpdate = true;
+          if (dirtyHalo && haloMesh && haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true;
         }
 
         if (vrCtrl) vrCtrl.update();
         renderer.render(scene, camera);
       }
 
+      function lightNodeNowOrLater(id, colorHex, delaySec, scoresMap) {
+        var n = nodeById[id];
+        if (!n) return;
+        litNodeMap[id] = true;
+        var fireTime = clock.elapsedTime + (delaySec || 0.0);
+        var c = new THREE.Color(colorHex || "#38bdf8");
+        fireMap[id] = { t: fireTime, color: c };
+        instAttrFireColor.setXYZ(n.idx, c.r, c.g, c.b);
+        instAttrFireColor.needsUpdate = true;
+        if (scoresMap && scoresMap[id]) n.scoreBreakdown = scoresMap[id];
+      }
+
       return {
         nodes: nodes,
         setData: function (data) { rebuildGeometry(data); },
-        setSettings: function (s) { settings = Object.assign(settings, s || {}); },
+        setSettings: function (s) {
+          settings = Object.assign(settings, s || {});
+          teamRig.layout(currentScale, settings.showLabels);
+        },
         setLayoutMode: function (mode) { layoutMode = mode; },
         getLayoutMode: function () { return layoutMode; },
+        isSearchFrozen: function () { return searchFocusActive; },
+
         applyFilter: function (fn) {
           activeFilter = fn;
           var vis = 0;
@@ -606,6 +1179,7 @@
             if (n.visible) vis++;
             if (instMesh) {
               dummy.position.copy(n.pos);
+              dummy.quaternion.copy(n.quat);
               dummy.scale.setScalar(n.visible ? n.radius : 0.0001);
               dummy.updateMatrix();
               instMesh.setMatrixAt(i, dummy.matrix);
@@ -616,49 +1190,168 @@
           if (haloMesh) haloMesh.instanceMatrix.needsUpdate = true;
           return vis;
         },
-        fireNodes: function (ids, colorHex, scoresMap) {
+
+        beginSearchFocus: function () {
+          clearBeams();
+          searchFocusActive = true;
+          litNodeMap = {};
+          fireMap = {};
+          cortexDimTarget = 0.40;
+          tractMat.uniforms.uSearchFocus.value = 1.0;
+          neuronMat.uniforms.uSearchFocus.value = 1.0;
+
+          if (tractLines) {
+            var g = tractLines.geometry;
+            var aLit = g.attributes.aLit;
+            var aStart = g.attributes.aPulseStart;
+            for (var i = 0; i < aLit.count; i++) {
+              aLit.setX(i, 0.0);
+              aStart.setX(i, -1.0);
+            }
+            aLit.needsUpdate = true;
+            aStart.needsUpdate = true;
+          }
+          if (instAttrFrozen && instAttrFire) {
+            for (var j = 0; j < nodes.length; j++) {
+              instAttrFrozen.setX(j, 1.0);
+              instAttrFire.setX(j, 0.0);
+            }
+            instAttrFrozen.needsUpdate = true;
+            instAttrFire.needsUpdate = true;
+          }
+          if (teamRig.members.researcher) {
+            teamRig.members.researcher.activeUntil = clock.elapsedTime + 1.8;
+          }
+        },
+
+        clearSearchFocus: function () {
+          clearBeams();
+          searchFocusActive = false;
+          litNodeMap = {};
+          fireMap = {};
+          cortexDimTarget = 1.0;
+          tractMat.uniforms.uSearchFocus.value = 0.0;
+          neuronMat.uniforms.uSearchFocus.value = 0.0;
+          if (tractLines) {
+            var g = tractLines.geometry;
+            var aLit = g.attributes.aLit;
+            for (var i = 0; i < aLit.count; i++) aLit.setX(i, 0.0);
+            aLit.needsUpdate = true;
+          }
+          if (instAttrFrozen && instAttrFire) {
+            for (var j = 0; j < nodes.length; j++) {
+              instAttrFrozen.setX(j, 0.0);
+              instAttrFire.setX(j, 0.0);
+            }
+            instAttrFrozen.needsUpdate = true;
+            instAttrFire.needsUpdate = true;
+          }
+        },
+
+        fireFromIntern: function (internKey, nodeIds, colorHex) {
           var nowT = clock.elapsedTime;
-          var c = new THREE.Color(colorHex || "#38bdf8");
-          (ids || []).forEach(function (id) {
-            fireMap[id] = { t: nowT, color: c };
-            if (scoresMap && scoresMap[id] && nodeById[id]) {
-              nodeById[id].scoreBreakdown = scoresMap[id];
+          var m = teamRig.members[internKey] || teamRig.members.researcher;
+          if (m) m.activeUntil = nowT + 2.4;
+
+          var validIds = (nodeIds || []).filter(function (id) { return !!nodeById[id]; });
+          if (!validIds.length) return;
+
+          // Launch colored translucent tubes from intern person into top 3 entry neurons
+          var entryIds = validIds.slice(0, 3);
+          entryIds.forEach(function (eid, idx) {
+            if (m && layoutMode === "brain") {
+              addBeam(m.worldAnchor, nodeById[eid].pos, colorHex, nowT + idx * 0.05, 0.55);
+            }
+          });
+
+          // Light entry nodes after beam arrives, then trace outward across connected axon tubes
+          var delayArrive = (m && layoutMode === "brain") ? 0.42 : 0.0;
+          validIds.forEach(function (id) {
+            lightNodeNowOrLater(id, colorHex, delayArrive);
+          });
+
+          // Walk 1st-hop & 2nd-hop connected tubes from entry nodes through adjByNodeId
+          var hitSet = {};
+          validIds.forEach(function (id) { hitSet[id] = true; });
+          var tracedTracts = {};
+
+          entryIds.forEach(function (eid) {
+            var links1 = adjByNodeId[eid] || [];
+            links1.forEach(function (lk, idx1) {
+              if (hitSet[lk.neighborId] || idx1 < 2) {
+                if (!tracedTracts[lk.tractIdx]) {
+                  tracedTracts[lk.tractIdx] = true;
+                  pulseTract(lk.tractIdx, lk.forward, colorHex, nowT + delayArrive + 0.04, 0.65);
+                }
+                lightNodeNowOrLater(lk.neighborId, colorHex, delayArrive + 0.36);
+
+                var links2 = adjByNodeId[lk.neighborId] || [];
+                links2.slice(0, 2).forEach(function (lk2) {
+                  if (hitSet[lk2.neighborId] && !tracedTracts[lk2.tractIdx]) {
+                    tracedTracts[lk2.tractIdx] = true;
+                    pulseTract(lk2.tractIdx, lk2.forward, colorHex, nowT + delayArrive + 0.52, 0.65);
+                  }
+                });
+              }
+            });
+          });
+        },
+
+        reportToResearcher: function (selectedIds, colorHex, scoresMap) {
+          var nowT = clock.elapsedTime;
+          var resMember = teamRig.members.researcher;
+          if (resMember) resMember.activeUntil = nowT + 3.0;
+          var valid = (selectedIds || []).filter(function (id) { return !!nodeById[id]; });
+          valid.forEach(function (id) {
+            lightNodeNowOrLater(id, "#facc15", 0.0, scoresMap);
+          });
+          valid.slice(0, 4).forEach(function (id, idx) {
+            if (resMember && layoutMode === "brain") {
+              addBeam(nodeById[id].pos, resMember.worldAnchor, colorHex || "#ffffff", nowT + idx * 0.06, 0.65);
             }
           });
         },
+
+        fireNodes: function (ids, colorHex, scoresMap) {
+          (ids || []).forEach(function (id) {
+            lightNodeNowOrLater(id, colorHex || "#38bdf8", 0.0, scoresMap);
+          });
+        },
+
         fireEdges: function (edgePairs, colorHex) {
           if (!tractLines || !edgePairs || !edgePairs.length) return;
           var nowT = clock.elapsedTime;
-          var attrStart = tractLines.geometry.attributes.aPulseStart;
-          var attrCol = tractLines.geometry.attributes.aPulseColor;
-          var c = new THREE.Color(colorHex || "#38bdf8");
           var setMap = {};
-          edgePairs.forEach(function (p) { setMap[p[0] + ":" + p[1]] = true; setMap[p[1] + ":" + p[0]] = true; });
-          tractEntries.forEach(function (tr) {
+          edgePairs.forEach(function (p) {
+            setMap[p[0] + ":" + p[1]] = true;
+            setMap[p[1] + ":" + p[0]] = true;
+            lightNodeNowOrLater(p[0], colorHex, 0.05);
+            lightNodeNowOrLater(p[1], colorHex, 0.25);
+          });
+          tractEntries.forEach(function (tr, idx) {
             if (setMap[tr.src + ":" + tr.dst]) {
-              for (var v = tr.startVert; v < tr.startVert + tr.vertCount; v++) {
-                attrStart.setX(v, nowT);
-                attrCol.setXYZ(v, c.r, c.g, c.b);
-              }
+              pulseTract(idx, true, colorHex || "#34d399", nowT, 0.72);
             }
           });
-          attrStart.needsUpdate = true;
-          attrCol.needsUpdate = true;
         },
+
         flyTo: function (node) {
           if (!node) return;
           camState.target.copy(node.pos);
-          camState.dist = 9.5;
+          camState.dist = Math.max(5.5, currentScale * 1.45);
           updateCamera();
         },
         focusRegion: function (regionKey) {
           var r = REGIONS[regionKey];
-          if (!r) { camState.target.set(0, -0.6, 0); camState.dist = DEFAULT_CAM.dist; }
-          else { camState.target.set(r.center[0] * BRAIN_SCALE, r.center[1] * BRAIN_SCALE, r.center[2] * BRAIN_SCALE); camState.dist = 12.5; }
+          if (!r) { camState.target.set(0, -0.4, 0); camState.dist = DEFAULT_CAM.dist; }
+          else {
+            camState.target.set(r.center[0] * currentScale, r.center[1] * currentScale, r.center[2] * currentScale);
+            camState.dist = currentScale * 2.05;
+          }
           updateCamera();
         },
         resetView: function () {
-          camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.6, 0) };
+          camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
           updateCamera();
         },
         resize: function () {

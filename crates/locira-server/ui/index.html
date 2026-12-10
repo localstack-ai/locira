@@ -30,6 +30,7 @@
 
     <div class="glass freeze-pill">
       <span id="firingStatus">Brain Idle</span>
+      <button id="btnClearFocus" class="btn hidden" title="Unfreeze non-matching neurons and resume">Unfreeze</button>
       <button id="btnLayout" class="btn btn-accent" title="Toggle Anatomical Brain Atlas vs. 3D Semantic Space">Brain Atlas</button>
       <button id="btnPauseFire" class="btn hidden" title="Pause/Resume firing playback">Pause</button>
     </div>
@@ -76,6 +77,7 @@
     <div class="set-row"><span>Rotation speed (<span id="valRotateSpeed">0.08</span>)</span>
       <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
     <div class="set-row"><span>Show 3D Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
+    <div class="set-row"><span>Show Research Team</span><input id="setShowTeam" type="checkbox" checked /></div>
     <div class="set-row"><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
     <div class="set-row"><span>Show Translucent Cortex</span><input id="setShowCortex" type="checkbox" checked /></div>
 
