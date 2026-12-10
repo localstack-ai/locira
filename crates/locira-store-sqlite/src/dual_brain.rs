@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::Utc;
 use locira_core::config::LociraConfig;
-use locira_core::mastery::{evaluate_mastery_stage, update_trust};
+use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
 use locira_core::region::assign_brain_region;
 use locira_core::scrubber::scrub_secrets;
 use locira_core::traits::StorageBackend;
@@ -1106,6 +1106,13 @@ impl DualBrainStore {
     }
 
     pub fn run_sleep_consolidation(&self) -> Result<SleepReport> {
+        let (rep, _, _) = self.run_sleep_consolidation_with_trace()?;
+        Ok(rep)
+    }
+
+    pub fn run_sleep_consolidation_with_trace(
+        &self,
+    ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
         let cfg = self.config.read().clone();
         let now = Utc::now().timestamp();
         let mut report = SleepReport {
@@ -1117,6 +1124,8 @@ impl DualBrainStore {
             items_pruned: 0,
             proposed_weights: None,
         };
+        let mut replay_nodes: Vec<i64> = Vec::new();
+        let mut replay_edges: Vec<(i64, i64)> = Vec::new();
 
         let targets: Vec<StoreTarget> = if self.project_db.is_some() {
             vec![StoreTarget::Project, StoreTarget::Permanent]
@@ -1127,32 +1136,45 @@ impl DualBrainStore {
         for target in targets {
             let db = self.target_db(target)?;
 
-            // 1. Auto-link & near-dup check on vector items
-            let vecs: Vec<(i64, Vec<i8>)> = db.read(|conn| {
+            // 1. Near-duplicate detection + Auto-linking on vector items
+            let vecs: Vec<(i64, Vec<i8>, f64, i64)> = db.read(|conn| {
                 let mut stmt = conn.prepare(
-                    "SELECT v.item_id, v.embedding FROM vec_text v
+                    "SELECT v.item_id, v.embedding, i.trust_score, i.created_at
+                     FROM vec_text v
                      JOIN items i ON i.id = v.item_id
                      WHERE i.deleted_at IS NULL AND i.quarantined = 0
+                     ORDER BY i.pinned DESC, i.last_accessed DESC
                      LIMIT 500",
                 )?;
                 let rows = stmt.query_map([], |r| {
                     let id: i64 = r.get(0)?;
                     let blob: Vec<u8> = r.get(1)?;
-                    Ok((id, bytes_to_i8_vec(&blob)))
+                    let trust: f64 = r.get(2)?;
+                    let created: i64 = r.get(3)?;
+                    Ok((id, bytes_to_i8_vec(&blob), trust, created))
                 })?;
                 Ok(rows.filter_map(|r| r.ok()).collect())
             })?;
 
+            for &(id, _, _, _) in vecs.iter().take(40) {
+                replay_nodes.push(id);
+            }
+
             let mut new_edges = Vec::new();
+            let mut dup_losers: HashSet<i64> = HashSet::new();
             for i in 0..vecs.len() {
                 for j in (i + 1)..vecs.len() {
                     let sim = cosine_i8(&vecs[i].1, &vecs[j].1) as f64;
-                    if sim >= cfg.media.link_threshold {
+                    if sim >= cfg.media.near_dup {
+                        let loser = if vecs[i].2 >= vecs[j].2 { vecs[j].0 } else { vecs[i].0 };
+                        dup_losers.insert(loser);
+                        new_edges.push((vecs[i].0, vecs[j].0, sim));
+                    } else if sim >= cfg.media.link_threshold {
                         new_edges.push((vecs[i].0, vecs[j].0, sim));
                     }
                 }
             }
-            if !new_edges.is_empty() {
+            if !new_edges.is_empty() || !dup_losers.is_empty() {
                 db.write(|conn| {
                     let tx = conn.transaction()?;
                     for (a, b, sim) in &new_edges {
@@ -1162,6 +1184,50 @@ impl DualBrainStore {
                             params![a, b, sim, now],
                         )?;
                         report.links_created += inserted;
+                        if replay_edges.len() < 48 {
+                            replay_edges.push((*a, *b));
+                        }
+                    }
+                    for loser_id in &dup_losers {
+                        let changed = tx.execute(
+                            "UPDATE items SET decay_score = MAX(decay_score, 0.55), tier = 'decaying', updated_at = ?1
+                             WHERE id = ?2 AND pinned = 0 AND tier != 'decaying'",
+                            params![now, loser_id],
+                        )?;
+                        report.duplicates_merged += changed;
+                    }
+                    tx.commit()?;
+                    Ok(())
+                })?;
+            }
+
+            // 1b. Refresh cognitive salience across active items
+            let active_rows: Vec<(i64, i64, i64, bool, bool, Option<i64>)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, access_count, last_accessed, pinned, ephemeral, event_time
+                     FROM items WHERE deleted_at IS NULL LIMIT 1000",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get::<_, i64>(3)? != 0,
+                        r.get::<_, i64>(4)? != 0,
+                        r.get(5)?,
+                    ))
+                })?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
+            })?;
+            if !active_rows.is_empty() {
+                db.write(|conn| {
+                    let tx = conn.transaction()?;
+                    for (id, acc, la, pin, eph, ev) in &active_rows {
+                        let sal = compute_salience(*acc, *la, now, *pin, *eph, *ev);
+                        tx.execute(
+                            "UPDATE items SET salience_score = ?1 WHERE id = ?2",
+                            params![sal, id],
+                        )?;
                     }
                     tx.commit()?;
                     Ok(())
@@ -1242,7 +1308,7 @@ impl DualBrainStore {
             }
         }
 
-        Ok(report)
+        Ok((report, replay_nodes, replay_edges))
     }
 
     fn promote_project_lesson_to_permanent(&self, proj_item_id: i64) -> Result<()> {

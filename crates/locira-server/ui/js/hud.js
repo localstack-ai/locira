@@ -364,10 +364,42 @@
     });
 
     $("btnRunSleep").onclick = function () {
-      if (!state.data || !state.data.baseUrl) return;
+      var btn = $("btnRunSleep");
+      var sleepBox = $("sleepStatus");
+      if (!state.data || !state.data.baseUrl) {
+        if (sleepBox) sleepBox.textContent = "Demo mode — start live Locira server to run sleep.";
+        $("storeSetStatus").textContent = "Demo mode";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Consolidating…";
+      $("firingStatus").textContent = "Sleep Consolidation…";
+      if (sleepBox) sleepBox.textContent = "Running sleep consolidation across memories…";
       $("storeSetStatus").textContent = "Running sleep consolidation…";
+
       FG.api.runSleep(state.data.baseUrl).then(function (r) {
-        $("storeSetStatus").textContent = r ? ("Consolidated · graduated: " + (r.lessons_graduated || 0)) : "Sleep failed";
+        btn.disabled = false;
+        btn.textContent = "Run Sleep Consolidation Now";
+        if (!r) {
+          if (sleepBox) sleepBox.textContent = "Sleep failed — check terminal logs.";
+          $("storeSetStatus").textContent = "Sleep failed";
+          $("firingStatus").textContent = "Brain Idle";
+          return;
+        }
+        var summary = "Done: +" + (r.links_created || 0) + " links · " +
+          (r.duplicates_merged || 0) + " dupes · " +
+          (r.lessons_graduated || 0) + " graduated · " +
+          (r.items_pruned || 0) + " pruned";
+        if (sleepBox) sleepBox.textContent = summary;
+        $("storeSetStatus").textContent = summary;
+        $("firingStatus").textContent = "Sleep Complete";
+
+        // Flash active neurons immediately in 3D so consolidation feels alive even without WS latency
+        var allIds = (state.data.items || []).slice(0, 40).map(function (it) { return it.id; });
+        var edgePairs = (state.data.edges || []).slice(0, 32).map(function (e) { return [e.src, e.dst]; });
+        if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
+        if (edgePairs.length) state.brain.fireEdges(edgePairs, "#38bdf8");
+
         loadBrain(state.filters.priv);
       });
     };

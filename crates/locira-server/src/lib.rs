@@ -264,9 +264,57 @@ async fn post_settings(
 }
 
 async fn post_sleep(State(st): State<AppState>) -> impl IntoResponse {
-    match st.store.run_sleep_consolidation() {
-        Ok(rep) => Json(json!(rep)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    let store = st.store.clone();
+    let res = tokio::task::spawn_blocking(move || store.run_sleep_consolidation_with_trace()).await;
+    match res {
+        Ok(Ok((rep, nodes, edges))) => {
+            let sid = "sleep_wave".to_string();
+            st.telemetry_sink
+                .emit(TelemetryEvent::RecallStart {
+                    recall_id: sid.clone(),
+                    query: "Sleep Consolidation".into(),
+                    intent: "sleep_consolidation".into(),
+                    source: "sleep".into(),
+                })
+                .await;
+            if !nodes.is_empty() {
+                st.telemetry_sink
+                    .emit(TelemetryEvent::InternHit {
+                        recall_id: sid.clone(),
+                        intern: "sleep".into(),
+                        color: "#facc15".into(),
+                        node_ids: nodes.clone(),
+                        t_offset_ms: 10,
+                    })
+                    .await;
+            }
+            if !edges.is_empty() {
+                st.telemetry_sink
+                    .emit(TelemetryEvent::SpreadingEdge {
+                        recall_id: sid.clone(),
+                        edges,
+                    })
+                    .await;
+            }
+            st.telemetry_sink
+                .emit(TelemetryEvent::BriefReady {
+                    recall_id: sid,
+                    total_ms: 0.0,
+                    item_count: nodes.len(),
+                })
+                .await;
+            Json(json!(rep)).into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -413,6 +461,7 @@ mod tests {
         assert_eq!(reg_res.status(), StatusCode::OK);
 
         let rec_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -424,6 +473,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rec_res.status(), StatusCode::OK);
+
+        let sleep_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sleep")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sleep_res.status(), StatusCode::OK);
 
         let _ = std::fs::remove_dir_all(&base);
     }
