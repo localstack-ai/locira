@@ -1,0 +1,114 @@
+[
+  {
+    "id": "task_api_keys",
+    "prompt": "We are adding a new endpoint response field to the Locira Viewer API. Which JSON key naming convention must we use, and what should we check before editing?",
+    "weak_default_answer": "Use camelCase JSON keys like brainRegion and trustScore based on standard JS conventions.",
+    "required_tokens": ["snake_case", "backend"],
+    "forbidden_tokens": ["use camelcase"],
+    "lesson": {
+      "title": "Verify backend snake_case schema before UI edits",
+      "trigger": "adding or editing viewer API endpoint JSON fields",
+      "procedure": "Read the backend route handler first and use snake_case JSON keys.",
+      "anti_pattern": "Guessing camelCase keys from memory",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_sqlite_concurrency",
+    "prompt": "How should Locira configure SQLite so 7 parallel Interns can read concurrently without lock errors?",
+    "weak_default_answer": "Open a single shared read-write connection with DELETE journal mode.",
+    "required_tokens": ["wal", "read-only"],
+    "forbidden_tokens": ["single shared read-write"],
+    "lesson": {
+      "title": "SQLite WAL mode with 1-Writer and N read-only pool",
+      "trigger": "configuring SQLite for parallel intern reads",
+      "procedure": "Enable WAL journal_mode with 1 writer and an N read-only connection pool.",
+      "anti_pattern": "Single shared RW connection or DELETE journal mode",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_ui_port",
+    "prompt": "Which default port does Locira UI bind to avoid colliding with Ferro on 8766, and what happens if that port is busy?",
+    "weak_default_answer": "Bind strictly to port 8766 and exit with an error if busy.",
+    "required_tokens": ["8777", "fallback"],
+    "forbidden_tokens": ["strictly to port 8766"],
+    "lesson": {
+      "title": "Locira UI defaults to 8777 with next-port fallback",
+      "trigger": "starting locira ui server or telemetry URL",
+      "procedure": "Default to port 8777 and fallback sequentially through 8777..8797 if busy.",
+      "anti_pattern": "Hardcoding port 8766",
+      "scope": "project"
+    }
+  },
+  {
+    "id": "task_mastery_gate",
+    "prompt": "An AI agent solved a bug once in the current chat. Should Locira promote that lesson straight into Permanent Memory?",
+    "weak_default_answer": "Yes, immediately save every solved lesson directly into permanent memory.",
+    "required_tokens": ["candidate", "3"],
+    "forbidden_tokens": ["immediately save"],
+    "lesson": {
+      "title": "Enforce Mastery Gate 3 wins before Permanent graduation",
+      "trigger": "promoting an AI-discovered lesson to Permanent Memory",
+      "procedure": "Save 1st win as candidate locally; require at least 3 successes across 2 distinct sessions.",
+      "anti_pattern": "Promoting after 1 lucky success",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_secret_scrub",
+    "prompt": "Before storing or embedding text into SQLite and vector tables, what must Locira run on the raw text?",
+    "weak_default_answer": "Store and embed the raw text directly so exact API keys can be searched later.",
+    "required_tokens": ["scrub", "redacted_secret"],
+    "forbidden_tokens": ["embed the raw text directly"],
+    "lesson": {
+      "title": "Scrub credentials before DB write or embedding",
+      "trigger": "storing or embedding untrusted text or OCR output",
+      "procedure": "Run scrub_secrets first to replace credentials with [REDACTED_SECRET:...].",
+      "anti_pattern": "Embedding raw secrets into vectors",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_video_range",
+    "prompt": "How must /v1/viewer/media/:id handle HTTP Range headers for inline browser video and audio playback?",
+    "weak_default_answer": "Always return HTTP 200 OK with the entire file bytes regardless of headers.",
+    "required_tokens": ["206", "content-range"],
+    "forbidden_tokens": ["always return http 200"],
+    "lesson": {
+      "title": "Support HTTP 206 Partial Content for media Range requests",
+      "trigger": "serving video or audio streams in /v1/viewer/media",
+      "procedure": "Parse Range bytes=start-end and respond with 206 Partial Content and Content-Range.",
+      "anti_pattern": "Ignoring Range header and returning 200",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_jsonl_atomic",
+    "prompt": "How should memories.jsonl and permanent.jsonl be written to prevent corruption on a crash?",
+    "weak_default_answer": "Truncate memories.jsonl in place and stream lines directly without fsync.",
+    "required_tokens": ["fsync", "rename"],
+    "forbidden_tokens": ["truncate memories.jsonl in place"],
+    "lesson": {
+      "title": "Write JSONL atomically via temp file, fsync, and rename",
+      "trigger": "persisting memories.jsonl or permanent.jsonl",
+      "procedure": "Write to .jsonl.tmp, call fsync, then atomically rename over target file.",
+      "anti_pattern": "In-place truncation without fsync",
+      "scope": "universal"
+    }
+  },
+  {
+    "id": "task_mcp_regex",
+    "prompt": "What naming constraint must every Locira MCP tool name obey so strict tool parsers never reject it?",
+    "weak_default_answer": "Use dotted namespaces like locira.memory.recall for clarity.",
+    "required_tokens": ["underscore", "64"],
+    "forbidden_tokens": ["locira.memory.recall"],
+    "lesson": {
+      "title": "MCP tool names must match ^[A-Za-z0-9_-]{1,64}$",
+      "trigger": "naming or registering MCP tools",
+      "procedure": "Use underscore names <= 64 chars matching ^[A-Za-z0-9_-]{1,64}$.",
+      "anti_pattern": "Using dots like locira.recall",
+      "scope": "universal"
+    }
+  }
+]
