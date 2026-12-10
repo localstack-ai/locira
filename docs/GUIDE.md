@@ -1,0 +1,168 @@
+# Locira Operator & Architecture Guide
+
+Welcome to the complete handbook for **Locira** — a local-first, CPU-native cognitive multimodal memory system designed to learn from experience and make small or weak AI models dramatically smarter over time.
+
+---
+
+## Table of Contents
+1. [Two-Tier Brain Topology](#1-two-tier-brain-topology)
+2. [Anatomical Brain Region Map](#2-anatomical-brain-region-map)
+3. [The Mastery Gate & Trust Dynamics](#3-the-mastery-gate--trust-dynamics)
+4. [Lead Researcher & 7 Parallel Specialist Interns](#4-lead-researcher--7-parallel-specialist-interns)
+5. [All-Media Local CPU Ingestion](#5-all-media-local-cpu-ingestion)
+6. [3D Living Brain Visualizer & Live Firing](#6-3d-living-brain-visualizer--live-firing)
+7. [Universal MCP & CLI Reference](#7-universal-mcp--cli-reference)
+8. [Switchyard Small-Model Evaluation (Harness + Model)](#8-switchyard-small-model-evaluation-harness--model)
+9. [Hosted API & Scaling Boundaries](#9-hosted-api--scaling-boundaries)
+
+---
+
+## 1. Two-Tier Brain Topology
+
+Locira separates **authored, git-friendly plain-text memory** from **derived SQLite indexes**, split across two cooperative brains:
+
+### Always-On Permanent Brain (`~/.locira/permanent/`)
+Loaded on **every** recall across every project (or outside any project):
+- `permanent.jsonl` — Human-readable log of universal rules, preferences, graduated playbooks, and project references.
+- `brain.db` — SQLite WAL DB (`FTS5` + `int8` vectors + 1-bit shortlist + associative graph + `projects` registry).
+- `assets/` & `thumbs/` — Permanent user media and cached thumbnails.
+
+*(Override location via `LOCIRA_HOME=/path/to/home` for isolated testing or multiple profiles.)*
+
+### Per-Project Brain (`<project>/.locira/`)
+Lives directly inside each project directory so it travels with the folder:
+- `config.toml` — Git-tracked per-project Intern weights, Mastery Gate thresholds, and retention rules.
+- `memories.jsonl` — Git-tracked decisions, episodes, candidate lessons, and pins.
+- `memory.db` — Gitignored derived SQLite WAL DB.
+- `thumbs/` — Gitignored thumbnail cache.
+
+Locira **never** crawls or AST-parses your raw source codebase. Instead, memories that explicitly reference files attach lightweight `file_anchors` (`file_path` + `sha256`) so Locira flags `anchor_changed` if a cited file changes later.
+
+---
+
+## 2. Anatomical Brain Region Map
+
+Every memory is deterministically mapped into its real neuroanatomical region in priority order:
+
+| Region ID | Anatomical Lobe | What Lives Here |
+| :--- | :--- | :--- |
+| **`amygdala`** | **Amygdala** (inner temporal) | Failure-first warnings, high-salience alerts, and quarantined/low-trust memories (`trust < 0.50`). |
+| **`occipital`** | **Occipital Lobe** (posterior) | Visual Cortex: images, screenshots, architecture diagrams, and video keyframes (`vec_visual`). |
+| **`temporal`** | **Temporal Lobe** (lateral) | Auditory & Language Cortex: audio/voice memos, transcripts, and ingested documents. |
+| **`basal_ganglia`** | **Basal Ganglia & Cerebellum** (lower rear) | **Graduated Procedural Playbooks & Skills (`3/3+` proven how-to procedures)** — learned muscle memory. |
+| **`pfc`** | **Prefrontal Cortex** (anterior) | Executive control: pinned permanent rules, user preferences, active goals, and finite-time **Comets** (deadlines). |
+| **`neocortex`** | **Neocortex** (outer dome) | Always-on Permanent semantic facts, architectural principles, and **Cross-Project Reference portals (`project_ref`)**. |
+| **`hippocampus`** | **Hippocampus** (deep core) | Active project episodes, working notes, and **`candidate` (`1/3`) / `probationary` (`2/3`)** lessons waiting to prove themselves. |
+
+---
+
+## 3. The Mastery Gate & Trust Dynamics
+
+AI-discovered lessons and *how-to* procedures must prove themselves repeatedly before entering Permanent Memory:
+
+1. **`candidate` (`success_count == 1`):** Saved locally in `<project>/.locira/`. Never enters Permanent Memory.
+2. **`probationary` (`success_count == 2`):** Surfaced on matching tasks (`[probationary 2/3]`) so the agent can verify it again.
+3. **`graduated` (`success_count >= 3` AND `distinct_sessions >= 2` AND `trust_score >= 0.75` AND `fail_ratio <= 0.20`):**
+   - Atomically promoted into `~/.locira/permanent/brain.db` + `permanent.jsonl` (when `scope = "universal"`).
+   - Migrates from `'hippocampus'` into `'basal_ganglia'` (playbooks/skills) or `'neocortex'` (rules/facts).
+4. **`demoted` / `quarantined`:** Failures lower `trust_score` (`trust - 0.28 * trust`). Dropping below `0.35` automatically quarantines the memory (`brain_region = 'amygdala'`) and suppresses it from default recall.
+
+Direct human commands (`locira remember --permanent`) bypass the Mastery Gate and enter Permanent Memory immediately.
+
+---
+
+## 4. Lead Researcher & 7 Parallel Specialist Interns
+
+When a query arrives, the **Intent Router** (`< 1 ms`) classifies intent (`how_to_procedure`, `why_history`, `visual_media`, `cross_project`, `exact_fact`, `broad_recall`) and fans out **7 Specialist Interns** concurrently across a read-only SQLite pool:
+
+1. **Permanent Brain Intern (`permanent`):** Queries `~/.locira/permanent/brain.db` for graduated playbooks, rules, and `projects` references.
+2. **Visual Intern (`visual`):** Searches `vec_visual` (512-dim `int8`) + OCR/transcript text.
+3. **Archivist Intern (`archivist`):** Searches `items_fts` (`BM25` weighted across title, content, summary, OCR, transcript).
+4. **Associator Intern (`associator`):** Searches `vec_text` (`384`-dim `int8`, with automatic `bit[384]` 1-bit POPCNT shortlist above 50k items).
+5. **Connector Intern (`connector`):** Walks 1–2 hops across the associative `edges` graph (`fixes`, `caused_by`, `depicts`, `supports`, `references_project`).
+6. **Historian Intern (`historian`):** Scores recent episodes, approaching Comets, and active candidate/probationary lessons.
+7. **Auditor Intern (`auditor`):** Surfaces warnings/rules linked to candidates, filters out quarantined items, and validates `file_anchors`.
+
+The **Lead Researcher** fuses results using weighted RRF + **Spreading-Activation Convergence** (multi-intern agreement boost), runs an optional **Round-2 Cross-Project Summoner** (`<= 2` referenced projects, `40 ms` cap), reranks the top `28` candidates, applies **Session Delta** deduplication, and returns a token-budgeted **Research Brief**.
+
+---
+
+## 5. All-Media Local CPU Ingestion
+
+```bash
+locira ingest ./diagram.png --topic architecture/diagrams
+locira ingest ./meeting.wav --topic meetings/q4
+locira ingest ./design-doc.md --permanent
+```
+
+- **Images (`png/jpg/webp/gif`):** Decoded locally on CPU → 256×256 thumbnail in `thumbs/`, 64-bit `dHash` (`phash`), 512-dim `vec_visual`, placed in **Occipital Lobe**.
+- **Documents (`md/txt/html/json/toml`):** Secret-scrubbed and chunked cleanly on section/line boundaries, placed in **Temporal Lobe**.
+- **Audio & Video (`wav/mp3/m4a/ogg/flac/mp4/mov/webm/mkv`):** Instant metadata/SHA-256 registration in **Temporal** / **Occipital** lobes.
+
+All text passes through Locira's **Secret Scrubber** (AWS keys, GitHub tokens, API tokens, JWTs, PEM private keys, `KEY=VALUE` secrets, and Shannon-entropy `H >= 4.5` strings) before storage or embedding.
+
+---
+
+## 6. 3D Living Brain Visualizer & Live Firing
+
+Start the embedded WebGL2 + WebXR (Meta Quest VR) visualizer in any project:
+
+```bash
+locira ui --port 8777
+```
+
+Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..8797` if the port is busy).
+
+- **Anatomical 3D Brain:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes.
+- **Live Cross-Process Synaptic Firing:** Running `locira recall` or external `locira mcp` tools sends fire-and-forget telemetry to `http://127.0.0.1:8777/v1/telemetry/event`, broadcasting over `WS /v1/recall/stream` so you watch the 7 Interns fire pulses along white-matter tracts in real time.
+- **Live Tuner (`⚙ Tuner`):** Adjust all 7 Intern weights, `alpha_conv`, Mastery Gate thresholds (`min_successes`, `min_distinct_sessions`, `min_trust`, `quarantine_threshold`), trigger `Sleep Consolidation`, or switch between **Brain Atlas** and **Semantic 3D**.
+
+---
+
+## 7. Universal MCP & CLI Reference
+
+### Connecting via MCP (`locira mcp`)
+Locira exposes 10 tools (`^[A-Za-z0-9_-]{1,64}$`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
+- `locira_recall` — Query Permanent + Project brains and return a Research Brief.
+- `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`).
+- `locira_record_lesson` — Save a procedural lesson (`candidate` 1/3).
+- `locira_report_outcome` — Report `success` / `failure` / `partial` to advance Mastery Gate or quarantine.
+- `locira_supersede` — Replace an outdated memory while preserving bi-temporal history.
+- `locira_link` — Add an associative edge between two memories.
+- `locira_quarantine` — Quarantine or restore a memory.
+- `locira_register_project` — Register a project summary in Permanent Brain.
+- `locira_explain` — Return full Intern traces and score breakdowns.
+- `locira_pack_export` — Export memories & graduated playbooks to `.ctxpack`.
+
+---
+
+## 8. Switchyard Small-Model Evaluation (Harness + Model)
+
+Should you test **just the model** or **a harness + model** on Switchyard?
+
+**Always run Harness + Model (`tests/switchyard_eval.py`).** Testing a small LLM standalone only measures its frozen base weights. Testing **Harness + Model** measures the actual closed-loop system:
+1. **Baseline (Model Alone):** Small model answers trap tasks with zero memory.
+2. **Trials 1 → 4 (Model + Locira):** On mistakes, Locira saves `candidate` lessons; on subsequent trials, Locira recalls relevant briefs before the model answers and records outcomes (`1/3 → 2/3 → 3/3`), graduating proven procedures to **Basal Ganglia / Permanent Brain**.
+
+```bash
+# 1. Verify harness locally (zero network)
+python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
+
+# 2. Run against a small model on Switchyard (OpenAI-compatible /v1/chat/completions)
+python3 tests/switchyard_eval.py \
+  --mode live \
+  --api-base http://<switchyard-host>:<port>/v1 \
+  --model qwen2.5:3b \
+  --bin ./target/release/locira
+```
+
+Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D Living Brain fire and graduate lessons during the benchmark!
+
+---
+
+## 9. Hosted API & Scaling Boundaries
+
+`locira-core` isolates storage, inference, and tenant auth behind three traits in [traits.rs](file:///home/ai/Projects/Context%20engine/crates/locira-core/src/traits.rs):
+- `StorageBackend` (`DualBrainStore` locally → `PostgresPgvectorBackend` / `LibSqlMultiTenantBackend` in hosted SaaS)
+- `InferenceProvider` (`CpuInferenceProvider` locally → `RemoteGpuProvider` / `HybridCloudBoostProvider`)
+- `AuthTenantPolicy` (`LocalSingleUserPolicy` locally → `ApiKeyOAuthTenantPolicy` for multi-tenant RBAC)

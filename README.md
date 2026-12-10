@@ -1,34 +1,140 @@
 # Locira
 
-**Local-first, CPU-native Rust cognitive multimodal memory system** built around a **Two-Tier Brain Topology** (always-on Permanent Brain + per-project `.locira/` Brain), **Lead Researcher + 7 Parallel Specialist Interns**, a **Mastery Gate** for proven-repeated-success procedural learning, and a **60/90 FPS 3D Living Brain Visualizer & Live Tuning GUI** (WebGL2 + WebXR).
+**A local-first, CPU-native Rust cognitive multimodal memory engine that learns like a human and makes small models smarter over time.**
 
-See [SPEC.md](./SPEC.md) for the complete `v3.0-detailed` architecture and API specification.
+Locira replaces raw codebase crawling with a **Two-Tier Brain Topology**: an always-on **Permanent Brain (`~/.locira/permanent/`)** holding universal skills, rules, and cross-project references, paired with a self-contained **Per-Project Brain (`<project>/.locira/`)** inside every project folder. Recall executes via a **Lead Researcher + 7 Parallel Specialist Interns**, enforces a **Mastery Gate** so AI-learned procedures only become permanent after repeated proven success, and renders live inside an embedded **3D Living Brain Atlas & Tuning GUI** (WebGL2 + Meta Quest WebXR VR).
 
-## Core Concepts
+---
 
-- **Two-Tier Brain:**
-  - **Permanent Brain (`~/.locira/permanent/`):** Always active across projects; holds graduated universal skills/playbooks, rules, preferences, and a cross-project registry.
-  - **Per-Project Brain (`<project>/.locira/`):** Travels inside each project folder (`memories.jsonl`, `config.toml`, `memory.db`, `thumbs/`).
-- **Mastery Gate:** AI-discovered lessons start as `candidate` (1 win) -> `probationary` (2 wins) -> `graduated` into Permanent Memory only after passing `>= 3` successes across `>= 2` distinct sessions.
-- **7 Parallel Specialist Interns:** `permanent`, `visual`, `archivist` (FTS5 BM25), `associator` (`vec_text` INT8 / 1-bit shortlist), `connector` (associative graph), `historian`, and `auditor`.
-- **3D Living Brain Atlas:** Anatomical visualization across `pfc`, `hippocampus`, `neocortex`, `basal_ganglia`, `occipital`, `temporal`, and `amygdala`, with live synaptic firing over `WS /v1/recall/stream` and cross-process telemetry.
+## Why Locira?
+
+- **Two-Tier Brain (`~/.locira/permanent/` + `<project>/.locira/`):** Every project carries its own git-friendly memory (`memories.jsonl` + `config.toml` + gitignored `memory.db`), while Permanent Memory travels everywhere with universal playbooks and cross-project references.
+- **Mastery Gate ("More Than a Couple Times" Learning):** AI-discovered lessons start as `candidate` (`1/3`) -> `probationary` (`2/3`) -> **`graduated`** into Permanent Memory only after `>= 3` successes across `>= 2` distinct sessions (`trust_score >= 0.75`). Bad advice loses trust and auto-quarantines to the **Amygdala**.
+- **7 Parallel CPU Specialist Interns:** `permanent`, `visual`, `archivist` (`FTS5` BM25), `associator` (`int8` + 1-bit binary shortlist), `connector` (graph walk), `historian` (timeline & deadlines), and `auditor` (trust, warnings, `file_anchors`).
+- **3D Living Brain Visualizer & Tuner:** Embedded zero-build Three.js WebGL2 + WebXR VR anatomical brain with Fresnel sulci/gyri shaders, GLSL white-matter synaptic firing pulses, live cross-process telemetry, and real-time Intern/Mastery sliders.
+- **All-Media Local CPU Pipeline:** Images (`MobileCLIP`/visual projection + `64-bit dHash` + thumbnails), documents (secret-scrubbed chunking), audio, and video metadata.
+- **Universal Interfaces:** Single Rust binary (`locira`) providing CLI (`--json`), stdio + HTTP MCP server (10 tools), and HTTP/WebSocket API.
+
+---
+
+## Measured Host CPU Performance (`locira bench --items 1000`)
+
+Measured on host CPU with the release binary (`target/release/locira`):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **1,000-Item Ingest + Index** | `1050.44 ms` (~1.05 ms/item) |
+| **7-Intern Recall Latency (p50)** | **`1.24 ms`** |
+| **7-Intern Recall Latency (p95)** | **`1.72 ms`** |
+| **Mastery Gate 3-Win Promotion** | Verified (`candidate` -> `probationary` -> `graduated` in `basal_ganglia`) |
+| **Session Delta Savings** | `1080` tokens saved (`14` unchanged items omitted) |
+
+---
+
+## Recall Architecture & Brain Atlas
+
+```mermaid
+flowchart LR
+    Q["Task / Query"] --> IR["Intent Router (<1ms)"]
+    IR --> FAN{"7 Parallel CPU Interns"}
+    FAN --> P["Permanent Brain (brain.db)"]
+    FAN --> V["Visual (Occipital)"]
+    FAN --> A["Archivist (FTS5 BM25)"]
+    FAN --> S["Associator (int8 / 1-bit Vec)"]
+    FAN --> C["Connector (Graph Hops)"]
+    FAN --> H["Historian (Episodes & Comets)"]
+    FAN --> U["Auditor (Trust & Warnings)"]
+    P & V & A & S & C & H & U --> LR["Lead Researcher: RRF + Convergence + Rerank + Delta Pack"]
+    LR --> B["Research Brief + Live 3D Synaptic Firing"]
+```
+
+| Brain Region | Anatomical Spot | What Lives There |
+| :--- | :--- | :--- |
+| **`pfc`** | Prefrontal Cortex (front) | Pinned rules, preferences, active goals, deadlines (**Comets**) |
+| **`hippocampus`** | Hippocampus (deep core) | Active project memory, `candidate` (`1/3`) & `probationary` (`2/3`) lessons |
+| **`neocortex`** | Neocortex (outer dome) | Always-on Permanent semantic facts & cross-project reference portals |
+| **`basal_ganglia`** | Basal Ganglia & Cerebellum | **Graduated `3/3+` procedural playbooks & skills** |
+| **`occipital`** | Occipital Lobe (back) | Visual Cortex: images, diagrams, screenshots, keyframes |
+| **`temporal`** | Temporal Lobe (sides) | Auditory & Language Cortex: audio, transcripts, documents |
+| **`amygdala`** | Amygdala (inner) | Failure-first warnings, Trust & Quarantine alarms |
+
+---
 
 ## Quick Start
 
+### 1. Build
 ```bash
 cargo build --release --bin locira
-./target/release/locira init --name my-project --summary "My workspace"
-./target/release/locira remember --kind decision --title "API format" --content "Use snake_case JSON"
-./target/release/locira recall "API JSON format" --json
-./target/release/locira ui --open
+cargo test --workspace
 ```
 
-## Workspace Crates
+### 2. Initialize & Use in Any Project
+```bash
+# Inside your project directory
+locira init --name my-project --summary "Core workspace"
 
-- `locira-core` — Domain types, deterministic brain region mapping, Mastery Gate math, Intent Router, Lead Researcher, 7-Intern coordinator, secret scrubber, vector quantization, traits.
-- `locira-store-sqlite` — WAL SQLite + 1-Writer/N-RO pool + FTS5 + INT8/1-bit vectors + bidirectional JSONL sync + Sleep Consolidation + `.ctxpack`.
-- `locira-infer-onnx` — Local CPU inference provider & model manifest manager.
-- `locira-media` — Two-phase non-blocking all-media ingest (images/thumbnails/pHash, documents, audio/video metadata).
-- `locira-server` — `axum` HTTP/WS API, embedded 3D Living Brain UI, telemetry bridge, Streamable HTTP MCP.
-- `locira-mcp` — Stdio MCP server exposing 10 universal memory & Mastery Gate tools.
-- `locira-cli` — Unified `locira` CLI binary & benchmark suite (`locira bench`).
+# Store a decision or rule
+locira remember --kind decision --title "API format" --content "All endpoints use snake_case JSON."
+
+# Record an AI-discovered procedure (starts as candidate 1/3)
+locira lesson add --title "Check routes before UI edits" \
+  --trigger "modifying frontend adapters" \
+  --procedure "Read backend route JSON keys first, then patch UI." \
+  --scope universal --session sess_1
+
+# Advance Mastery Gate across sessions (graduates at 3/3 into Permanent Basal Ganglia)
+locira lesson outcome 2 --success --session sess_2
+locira lesson outcome 2 --success --session sess_3
+
+# Recall across Permanent + Project brains
+locira recall "modifying frontend adapters" --json
+
+# Launch the 3D Living Brain Visualizer & Live Tuner (http://127.0.0.1:8777)
+locira ui
+```
+
+### 3. Connect to AI Coding Agents (MCP)
+Add Locira to Claude Code, Cursor, Windsurf, or Antigravity via stdio MCP:
+
+```json
+{
+  "mcpServers": {
+    "locira": {
+      "command": "/home/ai/Projects/Context engine/target/release/locira",
+      "args": ["mcp", "--transport", "stdio"]
+    }
+  }
+}
+```
+
+### 4. Evaluate Small Models on Switchyard
+Test whether Locira makes a small model (e.g., `qwen2.5:3b`, `llama3.2:3b`) improve over trials `1 -> 4` using the built-in Switchyard evaluation harness:
+
+```bash
+# Local zero-network harness verification
+python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
+
+# Live small model on Switchyard / Ollama / vLLM
+python3 tests/switchyard_eval.py --mode live \
+  --api-base http://127.0.0.1:11434/v1 \
+  --model qwen2.5:3b \
+  --bin ./target/release/locira \
+  --ui-url http://127.0.0.1:8777
+```
+
+---
+
+## Documentation & Workspace Crates
+
+- **[Operator & Architecture Guide](./docs/GUIDE.md)** — Complete walkthrough of Dual-Brain storage, Mastery Gate math, 3D Brain controls, MCP tools, and Switchyard evaluation.
+- **[Engineering Specification (`SPEC.md`)](./SPEC.md)** — Full `v3.0-detailed` schema, CPU concurrency budgets, GLSL shaders, and Hosted API traits.
+
+| Crate | Purpose |
+| :--- | :--- |
+| `locira-core` | Domain types, `brain_region` mapping, Mastery Gate, `IntentRouter`, `LeadResearcher`, secret scrubber, vector math |
+| `locira-store-sqlite` | WAL SQLite (1-Writer / N-RO pool), `FTS5`, `int8` + 1-bit POPCNT vectors, JSONL sync, Sleep Consolidation, `.ctxpack` |
+| `locira-infer-onnx` | Local CPU inference provider & model manifest manager (`~/.locira/models/`) |
+| `locira-media` | Two-phase image thumbnails/`dHash`, audio/video registration, secret-scrubbed document chunking |
+| `locira-server` | `axum` HTTP/WS server, embedded 3D Living Brain WebGL2/WebXR UI, cross-process telemetry bridge, HTTP MCP |
+| `locira-mcp` | Stdio MCP server exposing 10 universal memory & Mastery Gate tools |
+| `locira-cli` | Single native `locira` binary & `locira bench` suite |
