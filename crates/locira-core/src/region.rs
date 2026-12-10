@@ -68,6 +68,226 @@ pub fn assign_brain_region(
     BrainRegion::Hippocampus
 }
 
+/// Content-aware cognitive classifier for untyped memories (e.g., imported facts/episodes)
+/// so Sleep Consolidation sorts memories cleanly into their real anatomical lobes.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_content_kind_and_region(
+    current_kind: ItemKind,
+    modality: Modality,
+    store: StoreTarget,
+    lesson_stage: Option<LessonStage>,
+    quarantined: bool,
+    trust_score: f64,
+    ephemeral: bool,
+    pinned: bool,
+    tier: &str,
+    decay_score: f64,
+    title: &str,
+    content: &str,
+) -> (ItemKind, BrainRegion) {
+    // Preserve strong structural signals first
+    if quarantined
+        || current_kind == ItemKind::Warning
+        || (matches!(current_kind, ItemKind::Lesson | ItemKind::Playbook) && trust_score < 0.50)
+    {
+        return (current_kind, BrainRegion::Amygdala);
+    }
+    if matches!(modality, Modality::Image | Modality::Video)
+        || matches!(current_kind, ItemKind::Image | ItemKind::Video | ItemKind::Keyframe)
+    {
+        return (current_kind, BrainRegion::Occipital);
+    }
+    if matches!(modality, Modality::Audio | Modality::Document)
+        || matches!(current_kind, ItemKind::Audio | ItemKind::Document)
+    {
+        return (current_kind, BrainRegion::Temporal);
+    }
+    if matches!(current_kind, ItemKind::Lesson | ItemKind::Playbook)
+        && lesson_stage == Some(LessonStage::Graduated)
+    {
+        return (current_kind, BrainRegion::BasalGanglia);
+    }
+    if ephemeral || matches!(current_kind, ItemKind::Comet | ItemKind::Rule | ItemKind::Preference) {
+        return (current_kind, BrainRegion::Pfc);
+    }
+
+    // Refine generic Fact/Episode items using deterministic semantic cues
+    if matches!(current_kind, ItemKind::Fact | ItemKind::Episode) {
+        let text = format!("{title} {content}").to_ascii_lowercase();
+
+        if tier == "decaying"
+            || decay_score >= 0.50
+            || has_any_word(
+                &text,
+                &[
+                    "error",
+                    "fail",
+                    "failed",
+                    "failure",
+                    "bug",
+                    "bugs",
+                    "crash",
+                    "warning",
+                    "regression",
+                    "quarantine",
+                    "panic",
+                    "broken",
+                    "issue",
+                ],
+            )
+        {
+            return (ItemKind::Warning, BrainRegion::Amygdala);
+        }
+
+        if has_any_word(
+            &text,
+            &[
+                "image",
+                "images",
+                "photo",
+                "photos",
+                "picture",
+                "pictures",
+                "screenshot",
+                "screenshots",
+                "diagram",
+                "diagrams",
+                "video",
+                "videos",
+                "3d",
+                "webgl",
+                "webgl2",
+                "vr",
+                "shader",
+                "shaders",
+                "render",
+                "camera",
+                "canvas",
+                "visual",
+            ],
+        ) {
+            return (current_kind, BrainRegion::Occipital);
+        }
+
+        if has_any_word(
+            &text,
+            &[
+                "audio",
+                "voice",
+                "whisper",
+                "transcript",
+                "transcripts",
+                "speech",
+                "meeting",
+                "meetings",
+                "document",
+                "documents",
+                "readme",
+                "spec",
+                "guide",
+                "markdown",
+                "pdf",
+                "recording",
+                "recordings",
+            ],
+        ) {
+            return (current_kind, BrainRegion::Temporal);
+        }
+
+        if has_any(&text, &["how to", "step 1", "steps:"])
+            || has_any_word(
+                &text,
+                &[
+                    "playbook",
+                    "playbooks",
+                    "lesson",
+                    "lessons",
+                    "workflow",
+                    "workflows",
+                    "procedure",
+                    "command",
+                    "commands",
+                    "script",
+                    "scripts",
+                    "deploy",
+                    "verify",
+                    "cargo",
+                    "docker",
+                ],
+            )
+        {
+            return (ItemKind::Playbook, BrainRegion::BasalGanglia);
+        }
+
+        if pinned
+            || has_any_word(
+                &text,
+                &[
+                    "prefer",
+                    "preference",
+                    "preferences",
+                    "always",
+                    "never",
+                    "rule",
+                    "rules",
+                    "goal",
+                    "goals",
+                    "plan",
+                    "milestone",
+                    "deadline",
+                    "schedule",
+                    "policy",
+                    "convention",
+                ],
+            )
+        {
+            return (ItemKind::Rule, BrainRegion::Pfc);
+        }
+
+        if current_kind == ItemKind::Episode
+            || has_any_word(
+                &text,
+                &[
+                    "session",
+                    "today",
+                    "yesterday",
+                    "debug",
+                    "wip",
+                    "todo",
+                    "scratch",
+                    "tried",
+                    "tested",
+                    "experiment",
+                ],
+            )
+        {
+            return (ItemKind::Episode, BrainRegion::Hippocampus);
+        }
+    }
+
+    let reg = assign_brain_region(
+        current_kind,
+        modality,
+        store,
+        lesson_stage,
+        quarantined,
+        trust_score,
+        ephemeral,
+        pinned,
+        None,
+    );
+    (current_kind, reg)
+}
+
+fn has_any(text: &str, cues: &[&str]) -> bool {
+    cues.iter().any(|c| text.contains(c))
+}
+
+fn has_any_word(text: &str, words: &[&str]) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|tok| words.contains(&tok))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +392,120 @@ mod tests {
             ),
             BrainRegion::Hippocampus
         );
+    }
+
+    #[test]
+    fn content_classifier_sorts_generic_facts_across_all_lobes() {
+        let (_, r_amyg) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "CORS error on preflight",
+            "Browser failed with 403 error",
+        );
+        assert_eq!(r_amyg, BrainRegion::Amygdala);
+
+        let (_, r_bg) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "Deploy workflow",
+            "How to run the cargo build script cleanly",
+        );
+        assert_eq!(r_bg, BrainRegion::BasalGanglia);
+
+        let (_, r_pfc) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "User preference",
+            "Always prefer dark mode and concise answers",
+        );
+        assert_eq!(r_pfc, BrainRegion::Pfc);
+
+        let (_, r_occ) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "3D Brain Shader",
+            "WebGL shader and VR camera setup",
+        );
+        assert_eq!(r_occ, BrainRegion::Occipital);
+
+        let (_, r_temp) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "Whisper audio pipeline",
+            "Voice memo transcript guide",
+        );
+        assert_eq!(r_temp, BrainRegion::Temporal);
+
+        let (_, r_hipp) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "Session notes",
+            "Debug scratchpad from today experiment",
+        );
+        assert_eq!(r_hipp, BrainRegion::Hippocampus);
+
+        let (_, r_neo) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "hot",
+            0.0,
+            "Hardware specs",
+            "Dual Xeon workstation has 128 GB ECC RAM",
+        );
+        assert_eq!(r_neo, BrainRegion::Neocortex);
     }
 }

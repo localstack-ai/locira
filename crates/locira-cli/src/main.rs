@@ -565,8 +565,10 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
                 println!(
-                    "Sleep complete: links_created={}, graduated={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    "Sleep complete: reclassified={}, links_created={}, dupes={}, graduated={}, anchors_checked={}, anchors_changed={}, pruned={}",
+                    rep.items_reclassified,
                     rep.links_created,
+                    rep.duplicates_merged,
                     rep.lessons_graduated,
                     rep.anchors_checked,
                     rep.anchors_changed,

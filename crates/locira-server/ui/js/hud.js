@@ -386,21 +386,31 @@
           $("firingStatus").textContent = "Brain Idle";
           return;
         }
-        var summary = "Done: +" + (r.links_created || 0) + " links · " +
+        var summary = "Done: " + (r.items_reclassified || 0) + " sorted into lobes · +" +
+          (r.links_created || 0) + " links · " +
           (r.duplicates_merged || 0) + " dupes · " +
           (r.lessons_graduated || 0) + " graduated · " +
           (r.items_pruned || 0) + " pruned";
         if (sleepBox) sleepBox.textContent = summary;
         $("storeSetStatus").textContent = summary;
-        $("firingStatus").textContent = "Sleep Complete";
+        $("firingStatus").textContent = "Sleep Replay…";
 
-        // Flash active neurons immediately in 3D so consolidation feels alive even without WS latency
-        var allIds = (state.data.items || []).slice(0, 40).map(function (it) { return it.id; });
-        var edgePairs = (state.data.edges || []).slice(0, 32).map(function (e) { return [e.src, e.dst]; });
-        if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
-        if (edgePairs.length) state.brain.fireEdges(edgePairs, "#38bdf8");
-
-        loadBrain(state.filters.priv);
+        // Reload brain FIRST so neurons move into their new lobes, THEN run the 3D flash wave!
+        loadBrain(state.filters.priv).then(function () {
+          var items = (state.data && state.data.items) || [];
+          var edges = (state.data && state.data.edges) || [];
+          var allIds = items.slice(0, 60).map(function (it) { return it.id; });
+          var edgePairs = edges.slice(0, 48).map(function (e) { return [e.src, e.dst]; });
+          if (allIds.length) state.brain.fireNodes(allIds.slice(0, 20), "#a855f7");
+          setTimeout(function () {
+            if (allIds.length > 20) state.brain.fireNodes(allIds.slice(20, 45), "#38bdf8");
+            if (edgePairs.length) state.brain.fireEdges(edgePairs, "#facc15");
+          }, 350);
+          setTimeout(function () {
+            if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
+            $("firingStatus").textContent = "Sleep Complete";
+          }, 950);
+        });
       });
     };
 

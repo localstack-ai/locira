@@ -923,6 +923,7 @@ pub struct SleepReport {
     pub duplicates_merged: usize,
     pub links_created: usize,
     pub lessons_graduated: usize,
+    pub items_reclassified: usize,
     pub anchors_checked: usize,
     pub anchors_changed: usize,
     pub items_pruned: usize,

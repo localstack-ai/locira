@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use locira_core::config::LociraConfig;
 use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
-use locira_core::region::assign_brain_region;
+use locira_core::region::{assign_brain_region, classify_content_kind_and_region};
 use locira_core::scrubber::scrub_secrets;
 use locira_core::traits::StorageBackend;
 use locira_core::types::{
@@ -1119,6 +1119,7 @@ impl DualBrainStore {
             duplicates_merged: 0,
             links_created: 0,
             lessons_graduated: 0,
+            items_reclassified: 0,
             anchors_checked: 0,
             anchors_changed: 0,
             items_pruned: 0,
@@ -1285,6 +1286,91 @@ impl DualBrainStore {
                 report.items_pruned += expired + stale_decay;
                 Ok(())
             })?;
+            // 3b. Cognitive Lobe Reclassification Sweep (sorts generic memories into anatomical lobes)
+            let class_rows: Vec<(
+                i64,
+                String,
+                String,
+                String,
+                bool,
+                bool,
+                f64,
+                bool,
+                f64,
+                String,
+                String,
+                Option<String>,
+            )> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT i.id, i.kind, i.modality, i.brain_region, i.quarantined, i.pinned,
+                            i.trust_score, i.ephemeral, i.decay_score, i.tier, i.title,
+                            COALESCE(i.content, ''), l.stage
+                     FROM items i
+                     LEFT JOIN lessons l ON l.item_id = i.id
+                     WHERE i.deleted_at IS NULL",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        r.get::<_, i64>(5)? != 0,
+                        r.get::<_, f64>(6)?,
+                        r.get::<_, i64>(7)? != 0,
+                        r.get::<_, f64>(8)?,
+                        r.get::<_, String>(9)?,
+                        format!("{}|||{}", r.get::<_, String>(10)?, r.get::<_, String>(11)?),
+                        r.get::<_, Option<String>>(12)?,
+                    ))
+                })?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
+            })?;
+
+            let mut updates: Vec<(i64, ItemKind, BrainRegion)> = Vec::new();
+            for (id, kind_s, mod_s, cur_reg_s, quar, pin, trust, eph, decay, tier, title_body, stage_s) in
+                class_rows
+            {
+                let cur_kind = ItemKind::from_str(&kind_s).unwrap_or(ItemKind::Fact);
+                let modality = Modality::from_str(&mod_s).unwrap_or(Modality::Text);
+                let stage = stage_s.as_deref().and_then(LessonStage::from_str);
+                let (title, body) = title_body.split_once("|||").unwrap_or((&title_body, ""));
+                let (new_kind, new_reg) = classify_content_kind_and_region(
+                    cur_kind,
+                    modality,
+                    target,
+                    stage,
+                    quar,
+                    trust,
+                    eph,
+                    pin,
+                    &tier,
+                    decay,
+                    title,
+                    body,
+                );
+                if new_reg.as_str() != cur_reg_s || new_kind != cur_kind {
+                    updates.push((id, new_kind, new_reg));
+                }
+            }
+            if !updates.is_empty() {
+                db.write(|conn| {
+                    let tx = conn.transaction()?;
+                    for (id, new_kind, new_reg) in &updates {
+                        tx.execute(
+                            "UPDATE items SET kind = ?1, brain_region = ?2, updated_at = ?3 WHERE id = ?4",
+                            params![new_kind.as_str(), new_reg.as_str(), now, id],
+                        )?;
+                        report.items_reclassified += 1;
+                        if replay_nodes.len() < 80 {
+                            replay_nodes.push(*id);
+                        }
+                    }
+                    tx.commit()?;
+                    Ok(())
+                })?;
+            }
         }
 
         // 4. Mastery Gate graduation sweep on active project
