@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+.locira/memory.db*
+.locira/thumbs/
+*.lock
+*.tmp
+.DS_Store
