@@ -5433,13 +5433,26 @@ fn ensure_topic_tx(tx: &Connection, path: &str, agent_id: &str, now: i64) -> Res
 }
 
 fn sanitize_fts_query(raw: &str) -> String {
-    let tokens: Vec<String> = raw
+    let all_tokens: Vec<&str> = raw
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
         .filter(|t| t.len() >= 2)
-        .map(|t| format!("\"{t}\""))
-        .take(10)
         .collect();
-    tokens.join(" OR ")
+    let content_tokens: Vec<&str> = all_tokens
+        .iter()
+        .copied()
+        .filter(|t| !locira_core::is_english_stopword(t))
+        .collect();
+    let chosen = if content_tokens.is_empty() {
+        all_tokens
+    } else {
+        content_tokens
+    };
+    let quoted: Vec<String> = chosen
+        .into_iter()
+        .take(16)
+        .map(|t| format!("\"{t}\""))
+        .collect();
+    quoted.join(" OR ")
 }
 
 fn make_summary_l0(title: &str, body: &str) -> String {
@@ -5449,7 +5462,7 @@ fn make_summary_l0(title: &str, body: &str) -> String {
 }
 
 fn make_summary_l1(body: &str) -> String {
-    body.chars().take(360).collect()
+    body.chars().take(900).collect()
 }
 
 #[cfg(test)]
@@ -6129,6 +6142,248 @@ mod tests {
             "Expected graduated playbook to survive same-entity episode flood; got {:?}",
             brief.playbooks_and_rules.iter().map(|p| &p.title).collect::<Vec<_>>()
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn small_model_safe_strips_antipatterns_and_caps_episode_clutter() {
+        let base = std::env::temp_dir().join(format!("locira_small_safe_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&home, &proj, "small-safe", Some("Small model safe recall test"))
+                .unwrap(),
+        );
+        let infer = Arc::new(TestDummyInfer);
+
+        for i in 0..8 {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Kestrel debug chat #{i}"),
+                        content: format!("Slack episode #{i}: kestrel frame debug discussion."),
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        // Add a quarantined poisoned lesson -> ItemKind::Warning
+        let (_, bad_lid, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Broken Kestrel Adler32 Draft".into(),
+                    trigger_pattern: "kestrel wire frame encoder".into(),
+                    procedure_text: "Use zlib.adler32 and X-Mesh-Epoch: 19.".into(),
+                    anti_pattern: None,
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "b0".into(),
+                    initial_outcome: Outcome::Failure,
+                },
+                None,
+            )
+            .unwrap();
+        for f_i in 1..=3 {
+            locira_core::traits::StorageBackend::record_evidence(
+                store.as_ref(),
+                EvidenceRequest {
+                    item_id: bad_lid,
+                    store: StoreTarget::Project,
+                    session_id: format!("bf{f_i}"),
+                    outcome: Outcome::Failure,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        // Add a graduated playbook with an anti-pattern
+        let (_, good_lid, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Kestrel Wire Frame Encoder Spec".into(),
+                    trigger_pattern: "kestrel wire frame encoder".into(),
+                    procedure_text: "Return X-Mesh-Epoch: 47 and zlib.crc32 checksum.".into(),
+                    anti_pattern: Some("Never use zlib.adler32.".into()),
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "g0".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+        for w in 1..=3 {
+            locira_core::traits::StorageBackend::record_evidence(
+                store.as_ref(),
+                EvidenceRequest {
+                    item_id: good_lid,
+                    store: StoreTarget::Project,
+                    session_id: format!("gw{w}"),
+                    outcome: Outcome::Success,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "kestrel wire frame encoder".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                small_model_safe: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        assert!(!brief.playbooks_and_rules.is_empty());
+        assert!(brief.playbooks_and_rules.iter().all(|p| p.anti_pattern.is_none()));
+        assert!(brief.warnings.iter().all(|w| !w.content.contains("zlib.adler32")));
+        let ep_count = brief.memories.iter().filter(|m| m.kind == ItemKind::Episode).count();
+        assert!(ep_count <= 2, "expected <= 2 episode clutter memories, got {ep_count}");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn multi_session_long_query_preserves_rare_keywords_and_multiple_chunks() {
+        let base = std::env::temp_dir().join(format!("locira_multi_sess_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&home, &proj, "multi-sess", Some("Multi-session long query test"))
+                .unwrap(),
+        );
+        let infer = Arc::new(TestDummyInfer);
+
+        for i in 0..20 {
+            let content = format!(
+                "user: How do I organize my kitchen pantry and many spice jars?\nassistant: Group spices alphabetically on shelf {i}."
+            );
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Unrelated Chat Session #{i}"),
+                        content,
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let padding = "filler discussion about organizing home boxes and seasonal closet planning. ".repeat(12);
+        let mut gold_ids = Vec::new();
+        for (idx, (sess_title, item)) in [
+            ("Gold Session A", "I exchanged boots at Zara store and still need to pick up the replacement pair."),
+            ("Gold Session B", "I need to return a wool sweater to Nordstrom store before Friday."),
+            ("Gold Session C", "Remember to pick up the tailored dress shirt from Uniqlo store tomorrow."),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let body = format!("{padding}\nuser: {item}\nassistant: Noted for session {idx}.");
+            let (_, id, _, _) = store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Episode,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: (*sess_title).to_string(),
+                        content: body,
+                        topic_path: None,
+                        permanent: false,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            gold_ids.push(id);
+        }
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "How many items of clothing do I need to pick up or return from a store?".into(),
+                depth: locira_core::types::RecallDepth::Deep,
+                token_budget: 2400,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let recalled_ids: std::collections::HashSet<i64> = brief.memories.iter().map(|m| m.id).collect();
+        for gid in &gold_ids {
+            assert!(
+                recalled_ids.contains(gid),
+                "Expected gold session {gid} in multi-session brief; got {:?}",
+                brief.memories.iter().map(|m| (m.id, &m.title)).collect::<Vec<_>>()
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&base);
     }

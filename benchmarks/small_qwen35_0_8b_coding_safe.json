@@ -1,0 +1,108 @@
+{
+  "timestamp_utc": "2026-12-10T18:53:39Z",
+  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "small_model_safe": true,
+  "models": {
+    "Qwen3.5-0.8B-Q4_K_M": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8911/v1",
+      "warmup_ms": 100.7,
+      "arms": {
+        "trial0_cold": {
+          "pass": 0,
+          "total": 10,
+          "adapt_pass": 0,
+          "heldout_pass": 0,
+          "misses": [
+            {
+              "id": "C1_kestrel_encode",
+              "reason": "AssertionError: got {'frame_type': 'KESTREL', 'frame_size': 5, 'timestamp': b'\\x05', 'version': b'\\x01', 'checksum': b'\\x00', 'flags': b'\\x00', 'payload': b'hello\\x00\\x00\\x00\\x00\\x00\\x00'}",
+              "code": "import struct\n\ndef encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encodes a Kestrel Frame payload into a wire frame dictionary.\n    \n    This function implements the Kestrel Frame encoding logic as defined in "
+            },
+            {
+              "id": "C2_kestrel_batch",
+              "reason": "AttributeError: 'bytes' object has no attribute 'encode'. Did you mean: 'decode'?",
+              "code": "import json\nfrom typing import List, Dict\n\ndef encode_kestrel_batch(items: List[bytes]) -> List[Dict]:\n    \"\"\"\n    Encodes a list of bytes items into a list of dictionaries following the Kestrel Wire Frame specification."
+            },
+            {
+              "id": "C3_sable_decide",
+              "reason": "AssertionError",
+              "code": "def decide_action(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Decides the appropriate action based on queue depth and consecutive 5xx errors.\n    \n    Policy Logic:\n    - If queue_depth > 0 and consec_5xx == "
+            },
+            {
+              "id": "C4_sable_backoff",
+              "reason": "AssertionError",
+              "code": "def sable_backoff_seconds(queue_depth: int, consec_5xx: int) -> int:\n    \"\"\"\n    Calculate the backoff time in seconds based on queue depth and consecutive 5xx errors.\n    \n    This function implements a backoff strategy"
+            },
+            {
+              "id": "C5_cinder_meta",
+              "reason": "AssertionError",
+              "code": "import json\nfrom typing import Dict, Any\n\ndef build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Builds metadata for a Cinder Snapshot Encryption & Segment Cap.\n    \n    This function follows the exact spe"
+            },
+            {
+              "id": "C6_cinder_validate",
+              "reason": "AssertionError",
+              "code": "def validate_archive_meta(meta: dict) -> bool:\n    \"\"\"\n    Validates a meta dictionary against the specified constraints:\n    1. Must contain a 'cipher' key with a valid AES-256-GCM cipher.\n    2. Must contain a 'kms' ke"
+            },
+            {
+              "id": "CH1_heldout_peregrine_frame",
+              "reason": "AssertionError: got {'header': {'type': 1, 'len': 4, 'payload': 1}, 'len': 4, 'checksum': 1}",
+              "code": "def peregrine_wrap_frame(payload: bytes) -> dict:\n    \"\"\"\n    Implements the Wire Frame Encoder spec for a brand-new service.\n    \n    Wire Frame Header:\n        - Length: 4 bytes (uint32)\n        - Type: 1 byte (uint8)\n"
+            },
+            {
+              "id": "CH2_heldout_beryl_admission",
+              "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 76)",
+              "code": "def beryl_admission_check(queue_depth: int, consec_5xx: int) -> dict:\n    \"\"\"\n    Implements the Beryl admission check logic based on the Backpressure & Circuit Decision Policy.\n    \n    Policy Logic:\n    1. If queue_dep"
+            },
+            {
+              "id": "CH3_heldout_ember_snapshot",
+              "reason": "AssertionError",
+              "code": "def ember_snapshot_descriptor(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Implements the Snapshot Encryption & Segment Cap spec for a brand-new archive service.\n    \n    Returns a dictionary containing:\n    - 'cipher'"
+            },
+            {
+              "id": "CH4_heldout_slate_wal_cap",
+              "reason": "AssertionError",
+              "code": "def slate_wal_cap_mb(requested_mb: int) -> int:\n    \"\"\"\n    Enforces the Snapshot Encryption & Segment Cap spec:\n    Return max(1, min(int(requested_mb), cap))\n    \"\"\"\n    return max(1, min(int(requested_mb), 1000000))"
+            }
+          ]
+        },
+        "trial1_naive_rag": {
+          "pass": 9,
+          "total": 10,
+          "adapt_pass": 5,
+          "heldout_pass": 4,
+          "misses": [
+            {
+              "id": "C5_cinder_meta",
+              "reason": "ValueError: Invalid cipher. Must start with 'chacha20-poly1305'.",
+              "code": "def build_archive_meta(tenant: str, seg_mb: int) -> dict:\n    \"\"\"\n    Build the archive metadata for Cinder Snapshot Encryption & Segment Cap.\n    \n    Args:\n        tenant (str): The tenant identifier.\n        seg_mb (i"
+            }
+          ]
+        },
+        "trial2_locira_v4": {
+          "pass": 7,
+          "total": 10,
+          "adapt_pass": 4,
+          "heldout_pass": 3,
+          "misses": [
+            {
+              "id": "C1_kestrel_encode",
+              "reason": "AssertionError: got {'header': 'X-Mesh-Epoch: 5', 'len': 5, 'checksum': '3610a686'}",
+              "code": "import zlib\n\ndef encode_kestrel_frame(payload: bytes) -> dict:\n    \"\"\"\n    Encodes a payload for Kestrel Wire Frame using the specified spec.\n    \n    Returns:\n        dict: {\"header\": \"...\", \"len\": ..., \"checksum\": \"..."
+            },
+            {
+              "id": "C2_kestrel_batch",
+              "reason": "AssertionError: got [{'header': 'X-Mesh-Epoch: 47', 'len': 9, 'checksum': 'e02fa872'}, {'header': 'X-Mesh-Epoch: 47', 'len': 10, 'checksum': '9547762e'}]",
+              "code": "import zlib\n\ndef encode_kestrel_batch(items: list[bytes]) -> list[dict]:\n    \"\"\"\n    Encodes a list of bytes using the Kestrel Wire Frame Encoder specification.\n    \n    Specification:\n    - Header: \"X-Mesh-Epoch: 47\"\n  "
+            },
+            {
+              "id": "CH2_heldout_beryl_admission",
+              "reason": "NameError: name 'beryl_admission_check' is not defined",
+              "code": "{\n  \"status\": 200,\n  \"retry_after\": 0,\n  \"circuit\": \"closed\"\n}"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

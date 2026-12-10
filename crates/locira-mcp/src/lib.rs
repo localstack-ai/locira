@@ -49,7 +49,8 @@ pub fn mcp_tool_definitions() -> Value {
                         "session_id": { "type": "string" },
                         "delta": { "type": "boolean" },
                         "include_cross_project": { "type": "boolean" },
-                        "as_of": { "type": "string", "description": "Optional YYYY-MM-DD, RFC3339, or Unix timestamp for bi-temporal time-travel recall." }
+                        "as_of": { "type": "string", "description": "Optional YYYY-MM-DD, RFC3339, or Unix timestamp for bi-temporal time-travel recall." },
+                        "small_model_safe": { "type": "boolean", "description": "Compact positive-only mode for <2B edge models (strips anti-patterns, redacts verbose warning bodies, caps episode clutter)." }
                     },
                     "required": ["query"]
                 }
@@ -440,6 +441,10 @@ async fn call_tool(
                     .get("as_of")
                     .and_then(|v| v.as_str())
                     .and_then(|s| locira_core::belief::parse_as_of_timestamp(s).ok()),
+                small_model_safe: args
+                    .get("small_model_safe")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             };
             let mut brief = researcher.recall(&req).await?;
             brief.attention_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();

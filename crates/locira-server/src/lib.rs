@@ -466,6 +466,7 @@ struct HttpRecallBody {
     include_private: Option<bool>,
     source_label: Option<String>,
     as_of: Option<i64>,
+    small_model_safe: Option<bool>,
 }
 
 async fn post_recall(
@@ -489,6 +490,7 @@ async fn post_recall(
         include_history: false,
         source_label: body.source_label.or_else(|| Some("http".into())),
         as_of: body.as_of,
+        small_model_safe: body.small_model_safe.unwrap_or(false),
     };
     match st.researcher.recall(&req).await {
         Ok(brief) => Json(json!(brief)).into_response(),

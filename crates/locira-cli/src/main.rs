@@ -77,6 +77,8 @@ enum Commands {
         include_private: bool,
         #[arg(long)]
         as_of: Option<String>,
+        #[arg(long)]
+        small_model: bool,
     },
     /// Remember a typed memory
     Remember {
@@ -650,6 +652,7 @@ async fn main() -> Result<()> {
             delta,
             include_private,
             as_of,
+            small_model,
         } => {
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
@@ -680,6 +683,7 @@ async fn main() -> Result<()> {
                     include_history: false,
                     source_label: Some("cli".into()),
                     as_of: as_of_ts,
+                    small_model_safe: small_model,
                 })
                 .await?;
             if cli.json {

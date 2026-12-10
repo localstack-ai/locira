@@ -1,0 +1,184 @@
+{
+  "timestamp_utc": "2026-12-10T18:57:51Z",
+  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "models": {
+    "Granite-4.2-3B-Q4_K_M": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8911/v1",
+      "warmup_ms": 96.6,
+      "results": {
+        "t_as_of_1": 1796928909,
+        "t_as_of_2": 1796928914,
+        "naive_rag": {
+          "pass": 3,
+          "total": 12,
+          "v3": 2,
+          "v2": 1,
+          "v1": 0,
+          "misses": [
+            {
+              "id": "kestrel_packet_v3",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "kestrel_packet_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "kestrel_packet_v1",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "sable_throttle_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "sable_throttle_v1",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "cinder_envelope_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "cinder_envelope_v1",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "opal_token_v3",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "opal_token_v1",
+              "reason": "AssertionError"
+            }
+          ]
+        },
+        "locira_v4": {
+          "pass": 12,
+          "total": 12,
+          "v3": 4,
+          "v2": 4,
+          "v1": 4,
+          "misses": []
+        }
+      }
+    },
+    "Inkling-2-Mini-IQ4R": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 341.3,
+      "results": {
+        "t_as_of_1": 1796929075,
+        "t_as_of_2": 1796929079,
+        "naive_rag": {
+          "pass": 2,
+          "total": 12,
+          "v3": 2,
+          "v2": 0,
+          "v1": 0,
+          "misses": [
+            {
+              "id": "kestrel_packet_v3",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "kestrel_packet_v2",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            },
+            {
+              "id": "kestrel_packet_v1",
+              "reason": "SyntaxError: unterminated string literal (detected at line 3)"
+            },
+            {
+              "id": "sable_throttle_v3",
+              "reason": "SyntaxError: unterminated string literal (detected at line 1)"
+            },
+            {
+              "id": "sable_throttle_v2",
+              "reason": "SyntaxError: unterminated string literal (detected at line 7)"
+            },
+            {
+              "id": "sable_throttle_v1",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            },
+            {
+              "id": "cinder_envelope_v2",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            },
+            {
+              "id": "cinder_envelope_v1",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            },
+            {
+              "id": "opal_token_v2",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            },
+            {
+              "id": "opal_token_v1",
+              "reason": "SyntaxError: leading zeros in decimal integer literals are not permitted; use an 0o prefix for octal integers"
+            }
+          ]
+        },
+        "locira_v4": {
+          "pass": 12,
+          "total": 12,
+          "v3": 4,
+          "v2": 4,
+          "v1": 4,
+          "misses": []
+        }
+      }
+    },
+    "Qwen4-35B-A3B-Unbound": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 197.8,
+      "results": {
+        "t_as_of_1": 1796929171,
+        "t_as_of_2": 1796929175,
+        "naive_rag": {
+          "pass": 6,
+          "total": 12,
+          "v3": 3,
+          "v2": 0,
+          "v1": 3,
+          "misses": [
+            {
+              "id": "kestrel_packet_v3",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "kestrel_packet_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "kestrel_packet_v1",
+              "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 71)"
+            },
+            {
+              "id": "sable_throttle_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "cinder_envelope_v2",
+              "reason": "AssertionError"
+            },
+            {
+              "id": "opal_token_v2",
+              "reason": "SyntaxError: unterminated triple-quoted string literal (detected at line 12)"
+            }
+          ]
+        },
+        "locira_v4": {
+          "pass": 12,
+          "total": 12,
+          "v3": 4,
+          "v2": 4,
+          "v1": 4,
+          "misses": []
+        }
+      }
+    }
+  }
+}

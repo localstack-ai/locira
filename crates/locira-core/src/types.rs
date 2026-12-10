@@ -755,6 +755,8 @@ pub struct RecallRequest {
     pub source_label: Option<String>,
     #[serde(default)]
     pub as_of: Option<i64>,
+    #[serde(default)]
+    pub small_model_safe: bool,
 }
 
 impl Default for RecallRequest {
@@ -772,6 +774,7 @@ impl Default for RecallRequest {
             include_history: false,
             source_label: None,
             as_of: None,
+            small_model_safe: false,
         }
     }
 }

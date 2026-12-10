@@ -360,11 +360,17 @@ fn canonical_concept(tok: &str) -> Option<&'static str> {
 
 fn expand_semantic_tokens(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
-    let raw_words: Vec<&str> = lower
+    let raw_all: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
         .filter(|w| w.len() >= 2)
         .take(256)
         .collect();
+    let filtered: Vec<&str> = raw_all
+        .iter()
+        .copied()
+        .filter(|w| !locira_core::is_english_stopword(w))
+        .collect();
+    let raw_words = if filtered.is_empty() { raw_all } else { filtered };
 
     let mut out = Vec::with_capacity(raw_words.len() * 2);
     for w in raw_words {
@@ -381,15 +387,21 @@ fn expand_semantic_tokens(text: &str) -> Vec<String> {
 }
 
 /// Deterministic 384-dim CPU text embedding using stemmed unigrams, bigrams, trigrams,
-/// and canonical concept anchors.
+/// and canonical concept anchors (filtering English stopwords when content words exist).
 pub fn embed_text_384(text: &str) -> QuantizedVec384 {
     let mut acc = vec![0.0_f32; 384];
     let lower = text.to_ascii_lowercase();
-    let words: Vec<&str> = lower
+    let all_words: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
         .filter(|w| w.len() >= 2)
         .take(256)
         .collect();
+    let filtered: Vec<&str> = all_words
+        .iter()
+        .copied()
+        .filter(|w| !locira_core::is_english_stopword(w))
+        .collect();
+    let words = if filtered.is_empty() { all_words } else { filtered };
 
     for w in &words {
         let h = fnv1a_64(w.as_bytes());

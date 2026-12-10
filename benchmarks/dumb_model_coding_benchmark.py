@@ -149,25 +149,25 @@ class NaiveFlatRag:
         return "\n".join(f"- {d['text']}" for _, d in scored[:top_k])
 
 
-def format_locira_brief(brief: Dict[str, Any]) -> str:
+def format_locira_brief(brief: Dict[str, Any], small_model: bool = False) -> str:
     sections: List[str] = []
     playbooks = brief.get("playbooks_and_rules", []) or []
     if playbooks:
         lines = ["### Verified Implementation Rules (Follow Exactly):"]
         for p in playbooks[:8]:
             proc = p.get("procedure_text") or p.get("content") or ""
-            anti = p.get("anti_pattern")
+            anti = None if small_model else p.get("anti_pattern")
             suffix = f" | AVOID: {anti}" if anti else ""
             lines.append(f"- {p.get('title', '')}: {proc}{suffix}")
         sections.append("\n".join(lines))
     memories = brief.get("memories", []) or []
     if memories:
         lines = ["### Supporting Memories:"]
-        for m in memories[:6]:
+        for m in memories[: (2 if (small_model and playbooks) else 6)]:
             lines.append(f"- {m.get('title', '')}: {m.get('content', '')}")
         sections.append("\n".join(lines))
     warnings = brief.get("warnings", []) or []
-    if warnings:
+    if warnings and not small_model:
         lines = ["### DO NOT DO (Quarantined Broken Code):"]
         for w in warnings[:6]:
             lines.append(f"- NEVER USE: {w.get('title', '')}: {w.get('content') or w.get('procedure_text') or ''}")
@@ -374,8 +374,8 @@ def execute_python_tests(code: str, test_script: str) -> Tuple[bool, str]:
         return False, "execution timed out"
 
 
-def run_for_model(bin_path: str, endpoint: str, model: str) -> Dict[str, Any]:
-    print(f"\n=== Executable Coding Benchmark: {model} ({endpoint}) ===")
+def run_for_model(bin_path: str, endpoint: str, model: str, small_model: bool = False) -> Dict[str, Any]:
+    print(f"\n=== Executable Coding Benchmark: {model} ({endpoint}) small_model={small_model} ===")
     # Warmup
     w_ans, w_ms, w_err = chat_complete(endpoint, model, "Be concise.", "Reply OK", max_tokens=64, timeout=120)
     if w_err is not None or not w_ans:
@@ -425,8 +425,11 @@ def run_for_model(bin_path: str, endpoint: str, model: str) -> Dict[str, Any]:
         }
 
         for task in CODING_TASKS:
-            brief, _ = run_locira(bin_path, lh, ["recall", task["recall_q"], "--depth", "deep", "--budget", "2000"], proj)
-            loc_ctx = format_locira_brief(brief)
+            recall_args = ["recall", task["recall_q"], "--depth", "deep", "--budget", "2000"]
+            if small_model:
+                recall_args.append("--small-model")
+            brief, _ = run_locira(bin_path, lh, recall_args, proj)
+            loc_ctx = format_locira_brief(brief, small_model=small_model)
             rag_ctx = naive.search(task["recall_q"], top_k=6)
 
             for arm_name, ctx in [("trial0_cold", "(no context)"), ("trial1_naive_rag", rag_ctx), ("trial2_locira_v4", loc_ctx)]:
@@ -491,6 +494,7 @@ def main() -> int:
     parser.add_argument("--models", required=True)
     parser.add_argument("--endpoints", default="http://127.0.0.1:8911/v1")
     parser.add_argument("--bin", default="target/release/locira")
+    parser.add_argument("--small-model", action="store_true", help="Enable Locira --small-model compact positive-only mode")
     parser.add_argument("--out", default="benchmarks/dumb_model_coding_scorecard.json")
     parser.add_argument("--md-out", default="benchmarks/DUMB_MODEL_CODING_RESULTS.md")
     args = parser.parse_args()
@@ -502,11 +506,12 @@ def main() -> int:
     scorecard: Dict[str, Any] = {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "binary": bin_path,
+        "small_model_safe": args.small_model,
         "models": {},
     }
     ep = endpoints[0]
     for model in models:
-        scorecard["models"][model] = run_for_model(bin_path, ep, model)
+        scorecard["models"][model] = run_for_model(bin_path, ep, model, small_model=args.small_model)
 
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)

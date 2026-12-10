@@ -469,11 +469,11 @@ impl LeadResearcher {
         }
 
         let rerank_scores = if !rerank_skipped && !ordered_items.is_empty() && self.infer.model_ready() {
-            let max_chars = self.config.recall.max_rerank_tokens * 4;
+            let max_chars = self.config.recall.max_rerank_tokens.max(512) * 4;
             let docs: Vec<String> = ordered_items
                 .iter()
                 .map(|(_, it)| {
-                    let s = format!("{} | {}", it.title, it.summary_l1);
+                    let s = format!("{} | {}", it.title, it.content);
                     s.chars().take(max_chars).collect()
                 })
                 .collect();
@@ -552,12 +552,10 @@ impl LeadResearcher {
         let mut packed_token_sets: Vec<HashSet<String>> = Vec::new();
         for (rank, entry) in scored.into_iter().enumerate() {
             let norm_s1 = (entry.2.stage1_score / max_s1).clamp(0.0, 1.0);
-            if rank > 0 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
+            if rank >= 6 && !rerank_skipped && entry.1.rerank < min_rr && norm_s1 < 0.72 {
                 continue;
             }
-            let cand_tokens: HashSet<String> = entry
-                .3
-                .title
+            let cand_tokens: HashSet<String> = format!("{} {}", entry.3.title, entry.3.content)
                 .to_ascii_lowercase()
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|t| t.len() >= 3)
@@ -591,7 +589,7 @@ impl LeadResearcher {
                     .iter()
                     .enumerate()
                     .map(|(idx, (_, _, _, it))| {
-                        let lvl = if idx < 5 { 2 } else { 1 };
+                        let lvl = if idx < 8 { 2 } else { 1 };
                         (it.id, it.content_hash.clone(), lvl)
                     })
                     .collect();
@@ -616,8 +614,17 @@ impl LeadResearcher {
         let mut bump_keys = Vec::new();
         let mut seen_uids: HashSet<String> = HashSet::new();
 
+        let mut episode_mem_count = 0usize;
         for (idx, (score, bd, cand, it)) in scored.into_iter().enumerate() {
             if !seen_uids.insert(it.uid.clone()) {
+                continue;
+            }
+            if req.small_model_safe
+                && it.lesson.is_none()
+                && it.kind == ItemKind::Episode
+                && !playbooks_and_rules.is_empty()
+                && episode_mem_count >= 2
+            {
                 continue;
             }
             if omitted_set.contains(&it.id) {
@@ -625,7 +632,7 @@ impl LeadResearcher {
                 continue;
             }
 
-            let level = if idx < 5 {
+            let level = if idx < 8 {
                 CompressionLevel::L2
             } else {
                 CompressionLevel::L1
@@ -673,7 +680,11 @@ impl LeadResearcher {
                         title: it.title.clone(),
                         trigger_pattern: l.trigger_pattern.clone(),
                         procedure_text: l.procedure_text.clone(),
-                        anti_pattern: l.anti_pattern.clone(),
+                        anti_pattern: if req.small_model_safe {
+                            None
+                        } else {
+                            l.anti_pattern.clone()
+                        },
                         verification_check: l.verification_check.clone(),
                         trust_score: it.trust_score,
                         evidence: format!(
@@ -690,6 +701,7 @@ impl LeadResearcher {
                 }
             }
 
+            let is_warning = it.kind == ItemKind::Warning;
             let bm = BriefMemory {
                 id: it.id,
                 uid: it.uid.clone(),
@@ -700,15 +712,22 @@ impl LeadResearcher {
                 content_hash: it.content_hash.clone(),
                 freshness: it.freshness,
                 title: it.title.clone(),
-                content: body,
+                content: if req.small_model_safe && is_warning {
+                    format!("Quarantined (do not use): {}", it.title)
+                } else {
+                    body
+                },
                 score,
                 interns: InternId::decode_mask(cand.intern_mask),
                 breakdown: bd,
             };
 
-            if it.kind == ItemKind::Warning {
+            if is_warning {
                 warnings.push(bm);
             } else {
+                if it.kind == ItemKind::Episode {
+                    episode_mem_count += 1;
+                }
                 memories.push(bm);
             }
         }

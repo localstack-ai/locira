@@ -71,7 +71,19 @@ Evaluated sequentially across 4 modern 2026 CPU edge models (`Qwen3.5-0.8B`, `Qw
 | `Qwen4-35B-A3B-Unbound` (`GPU`) | `0/12,0/8` -> **`12/12, 8/8`** (`Promo=True`) | `15/16` -> **`16/16 (100.0%)`** (`+6.2 pp`) | `0/30` -> **`30/30 (100.0%)`** (`+100.0 pp`) | `0/10` / `10/10` -> **`10/10`** | Blocked, `6.06 ms` |
 
 - **2,000-Item CPU Scaling & Session `--delta` (`Track D`):** `3762.94 ms` ingest (`1.88 ms/item`), **`p50 = 1.89 ms` / `p95 = 2.46 ms`** 7-intern recall; 10-turn session `--delta` cut cumulative prompt tokens from `2,240` to **`527`** (**`-76.5%`**, `55` unchanged items deduplicated).
-- **Key Takeaways:** Fixing `query_fts` playbook starvation pushed both Radiance models to **`16/16 (100.0%)`** on the 644-item confusable haystack at **`-63.3%`** fewer prompt tokens than Stuffed RAG top-15 (`231.8` vs `631.6`). On `Qwen4-35B`, Unbounded Reflection fell to `7/12 (58.3%)` / `6/8 (75.0%)` under noisy shortcuts while Locira `SIM + Amygdala` hit `12/12 (100%)` / `8/8 (100%)`. *(Honest edge-model boundary: `0.8B` gained `+60.0 pp` on 3-era temporal and `+31.3 pp` on Track B retrieval, but showed negative-example priming from `DO NOT DO` warnings in Python code synthesis (`6/10` vs `9/10`); at `>= 2B`, Locira matched or beat baselines up to `10/10`.)*
+- **Key Takeaways & `--small-model` Mode:** Fixing `query_fts` playbook starvation pushed both Radiance models to **`16/16 (100.0%)`** on the 644-item confusable haystack at **`-63.3%`** fewer prompt tokens than Stuffed RAG top-15 (`231.8` vs `631.6`). On `Qwen4-35B`, Unbounded Reflection fell to `7/12 (58.3%)` / `6/8 (75.0%)` under noisy shortcuts while Locira `SIM + Amygdala` hit `12/12 (100%)` / `8/8 (100%)`. For `<2B` edge models, `locira recall --small-model` strips anti-patterns, redacts toxic warning bodies, and caps episode clutter (`Qwen3.5-0.8B` coding improved `6/10 -> 7/10` cleanly; full A/B in [`benchmarks/SMALL_MODEL_MODE_AB.md`](./benchmarks/SMALL_MODEL_MODE_AB.md)).
+
+### Evolving-API Executable Coding (`v1 -> v2 -> v3`) & Official Public Benchmarks (`LoCoMo` & `LongMemEval-S`)
+
+Verified with isolated `python3 -I` unit tests ([`benchmarks/EVOLVING_API_CODING_RESULTS.md`](./benchmarks/EVOLVING_API_CODING_RESULTS.md)) and unmodified public datasets ([`benchmarks/PUBLIC_BENCHMARK_RESULTS.md`](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)):
+
+| Suite | Model | Baseline (NoMem / Naive RAG) | **Locira v4.0** | Measured Delta / Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **3-Era Evolving-API Coding (`12` tests)** | `Granite-4.2-3B-Q4_K_M` (`CPU`) | Naive `3/12 (25.0%)` | **`12/12 (100.0%)`** | **`+75.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
+| **3-Era Evolving-API Coding (`12` tests)** | `Inkling-2-Mini-IQ4R` (`GPU`) | Naive `2/12 (16.7%)` | **`12/12 (100.0%)`** | **`+83.3 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
+| **3-Era Evolving-API Coding (`12` tests)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `6/12 (50.0%)` | **`12/12 (100.0%)`** | **`+50.0 pp`** (`v3: 4/4, v2: 4/4, v1: 4/4`) |
+| **Official Public `LoCoMo` (`N=97`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | NoMem `8/97 (8.2%)` / Naive `39/97 (40.2%)` | **`37/97 (38.1%)`** | `p50=2.51 ms`, `p95=2.84 ms`; Open-Domain `15.4%` vs Naive `0%` |
+| **Official Public `LongMemEval-S` (`N=60`)** | `Qwen4-35B-A3B-Unbound` (`GPU`) | Naive `35/60 (58.3%)` | **`34/60 (56.7%)`** *(from `30.0%`)* | **`+26.7 pp`** from stopword/rerank fix; **`90%` (`9/10`)** `temporal-reasoning` vs Naive `80%` (`0/10` `single-session-preference` on FTS5+hashing without neural ONNX embedder) |
 
 ---
 

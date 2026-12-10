@@ -80,9 +80,38 @@ Tests real runnable Python code (Kestrel framing `zlib.crc32`, Sable backpressur
 
 ---
 
+### 4. Breaking Evolving-API Executable Python Coding (`v1 -> v2 -> v3`, 12 Isolated Unit-Test Tasks)
+4 internal Python APIs (`kestrel_packet`, `sable_throttle`, `cinder_envelope`, `opal_token`) evolving across 3 breaking eras (`t1 -> t2 -> t3`) with neutral non-spoiler titles and 120 same-entity distracting PR logs (`python3 -I` unit tests):
+
+| Model | Naive Flat RAG (`v3 / v2 / v1`, Total) | **Locira v4.0 (`v3 / v2 / v1`, Total)** | Uplift |
+| :--- | :---: | :---: | :---: |
+| `Granite-4.2-3B-Q4_K_M` (`CPU`) | `2/4, 1/4, 0/4` (`3/12`, `25.0%`) | **`4/4, 4/4, 4/4` (`12/12`, `100.0%`)** | **`+75.0 pp`** |
+| `Inkling-2-Mini-IQ4R` (`GPU`) | `2/4, 0/4, 0/4` (`2/12`, `16.7%`) | **`4/4, 4/4, 4/4` (`12/12`, `100.0%`)** | **`+83.3 pp`** |
+| `Qwen4-35B-A3B-Unbound` (`GPU`) | `3/4, 0/4, 3/4` (`6/12`, `50.0%`) | **`4/4, 4/4, 4/4` (`12/12`, `100.0%`)** | **`+50.0 pp`** |
+
+Across all 36 executable checks, Naive Flat RAG collapsed to `11/36 (30.6%)`, while Locira achieved **`36/36 (100.0%)`**.
+
+---
+
+### 5. Official Unmodified Public Third-Party Benchmarks (`LoCoMo` & `LongMemEval-S`, `Qwen4-35B-A3B-Unbound`)
+Running official unmodified questions from [`snap-research/locomo`](https://github.com/snap-research/locomo) (`N=97` across all 5 categories) and [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (`N=60` across all 6 categories) immediately uncovered 4 real information-retrieval defects in Locira's pre-fix CPU path (English stopwords filling FTS5's 10-token cap, `summary_l1` truncating rerank inputs at 360 chars, stopword inflation inside `cross_score_cpu`, and MMR title-only false deduplication).
+
+Fixing those 4 defects in `locira-core`, `locira-infer-onnx`, and `locira-store-sqlite` yielded:
+
+| Public Benchmark | Arm | Judge Accuracy | Avg Token-F1 | Host CPU Recall | Highlights / Honest Gaps |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`LoCoMo` (`N=97`)** | No Memory | `8/97 (8.2%)` | `0.082` | - | `0/20` Single-Hop, `0/20` Temporal, `8/20` Adversarial |
+| **`LoCoMo` (`N=97`)** | Naive Flat RAG (top-6) | `39/97 (40.2%)` | `0.157` | - | `13/20` Temporal, `17/24` Multi-Hop, `0/13` Open-Domain |
+| **`LoCoMo` (`N=97`)** | **Locira v4.0 (post-fix)** | **`37/97 (38.1%)`** | `0.144` | `p50=2.51 ms / p95=2.84 ms` | Temporal doubled (`6/20 -> 12/20`), Multi-Hop doubled (`6/24 -> 15/24`), Open-Domain **`2/13 (15.4%)`** vs Naive `0/13` |
+| **`LongMemEval-S` (`N=60`)** | Naive Flat RAG (top-6) | `35/60 (58.3%)` | `0.148` | - | `8/10` single-user, `9/10` single-asst, `8/10` temporal, `0/10` preference |
+| **`LongMemEval-S` (`N=60`)** | **Locira v4.0 (post-fix)** | **`34/60 (56.7%)`** *(up from `18/60 = 30.0%`)* | `0.134` | `p50=3.10 ms / p95=4.02 ms` | **`+26.7 pp`** from IR fix; beats Naive on **`temporal-reasoning` (`9/10 = 90%` vs `8/10`)**; both scored `0/10` on `single-session-preference` without neural ONNX embeddings |
+
+---
+
 ## Honest Architectural Boundaries & When NOT to Pick Locira
 
-- **Sub-1B (`0.8B`) Negative-Example Priming:** While `Qwen3.5-0.8B` jumped dramatically with Locira on retrieval & bi-temporal recall (`+31.3 pp` Track B, `+60.0 pp` Track C), injecting `DO NOT DO` negative code snippets alongside rules degraded `0.8B` code generation (`6/10` vs `9/10`). For sub-1B code synthesis, keep prompts strictly positive or use `>= 2B` models (`Qwen3.5-2B` and `Granite-4.2-3B` both scored `10/10` with Locira).
+- **Sub-1B (`0.8B`) Negative-Example Priming & `--small-model`:** Injecting verbatim `DO NOT DO` broken code snippets degraded `Qwen3.5-0.8B` code synthesis (`6/10` vs `9/10` Naive RAG). Adding Locira's **`--small-model` (`small_model_safe: true`)** mode strips `anti_pattern`, redacts warning bodies, and caps episode clutter (`6/10 -> 7/10` on `0.8B`; `4/6` adapt, `3/4` held-out). At `>= 2B`, `Qwen3.5-2B` and `Granite-4.2-3B` both scored `10/10`.
+- **Open-Domain / Preference Queries Without Neural Embeddings (`0/10` `single-session-preference`):** With zero external models pulled, Locira relies on lexical FTS5 + hashing embeddings (`3.1 ms` CPU), which cannot bridge zero-overlap semantic preferences (`"I prefer..."`). Pulling an ONNX embedder via `locira models pull` is recommended for preference-heavy chat workloads.
 - **10-line static style guide:** If you only need a short static repo instruction file, a plain checked-in `CLAUDE.md` is simpler.
 - **Full-document book/PDF retrieval:** Pair Locira with a dedicated document/page index when querying massive prose books rather than operational memories, lessons, timelines, and decisions.
 
