@@ -49,7 +49,7 @@
       if (params.get("demo")) return null;
       if (params.get("api")) return params.get("api").replace(/\/+$/, "");
       if (window.location.protocol.startsWith("http")) return window.location.origin;
-      return "http://127.0.0.1:8766";
+      return "http://127.0.0.1:8777";
     },
 
     load: function (opts) {

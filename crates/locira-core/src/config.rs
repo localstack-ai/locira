@@ -146,7 +146,7 @@ impl Default for RuntimeSection {
         Self {
             max_onnx_threads: 4,
             max_intern_threads: 8,
-            ui_telemetry_url: "http://127.0.0.1:8766/v1/telemetry/event".into(),
+            ui_telemetry_url: "http://127.0.0.1:8777/v1/telemetry/event".into(),
         }
     }
 }

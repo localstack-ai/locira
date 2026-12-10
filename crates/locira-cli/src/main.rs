@@ -93,7 +93,7 @@ enum Commands {
     Ui {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
-        #[arg(long, default_value_t = 8766)]
+        #[arg(long, default_value_t = 8777)]
         port: u16,
     },
     /// Run Sleep Consolidation, Mastery Gate graduation sweep & Microglia decay
@@ -118,7 +118,7 @@ enum Commands {
         transport: String,
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
-        #[arg(long, default_value_t = 8766)]
+        #[arg(long, default_value_t = 8777)]
         port: u16,
     },
 }

@@ -654,7 +654,7 @@ Locira embeds and adapts `/home/ai/Projects/UniverseViewer` inside `locira-serve
 - `POST /v1/sleep` — Runs Sleep Consolidation + emits migration events.
 
 #### Live Synaptic Firing & Cross-Process Telemetry (`WS /v1/recall/stream` & `POST /v1/telemetry/event`)
-External `locira mcp` and CLI processes fire-and-forget lightweight JSON pings to a local Unix socket (`~/.locira/ui.sock`) or `POST http://127.0.0.1:8766/v1/telemetry/event` (skipped instantly in `< 0.5 ms` if `locira ui` is not running). `locira-server` broadcasts them to connected WebGL2/VR clients over `WS /v1/recall/stream`:
+External `locira mcp` and CLI processes fire-and-forget lightweight JSON pings to a local Unix socket (`~/.locira/ui.sock`) or `POST http://127.0.0.1:8777/v1/telemetry/event` (skipped instantly in `< 0.5 ms` if `locira ui` is not running). `locira-server` broadcasts them to connected WebGL2/VR clients over `WS /v1/recall/stream`:
 
 ```json
 { "type": "recall_start", "recall_id": "r_91", "query": "fix cors error", "intent": "how_to_procedure", "source": "mcp_stdio" }
@@ -698,7 +698,7 @@ uid = "01945a11-0000-7000-8000-000000000001"
 [runtime]
 max_onnx_threads = 4          # Capped to prevent Rayon x ORT oversubscription
 max_intern_threads = 8
-ui_telemetry_url = "http://127.0.0.1:8766/v1/telemetry/event"
+ui_telemetry_url = "http://127.0.0.1:8777/v1/telemetry/event"
 
 [recall]
 default_depth = "fast"        # "fast" | "deep"

@@ -73,10 +73,34 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
-    let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let app = build_router(state);
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("Locira 3D Living Brain UI & API listening on http://{addr}");
+    let mut listener = None;
+    let mut last_err = None;
+    for offset in 0..=20u16 {
+        let candidate_port = port.saturating_add(offset);
+        let addr: SocketAddr = format!("{host}:{candidate_port}").parse()?;
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let listener = match listener {
+        Some(l) => l,
+        None => {
+            return Err(last_err
+                .map(anyhow::Error::from)
+                .unwrap_or_else(|| anyhow::anyhow!("Unable to bind port {port}..={}", port + 20)));
+        }
+    };
+    let actual_addr = listener.local_addr()?;
+    println!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
+    tracing::info!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     axum::serve(listener, app).await?;
     Ok(())
 }
