@@ -58,9 +58,10 @@
       if (!base) return Promise.resolve(makeDemoBrain());
       var cap = Math.max(1, opts.cap || 3000);
       var priv = opts.includePrivate ? "1" : "0";
+      var asOfQ = opts.asOf ? ("&as_of=" + encodeURIComponent(opts.asOf)) : "";
 
       return Promise.all([
-        getJSON(base, "/v1/viewer/items?limit=" + cap + "&offset=0&include_private=" + priv),
+        getJSON(base, "/v1/viewer/items?limit=" + cap + "&offset=0&include_private=" + priv + asOfQ),
         getJSON(base, "/v1/viewer/edges?min_strength=0.15&limit=5000"),
         getJSON(base, "/v1/viewer/stats"),
         getJSON(base, "/v1/viewer/regions"),
@@ -140,6 +141,57 @@
           params: { name: "locira_report_outcome", arguments: { item_id: itemId, outcome: outcome, session_id: "brain_ui" } },
         }),
       }).then(function (r) { return r.ok ? r.json() : null; });
+    },
+
+    listPokes: function (base) {
+      if (!base) return Promise.resolve({ pokes: [] });
+      return getJSON(base, "/v1/attention/pokes?scan=1&status=all&limit=40").catch(function () { return { pokes: [] }; });
+    },
+
+    resolvePoke: function (base, id, status, snoozeHours) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/pokes/" + id + "/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: status, snooze_hours: snoozeHours || null, note: "Resolved via 3D HUD" }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    dispatchPoke: function (base, id, dryRun) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ poke_id: id || null, dry_run: dryRun !== false }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    listSim: function (base) {
+      if (!base) return Promise.resolve({ problems: [] });
+      return getJSON(base, "/v1/sim/problems?status=all&limit=40").catch(function () { return { problems: [] }; });
+    },
+
+    rsiStatus: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/rsi/status").catch(function () { return null; });
+    },
+
+    rsiTuneCpu: function (base, apply) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/rsi/tune-recall", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: !!apply }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    rsiRollback: function (base, runId) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/rsi/rollback/" + runId, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
   };
 })();

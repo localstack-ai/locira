@@ -2241,6 +2241,14 @@ impl DualBrainStore {
     }
 
     pub fn import_items_jsonl(&self, content: &str) -> Result<PackImportResult> {
+        self.import_items_jsonl_with_trust(content, false)
+    }
+
+    pub fn import_items_jsonl_with_trust(
+        &self,
+        content: &str,
+        trust_pack: bool,
+    ) -> Result<PackImportResult> {
         let target = if self.project_db.is_some() {
             StoreTarget::Project
         } else {
@@ -2260,6 +2268,15 @@ impl DualBrainStore {
             rec.title = scrub_secrets(&rec.title);
             rec.content = scrub_secrets(&rec.content);
             rec.origin = "consolidation".into();
+            if !trust_pack {
+                if let Some(ref mut l) = rec.lesson {
+                    if l.stage == "graduated" {
+                        l.stage = "probationary".into();
+                        l.success_count = l.success_count.min(2);
+                        rec.brain_region = "hippocampus".into();
+                    }
+                }
+            }
             if existing.contains_key(&rec.uid) {
                 skipped += 1;
             } else {
@@ -4329,6 +4346,70 @@ impl DualBrainStore {
             )?;
             Ok(())
         })
+    }
+
+    pub fn blame_item(&self, id_or_uid: &str) -> Result<Value> {
+        let numeric_id = id_or_uid.parse::<i64>().ok();
+        let mut candidates: Vec<(&str, &Arc<SqliteDb>)> = Vec::new();
+        if let Some(ref p) = self.project_db {
+            candidates.push(("project", p));
+        }
+        candidates.push(("permanent", &self.permanent_db));
+
+        for (label, db) in candidates {
+            let found: Option<Value> = db.read(|conn| {
+                let row: Option<(i64, String, String, String, String, String, Option<String>, i64, Option<i64>)> = if let Some(nid) = numeric_id {
+                    conn.query_row(
+                        "SELECT id, uid, origin, kind, title, brain_region, branch, valid_from, valid_until FROM items WHERE id = ?1",
+                        params![nid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+                    )
+                    .ok()
+                } else {
+                    conn.query_row(
+                        "SELECT id, uid, origin, kind, title, brain_region, branch, valid_from, valid_until FROM items WHERE uid = ?1",
+                        params![id_or_uid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+                    )
+                    .ok()
+                };
+                let Some((id, uid, origin, kind, title, region, branch, v_from, v_until)) = row else {
+                    return Ok(None);
+                };
+                let mut stmt = conn.prepare("SELECT file_path, status, sha256 FROM file_anchors WHERE item_id = ?1")?;
+                let anchors: Vec<Value> = stmt
+                    .query_map(params![id], |r| {
+                        Ok(serde_json::json!({ "file_path": r.get::<_, String>(0)?, "status": r.get::<_, String>(1)?, "sha256": r.get::<_, String>(2)? }))
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                let mut ev_stmt = conn.prepare("SELECT session_id, outcome, note, created_at FROM evidence_log WHERE lesson_id = ?1 ORDER BY id DESC")?;
+                let evidence: Vec<Value> = ev_stmt
+                    .query_map(params![id], |r| {
+                        Ok(serde_json::json!({ "session_id": r.get::<_, String>(0)?, "outcome": r.get::<_, String>(1)?, "note": r.get::<_, Option<String>>(2)?, "created_at": r.get::<_, i64>(3)? }))
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(Some(serde_json::json!({
+                    "store": label,
+                    "id": id,
+                    "uid": uid,
+                    "origin": origin,
+                    "kind": kind,
+                    "title": title,
+                    "brain_region": region,
+                    "branch": branch,
+                    "valid_from": v_from,
+                    "valid_until": v_until,
+                    "anchors": anchors,
+                    "evidence": evidence,
+                })))
+            })?;
+            if let Some(val) = found {
+                return Ok(val);
+            }
+        }
+        anyhow::bail!("Memory '{id_or_uid}' not found in permanent or project stores")
     }
 }
 

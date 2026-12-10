@@ -33,6 +33,8 @@
       <button id="btnClearFocus" class="btn hidden" data-tip="Unfreeze Brain (Esc)|Clears the search highlight, thaws all frozen neurons & tubes, and resumes normal view.">Unfreeze</button>
       <button id="btnLayout" class="btn btn-accent" data-tip="Switch 3D Layout|Toggles between the Anatomical Brain Atlas (7 neuroanatomical lobes) and Semantic 3D spread.">Brain Atlas</button>
       <button id="btnPauseFire" class="btn hidden" data-tip="Pause Firing Playback|Pauses or resumes real-time recall firing animations.">Pause</button>
+      <button id="btnRecordDemo" class="btn" data-tip="Record 15s WebM Demo|Captures a 60fps WebM video directly from the 3D Living Brain canvas.">● Record</button>
+      <button id="btnOpsDrawer" class="btn" data-tip="Attention, SIM & RSI Drawer|Inspect live Attention Pokes, SIM failure histories, and Bounded RSI runs.">Ops HUD</button>
     </div>
   </div>
 
@@ -173,6 +175,8 @@
       </select>
     </label>
     <label class="chk-pill" data-tip="Include Private Memories|When checked, also displays memories marked 'private' (secrets always remain masked)."><input id="fPrivate" type="checkbox" /><span>PRIVATE</span></label>
+    <label class="sel-pill" data-tip="Bi-Temporal Time Travel|Inspect brain state active on a historical date (--as-of)."><span>AS OF</span><input id="fAsOf" type="date" style="background:transparent;border:0;color:#e2e8f0;font-size:11px;" /></label>
+    <button id="btnClearAsOf" class="btn hidden" data-tip="Return to Present|Clears the Time-Travel date filter.">Now</button>
     <span id="visCount" class="vis-count" data-tip="Visible Neuron Count|Shows how many memory neurons match your current lobe/type/privacy filters."></span>
     <div id="regionChips" class="chip-row"></div>
     <button id="btnHome" class="btn" data-tip="Home View|Unfreezes any active search, clears popup, and resets the camera to the whole brain.">Home</button>
@@ -180,11 +184,28 @@
     <button id="btnGear" class="btn" data-tip="Open Cognitive Tuner|Configure 7 Intern weights, Mastery Gate rules, 3D visuals, and Sleep Model APIs.">⚙ Tuner</button>
   </div>
 
+  <aside id="opsDrawer" class="glass hidden">
+    <div class="ops-head">
+      <div class="ops-tabs">
+        <button id="tabOpsPokes" class="btn btn-sm btn-accent">Attention</button>
+        <button id="tabOpsSim" class="btn btn-sm">SIM</button>
+        <button id="tabOpsRsi" class="btn btn-sm">RSI</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);"><input id="chkDemoMode" type="checkbox" />Demo Redact</label>
+        <button id="btnCloseOps" class="btn btn-sm">✕</button>
+      </div>
+    </div>
+    <div id="opsStatus" class="set-status" style="margin:6px 0;"></div>
+    <div id="opsBody" class="ops-body"></div>
+  </aside>
+
   <script src="vendor/three.min.js"></script>
   <script src="js/api-adapter.js"></script>
   <script src="js/synapse-fx.js"></script>
   <script src="js/vr-quest.js"></script>
   <script src="js/brain-atlas.js"></script>
+  <script src="js/recorder.js"></script>
   <script src="js/hud.js"></script>
 </body>
 </html>

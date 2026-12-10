@@ -69,7 +69,7 @@ pub fn write_records_atomic(path: &Path, records: &HashMap<String, JsonlRecord>)
         std::fs::create_dir_all(parent)?;
     }
     let mut list: Vec<&JsonlRecord> = records.values().collect();
-    list.sort_by_key(|r| (r.created_at, r.uid.clone()));
+    list.sort_by(|a, b| a.uid.cmp(&b.uid).then_with(|| a.created_at.cmp(&b.created_at)));
 
     let tmp = path.with_extension("jsonl.tmp");
     {

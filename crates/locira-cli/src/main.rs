@@ -2,6 +2,7 @@ mod ferro_import;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use locira_core::ambient::{discover_transcript_files, extract_ambient_signals};
 use locira_core::attention::{build_poke_prompt, dispatch_poke};
 use locira_core::belief::parse_as_of_timestamp;
 use locira_core::rsi::evaluate_verification_check;
@@ -19,7 +20,10 @@ use locira_infer_onnx::{
 use locira_mcp::run_stdio_server;
 use locira_media::ingest_file;
 use locira_server::{serve, AppState, BroadcastTelemetrySink};
-use locira_store_sqlite::{export_ctxpack, import_ctxpack, DualBrainStore};
+use locira_store_sqlite::jsonl::{read_records_dedup, JsonlRecord};
+use locira_store_sqlite::{
+    export_ctxpack_with_meta, import_ctxpack_with_trust, inspect_ctxpack, DualBrainStore,
+};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -181,6 +185,31 @@ enum Commands {
     Rsi {
         #[command(subcommand)]
         action: RsiCmd,
+    },
+    /// Watch local AI agent transcripts passively, scrub secrets, and extract decisions, lessons & pokes
+    Watch {
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        path: Option<PathBuf>,
+        #[arg(long, default_value = "manual")]
+        agent: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show memory & skill changes between a git ref (default HEAD) and current .locira/memories.jsonl
+    Diff {
+        #[arg(default_value = "HEAD")]
+        git_ref: String,
+    },
+    /// Trace origin, mastery evidence, file anchors, and git provenance of a memory item
+    Blame {
+        id_or_uid: String,
+    },
+    /// Generate a Markdown PR summary of AI memories and graduated skills learned since base_ref
+    PrSummary {
+        #[arg(default_value = "HEAD")]
+        base_ref: String,
     },
 }
 
@@ -398,9 +427,20 @@ enum PackCmd {
         topic: Option<String>,
         #[arg(long)]
         graduated_only: bool,
+        #[arg(long)]
+        pack_id: Option<String>,
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long = "model")]
+        tested_models: Vec<String>,
+    },
+    Inspect {
+        in_path: PathBuf,
     },
     Import {
         in_path: PathBuf,
+        #[arg(long)]
+        trust_pack: bool,
     },
 }
 
@@ -909,12 +949,27 @@ async fn main() -> Result<()> {
                     out_path,
                     topic,
                     graduated_only,
+                    pack_id,
+                    domain,
+                    tested_models,
                 } => {
-                    let rep = export_ctxpack(&store, &out_path, topic.as_deref(), graduated_only)?;
+                    let rep = export_ctxpack_with_meta(
+                        &store,
+                        &out_path,
+                        topic.as_deref(),
+                        graduated_only,
+                        pack_id.as_deref(),
+                        domain.as_deref(),
+                        tested_models,
+                    )?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
                 }
-                PackCmd::Import { in_path } => {
-                    let rep = import_ctxpack(&store, &in_path)?;
+                PackCmd::Inspect { in_path } => {
+                    let rep = inspect_ctxpack(&in_path)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                PackCmd::Import { in_path, trust_pack } => {
+                    let rep = import_ctxpack_with_trust(&store, &in_path, trust_pack)?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
                 }
             }
@@ -1537,9 +1592,266 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Commands::Watch {
+            once,
+            path,
+            agent,
+            dry_run,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let cfg = store.config.read().clone();
+            let user_home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.clone());
+
+            let run_once = || -> Result<serde_json::Value> {
+                let mut files: Vec<(String, PathBuf)> = if let Some(ref p) = path {
+                    if p.is_dir() {
+                        discover_transcript_files(p, &cfg.ambient.sources, &cfg.ambient.exclude_paths)
+                    } else {
+                        vec![(agent.clone(), p.clone())]
+                    }
+                } else {
+                    discover_transcript_files(&user_home, &cfg.ambient.sources, &cfg.ambient.exclude_paths)
+                };
+                if files.is_empty() && path.is_none() {
+                    files = Vec::new();
+                }
+
+                let mut files_scanned = 0usize;
+                let mut extracted_count = 0usize;
+                let mut stored_count = 0usize;
+                let mut previews = Vec::new();
+
+                for (ag, fpath) in files {
+                    let Ok(bytes) = std::fs::read(&fpath) else {
+                        continue;
+                    };
+                    files_scanned += 1;
+                    let key = fpath.to_string_lossy().to_string();
+                    let offset = store.get_ambient_cursor(&key).unwrap_or(0) as usize;
+                    if offset >= bytes.len() {
+                        continue;
+                    }
+                    let slice_end = (offset + cfg.ambient.max_bytes_per_tick).min(bytes.len());
+                    let chunk = String::from_utf8_lossy(&bytes[offset..slice_end]);
+                    let signals = extract_ambient_signals(&ag, &chunk, cfg.ambient.min_salience);
+                    extracted_count += signals.len();
+
+                    for sig in signals {
+                        if dry_run {
+                            previews.push(sig);
+                            continue;
+                        }
+                        if sig.is_lesson && cfg.ambient.auto_extract_lessons {
+                            let _ = store.record_lesson(
+                                &RecordLessonRequest {
+                                    title: sig.title.clone(),
+                                    trigger_pattern: sig.trigger_pattern.clone().unwrap_or_else(|| format!("ambient:{ag}")),
+                                    procedure_text: sig.procedure_text.clone().unwrap_or_else(|| sig.content.clone()),
+                                    anti_pattern: None,
+                                    verification_check: None,
+                                    scope: LessonScope::Project,
+                                    topic_path: Some(format!("ambient/{ag}")),
+                                    session_id: format!("ambient_{ag}"),
+                                    initial_outcome: Outcome::Success,
+                                },
+                                None,
+                            );
+                            stored_count += 1;
+                        } else {
+                            let kind = ItemKind::from_str(&sig.kind).unwrap_or(ItemKind::Episode);
+                            let _ = store.remember(
+                                &RememberRequest {
+                                    kind,
+                                    modality: Modality::Text,
+                                    origin: Origin::AgentInferred,
+                                    title: sig.title.clone(),
+                                    content: sig.content.clone(),
+                                    permanent: false,
+                                    topic_path: Some(format!("ambient/{ag}")),
+                                    project_uid: None,
+                                    agent_id: Some(ag.clone()),
+                                    branch: None,
+                                    pinned: false,
+                                    ephemeral: sig.due_at.is_some(),
+                                    event_time: sig.due_at,
+                                    expires_at: None,
+                                    sensitivity: Sensitivity::Normal,
+                                    file_anchors: vec![],
+                                    region_override: None,
+                                    metadata_json: None,
+                                },
+                                None,
+                                None,
+                            );
+                            stored_count += 1;
+                        }
+                        if sig.is_poke && cfg.ambient.auto_extract_pokes {
+                            let _ = store.scan_attention_pokes();
+                        }
+                    }
+
+                    if !dry_run {
+                        let _ = store.set_ambient_cursor(&key, &ag, slice_end as u64);
+                    }
+                }
+
+                Ok(json!({
+                    "files_scanned": files_scanned,
+                    "extracted": extracted_count,
+                    "stored": stored_count,
+                    "dry_run": dry_run,
+                    "previews": previews,
+                }))
+            };
+
+            if once || dry_run {
+                let res = run_once()?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                let poll = std::time::Duration::from_secs(cfg.ambient.poll_secs.max(3));
+                loop {
+                    let res = run_once()?;
+                    if res["stored"].as_u64().unwrap_or(0) > 0 {
+                        println!("{}", serde_json::to_string(&res)?);
+                    }
+                    tokio::time::sleep(poll).await;
+                }
+            }
+        }
+        Commands::Diff { git_ref } => {
+            let root = find_project_root(cli.project.as_deref())
+                .ok_or_else(|| anyhow::anyhow!("No project .locira/ folder found"))?;
+            let diff_rep = compute_git_memory_diff(&root, &git_ref)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&diff_rep)?);
+            } else {
+                println!("Locira Memory Diff vs {git_ref}:");
+                println!(
+                    "  Added: {} | Updated: {} | Superseded/Removed: {}",
+                    diff_rep["added"].as_array().map(|a| a.len()).unwrap_or(0),
+                    diff_rep["updated"].as_array().map(|a| a.len()).unwrap_or(0),
+                    diff_rep["removed"].as_array().map(|a| a.len()).unwrap_or(0),
+                );
+            }
+        }
+        Commands::Blame { id_or_uid } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let blame = compute_memory_blame(&store, root.as_deref(), &id_or_uid)?;
+            println!("{}", serde_json::to_string_pretty(&blame)?);
+        }
+        Commands::PrSummary { base_ref } => {
+            let root = find_project_root(cli.project.as_deref())
+                .ok_or_else(|| anyhow::anyhow!("No project .locira/ folder found"))?;
+            let diff_rep = compute_git_memory_diff(&root, &base_ref)?;
+            let added = diff_rep["added"].as_array().cloned().unwrap_or_default();
+            let updated = diff_rep["updated"].as_array().cloned().unwrap_or_default();
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&diff_rep)?);
+            } else {
+                println!("### Locira Memory Delta (`{base_ref}..HEAD`)\n");
+                println!("- **Added memories/skills:** {}", added.len());
+                for a in added.iter().take(10) {
+                    println!("  - `{}` — {}", a["kind"].as_str().unwrap_or("fact"), a["title"].as_str().unwrap_or(""));
+                }
+                println!("- **Updated / superseded:** {}", updated.len());
+                for u in updated.iter().take(10) {
+                    println!("  - `{}` — {}", u["kind"].as_str().unwrap_or("fact"), u["title"].as_str().unwrap_or(""));
+                }
+            }
+        }
     }
 
     Ok(())
+}
+
+fn parse_jsonl_map_str(raw: &str) -> std::collections::HashMap<String, JsonlRecord> {
+    let mut map = std::collections::HashMap::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Ok(rec) = serde_json::from_str::<JsonlRecord>(t) {
+            map.insert(rec.uid.clone(), rec);
+        }
+    }
+    map
+}
+
+fn compute_git_memory_diff(project_root: &Path, git_ref: &str) -> Result<serde_json::Value> {
+    let jsonl_path = project_root.join(".locira/memories.jsonl");
+    let current = read_records_dedup(&jsonl_path)?;
+
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .arg("show")
+        .arg(format!("{git_ref}:.locira/memories.jsonl"))
+        .output();
+
+    let prev = match out {
+        Ok(o) if o.status.success() => parse_jsonl_map_str(&String::from_utf8_lossy(&o.stdout)),
+        _ => std::collections::HashMap::new(),
+    };
+
+    let mut added = Vec::new();
+    let mut updated = Vec::new();
+    let mut removed = Vec::new();
+
+    for (uid, rec) in &current {
+        match prev.get(uid) {
+            None => added.push(json!({ "uid": uid, "kind": rec.kind, "title": rec.title, "brain_region": rec.brain_region })),
+            Some(old) if old.content_hash != rec.content_hash || old.freshness != rec.freshness => {
+                updated.push(json!({
+                    "uid": uid,
+                    "kind": rec.kind,
+                    "title": rec.title,
+                    "old_freshness": old.freshness,
+                    "new_freshness": rec.freshness,
+                }));
+            }
+            _ => {}
+        }
+    }
+    for (uid, old) in &prev {
+        if !current.contains_key(uid) {
+            removed.push(json!({ "uid": uid, "kind": old.kind, "title": old.title }));
+        }
+    }
+
+    Ok(json!({
+        "git_ref": git_ref,
+        "added": added,
+        "updated": updated,
+        "removed": removed,
+    }))
+}
+
+fn compute_memory_blame(
+    store: &DualBrainStore,
+    project_root: Option<&Path>,
+    id_or_uid: &str,
+) -> Result<serde_json::Value> {
+    let mut val = store.blame_item(id_or_uid)?;
+    if let (Some(root), Some(uid)) = (project_root, val["uid"].as_str().map(|s| s.to_string())) {
+        if let Ok(out) = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["log", "-n", "3", "--oneline", "-S", &uid, "--", ".locira/memories.jsonl"])
+            .output()
+        {
+            let commits: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| l.to_string())
+                .collect();
+            val["git_commits"] = json!(commits);
+        }
+    }
+    Ok(val)
 }
 
 async fn run_cpu_benchmark(item_count: usize) -> Result<serde_json::Value> {

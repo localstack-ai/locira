@@ -8,4 +8,7 @@ pub use dual_brain::{
     DualBrainStore, ReindexReport, ViewerEdgeDto, ViewerItemDto, ViewerRegionDto, ViewerStatsDto,
     ViewerTopicDto,
 };
-pub use pack::{export_ctxpack, import_ctxpack, PackExportResult, PackImportResult};
+pub use pack::{
+    export_ctxpack, export_ctxpack_with_meta, import_ctxpack, import_ctxpack_with_trust,
+    inspect_ctxpack, CtxPackInspectResult, PackExportResult, PackImportResult,
+};

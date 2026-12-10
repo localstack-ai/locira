@@ -17,7 +17,8 @@
   var state = {
     brain: null,
     data: null,
-    filters: { region: "all", type: "all", priv: false },
+    filters: { region: "all", type: "all", priv: false, asOf: null },
+    opsTab: "pokes",
     recalls: [],
     playbackSpeed: 1.0,
     settings: Object.assign({
@@ -79,7 +80,7 @@
       bdBox.appendChild(line);
     }
 
-    $("popBody").textContent = secret ? "[secret — content hidden]" : (it.text || it.snippet || "(no text)");
+    $("popBody").textContent = secret ? "[secret — content hidden]" : (FG.redactText ? FG.redactText(it.text || it.snippet || "(no text)") : (it.text || it.snippet || "(no text)"));
 
     var mediaBox = $("popMedia");
     mediaBox.innerHTML = "";
@@ -356,9 +357,10 @@
   }
 
   function loadBrain(includePrivate) {
-    return FG.api.load({ includePrivate: !!includePrivate }).then(function (data) {
+    return FG.api.load({ includePrivate: !!includePrivate, asOf: state.filters.asOf }).then(function (data) {
       state.data = data;
-      $("sourceBadge").textContent = data.source + " · " + data.items.length + " neurons";
+      var suffix = state.filters.asOf ? (" · As Of " + new Date(state.filters.asOf * 1000).toISOString().slice(0, 10)) : "";
+      $("sourceBadge").textContent = data.source + " · " + data.items.length + " neurons" + suffix;
       state.brain.setData(data);
       renderRegionChips();
       applyFilters();
@@ -772,6 +774,161 @@
     };
 
     loadBrain(false).then(function () { brain.start(); });
+
+    function setOpsTabActive(tab) {
+      state.opsTab = tab;
+      [["tabOpsPokes", "pokes"], ["tabOpsSim", "sim"], ["tabOpsRsi", "rsi"]].forEach(function (pair) {
+        var el = $(pair[0]);
+        if (el) el.classList.toggle("btn-accent", pair[1] === tab);
+      });
+      renderOpsDrawer();
+    }
+
+    function mkEl(tag, cls, text) {
+      var el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = FG.redactText ? FG.redactText(text) : String(text);
+      return el;
+    }
+
+    function renderOpsDrawer() {
+      var body = $("opsBody");
+      var st = $("opsStatus");
+      if (!body) return;
+      var base = state.data && state.data.baseUrl;
+      body.innerHTML = "";
+      if (!base) {
+        if (st) st.textContent = "Demo mode — start live Locira server for live Attention / SIM / RSI data.";
+        return;
+      }
+      if (st) st.textContent = "Loading " + state.opsTab + "…";
+
+      if (state.opsTab === "pokes") {
+        FG.api.listPokes(base).then(function (res) {
+          var pokes = (res && res.pokes) || [];
+          if (st) st.textContent = pokes.length + " Attention poke(s)";
+          body.innerHTML = "";
+          if (!pokes.length) { body.appendChild(mkEl("div", "ops-card-meta", "No active pokes.")); return; }
+          pokes.slice(0, 25).forEach(function (p) {
+            var card = mkEl("div", "ops-card");
+            card.appendChild(mkEl("div", "ops-card-title", "#" + p.id + " [" + p.kind + "] " + p.title));
+            card.appendChild(mkEl("div", "ops-card-meta", "status=" + p.status + " · score=" + Number(p.score || 0).toFixed(2) + " · region=" + p.brain_region));
+            card.appendChild(mkEl("div", "", p.body));
+            var acts = mkEl("div", "ops-card-actions");
+            var bDone = mkEl("button", "btn btn-sm", "Done");
+            bDone.onclick = function () { FG.api.resolvePoke(base, p.id, "done").then(renderOpsDrawer); };
+            var bSnooze = mkEl("button", "btn btn-sm", "Snooze 24h");
+            bSnooze.onclick = function () { FG.api.resolvePoke(base, p.id, "snoozed", 24).then(renderOpsDrawer); };
+            var bDry = mkEl("button", "btn btn-sm", "Dry-Run");
+            bDry.onclick = function () {
+              FG.api.dispatchPoke(base, p.id, true).then(function (d) {
+                if (st && d) st.textContent = "Dry-Run [" + (d.executor || "none") + "]: " + (d.command_preview || "ok");
+              });
+            };
+            acts.appendChild(bDone); acts.appendChild(bSnooze); acts.appendChild(bDry);
+            card.appendChild(acts);
+            body.appendChild(card);
+          });
+        });
+      } else if (state.opsTab === "sim") {
+        FG.api.listSim(base).then(function (res) {
+          var probs = (res && res.problems) || [];
+          if (st) st.textContent = probs.length + " SIM problem record(s)";
+          body.innerHTML = "";
+          if (!probs.length) { body.appendChild(mkEl("div", "ops-card-meta", "No SIM problems logged yet.")); return; }
+          probs.forEach(function (rec) {
+            var p = rec.problem || {};
+            var atts = rec.attempts || [];
+            var card = mkEl("div", "ops-card");
+            card.appendChild(mkEl("div", "ops-card-title", p.code + " [" + p.status + " | " + (p.failure_class || "unknown") + "]"));
+            card.appendChild(mkEl("div", "", p.root_cause));
+            card.appendChild(mkEl("div", "ops-card-meta", atts.length + " attempt(s)" + (rec.aliases && rec.aliases.length ? " · aliases: " + rec.aliases.join(",") : "")));
+            atts.slice(-2).forEach(function (a) {
+              card.appendChild(mkEl("div", "ops-card-meta", "• " + (a.model_id || "model") + ": " + a.what + " (" + a.passed + "/" + a.total + ", missed=" + (a.missed || []).length + ")"));
+            });
+            body.appendChild(card);
+          });
+        });
+      } else if (state.opsTab === "rsi") {
+        FG.api.rsiStatus(base).then(function (res) {
+          var runs = (res && res.runs) || [];
+          var profs = (res && res.profiles) || [];
+          if (st) st.textContent = profs.length + " profile(s), " + runs.length + " RSI run(s)";
+          body.innerHTML = "";
+          var ctrl = mkEl("div", "ops-card-actions");
+          var bShadow = mkEl("button", "btn btn-sm", "CPU Tune (Shadow)");
+          bShadow.onclick = function () { FG.api.rsiTuneCpu(base, false).then(renderOpsDrawer); };
+          var bApply = mkEl("button", "btn btn-sm btn-accent", "CPU Tune & Apply");
+          bApply.onclick = function () { FG.api.rsiTuneCpu(base, true).then(renderOpsDrawer); };
+          ctrl.appendChild(bShadow); ctrl.appendChild(bApply);
+          body.appendChild(ctrl);
+
+          runs.forEach(function (r) {
+            var card = mkEl("div", "ops-card");
+            card.appendChild(mkEl("div", "ops-card-title", "Run #" + r.id + " [" + r.status + "] · " + r.mode));
+            card.appendChild(mkEl("div", "ops-card-meta", r.target_model_id + " · score " + Number(r.baseline_score).toFixed(3) + " → " + Number(r.final_score).toFixed(3)));
+            if (r.base_profile_id && r.status === "completed") {
+              var acts = mkEl("div", "ops-card-actions");
+              var bRb = mkEl("button", "btn btn-sm", "Rollback");
+              bRb.onclick = function () { FG.api.rsiRollback(base, r.id).then(renderOpsDrawer); };
+              acts.appendChild(bRb);
+              card.appendChild(acts);
+            }
+            body.appendChild(card);
+          });
+        });
+      }
+    }
+
+    if ($("btnRecordDemo")) {
+      $("btnRecordDemo").onclick = function () {
+        if (!FG.recorder) return;
+        FG.recorder.toggle($("universeCanvas"), 15, function (recording, msg) {
+          $("btnRecordDemo").classList.toggle("recording", recording);
+          $("btnRecordDemo").textContent = recording ? "■ Stop" : "● Record";
+          if (msg) $("firingStatus").textContent = msg;
+        });
+      };
+    }
+
+    if ($("btnOpsDrawer")) {
+      $("btnOpsDrawer").onclick = function () {
+        $("opsDrawer").classList.toggle("hidden");
+        if (!$("opsDrawer").classList.contains("hidden")) renderOpsDrawer();
+      };
+    }
+    if ($("btnCloseOps")) $("btnCloseOps").onclick = function () { $("opsDrawer").classList.add("hidden"); };
+    if ($("tabOpsPokes")) $("tabOpsPokes").onclick = function () { setOpsTabActive("pokes"); };
+    if ($("tabOpsSim")) $("tabOpsSim").onclick = function () { setOpsTabActive("sim"); };
+    if ($("tabOpsRsi")) $("tabOpsRsi").onclick = function () { setOpsTabActive("rsi"); };
+    if ($("chkDemoMode")) {
+      $("chkDemoMode").onchange = function () {
+        FG.demoMode = !!$("chkDemoMode").checked;
+        if (!$("opsDrawer").classList.contains("hidden")) renderOpsDrawer();
+      };
+    }
+    if ($("fAsOf")) {
+      $("fAsOf").onchange = function () {
+        var val = $("fAsOf").value;
+        if (val) {
+          var ts = Math.floor(new Date(val + "T23:59:59Z").getTime() / 1000);
+          state.filters.asOf = isFinite(ts) ? ts : null;
+          $("btnClearAsOf").classList.remove("hidden");
+        } else {
+          state.filters.asOf = null;
+          $("btnClearAsOf").classList.add("hidden");
+        }
+        loadBrain(state.filters.priv);
+      };
+    }
+    if ($("btnClearAsOf")) {
+      $("btnClearAsOf").onclick = function () {
+        state.filters.asOf = null;
+        if ($("fAsOf")) $("fAsOf").value = "";
+        $("btnClearAsOf").classList.add("hidden");
+        loadBrain(state.filters.priv);
+      };
+    }
   }
 
   window.addEventListener("DOMContentLoaded", boot);
