@@ -15,14 +15,14 @@
   FG.REGIONS = REGIONS;
 
   var TEAM_SPECS = [
-    { key: "researcher", role: "Lead Researcher", sub: "Query & Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52],  targetRegion: "pfc" },
-    { key: "permanent",  role: "Permanent",       sub: "Long-Term Rules",   color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94], targetRegion: "neocortex" },
-    { key: "visual",     role: "Visual",          sub: "Occipital Media",   color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72],targetRegion: "occipital" },
-    { key: "archivist",  role: "Archivist",       sub: "FTS5 Lexicon",      color: "#fb923c", unitPos: [-1.84, 0.10, 0.06], targetRegion: "temporal" },
-    { key: "associator", role: "Associator",      sub: "Semantic Vectors",  color: "#a855f7", unitPos: [1.84, 0.14, 0.14],  targetRegion: "hippocampus" },
-    { key: "connector",  role: "Connector",       sub: "Synapse Graph",     color: "#34d399", unitPos: [1.22, 0.94, -1.00], targetRegion: "neocortex" },
-    { key: "historian",  role: "Historian",       sub: "Timeline & Events", color: "#facc15", unitPos: [-1.36, -0.52, 1.06],targetRegion: "temporal" },
-    { key: "auditor",    role: "Auditor",         sub: "Trust & Safety",    color: "#f43f5e", unitPos: [1.36, -0.52, 1.06], targetRegion: "amygdala" },
+    { key: "researcher", role: "Lead Researcher", sub: "Query & Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52],  targetRegion: "pfc",         desc: "Routes your query to the 7 interns, combines their findings, reranks top memories, and builds the final brief." },
+    { key: "permanent",  role: "Permanent",       sub: "Long-Term Rules",   color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94], targetRegion: "neocortex",   desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
+    { key: "visual",     role: "Visual",          sub: "Occipital Media",   color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72],targetRegion: "occipital",   desc: "Searches 512-dim visual embeddings, OCR text, screenshots, diagrams, and video keyframes in the Occipital Lobe." },
+    { key: "archivist",  role: "Archivist",       sub: "FTS5 Lexicon",      color: "#fb923c", unitPos: [-1.84, 0.10, 0.06], targetRegion: "temporal",    desc: "Runs fast BM25 keyword and exact-phrase search across titles, content, notes, OCR, and transcripts." },
+    { key: "associator", role: "Associator",      sub: "Semantic Vectors",  color: "#a855f7", unitPos: [1.84, 0.14, 0.14],  targetRegion: "hippocampus", desc: "Finds conceptually related memories by cosine similarity using 384-dim embeddings, even without exact keywords." },
+    { key: "connector",  role: "Connector",       sub: "Synapse Graph",     color: "#34d399", unitPos: [1.22, 0.94, -1.00], targetRegion: "neocortex",   desc: "Walks 1-2 hops along linked white-matter tubes (fixes, supports, caused_by) to pull connected context." },
+    { key: "historian",  role: "Historian",       sub: "Timeline & Events", color: "#facc15", unitPos: [-1.36, -0.52, 1.06],targetRegion: "temporal",    desc: "Tracks recent activity, upcoming deadline Comets, and probationary lessons close to graduating." },
+    { key: "auditor",    role: "Auditor",         sub: "Trust & Safety",    color: "#f43f5e", unitPos: [1.36, -0.52, 1.06], targetRegion: "amygdala",    desc: "Checks rules, active warnings, and file integrity while suppressing quarantined low-trust memories." },
   ];
 
   function computeBrainScale(itemCount) {
@@ -178,8 +178,9 @@
     });
   }
 
-  function sculptHemisphereGeometry(side) {
-    var geo = new THREE.SphereGeometry(1.0, 96, 72);
+  /* Sculpt 1 continuous whole-brain cerebrum mesh across left + center + right (no center gap). */
+  function sculptUnifiedCerebrumGeometry() {
+    var geo = new THREE.SphereGeometry(1.0, 112, 84);
     var pos = geo.attributes.position;
     var sulcusAttr = new Float32Array(pos.count);
 
@@ -188,44 +189,55 @@
       var uy = pos.getY(i);
       var uz = pos.getZ(i);
 
-      var x = ux * 0.49;
-      var y = uy * 0.79;
-      var z = uz * 1.17;
+      // Continuous brain width (0.86 half-width = full symmetrical cerebrum connected across x=0)
+      var x = ux * 0.86;
+      var y = uy * 0.78;
+      var z = uz * 1.18;
 
       var frontFactor = Math.max(0.0, uz);
       var backFactor = Math.max(0.0, -uz);
-      x *= 1.0 - 0.16 * frontFactor * frontFactor - 0.22 * backFactor * backFactor;
-      y *= 1.0 - 0.14 * frontFactor * frontFactor - 0.16 * backFactor * backFactor;
-      y += 0.11 * Math.exp(-uz * uz * 2.2) * (1.0 - Math.max(0.0, -uy));
+      x *= 1.0 - 0.18 * frontFactor * frontFactor - 0.22 * backFactor * backFactor;
+      y *= 1.0 - 0.13 * frontFactor * frontFactor - 0.16 * backFactor * backFactor;
+      y += 0.12 * Math.exp(-uz * uz * 2.1) * (1.0 - Math.max(0.0, -uy));
 
-      if (y < -0.25) y = -0.25 + (y + 0.25) * 0.42;
+      // Gently flatten underside of frontal & occipital base
+      if (y < -0.24) y = -0.24 + (y + 0.24) * 0.42;
 
-      var tempMask = Math.exp(-Math.pow((uz - 0.14) / 0.46, 2.0)) * Math.exp(-Math.pow((uy + 0.36) / 0.34, 2.0));
-      var lateralMask = Math.max(0.0, side * ux);
-      x += side * tempMask * lateralMask * 0.21;
-      y -= tempMask * 0.22;
-      z += tempMask * 0.08;
-
-      var sylvianLine = -0.14 + 0.30 * (uz - 0.15);
-      var distSyl = Math.abs(uy - sylvianLine);
-      if (uz > -0.35 && uz < 0.65 && lateralMask > 0.25) {
-        var sylGroove = Math.exp(-Math.pow(distSyl / 0.085, 2.0)) * lateralMask;
-        x -= side * sylGroove * 0.095;
+      // Symmetrical Temporal Lobes bulging laterally & inferiorly on both sides
+      var tempMask = Math.exp(-Math.pow((uz - 0.14) / 0.45, 2.0)) * Math.exp(-Math.pow((uy + 0.36) / 0.34, 2.0));
+      var absUx = Math.abs(ux);
+      var sideSign = ux >= 0 ? 1.0 : -1.0;
+      if (absUx > 0.25) {
+        x += sideSign * tempMask * absUx * 0.16;
+        y -= tempMask * 0.21 * absUx;
+        z += tempMask * 0.06 * absUx;
       }
 
-      if (side * x < 0.02) x = side * (0.04 + (side * x + 1.0) * 0.015);
-      x += side * 0.38;
+      // Symmetrical Sylvian (Lateral) Fissures above both temporal lobes
+      var sylvianLine = -0.14 + 0.30 * (uz - 0.15);
+      var distSyl = Math.abs(uy - sylvianLine);
+      var sylCrease = 0.0;
+      if (uz > -0.35 && uz < 0.65 && absUx > 0.38) {
+        sylCrease = Math.exp(-Math.pow(distSyl / 0.085, 2.0)) * (absUx - 0.30);
+        x -= sideSign * sylCrease * 0.085;
+      }
 
-      var ridge = gyriField(x * 1.18, y * 1.18, z * 1.18);
-      var medialFade = Math.min(1.0, Math.abs(x - side * 0.04) * 3.0);
-      var disp = (ridge - 0.42) * 0.082 * medialFade;
+      // Realistic shallow midline longitudinal fissure groove (solid center, never split apart!)
+      var midGrooveTop = Math.exp(-Math.pow(ux / 0.11, 2.0)) * Math.max(0.0, uy + 0.35);
+      var midCrease = Math.min(1.0, midGrooveTop * 1.15);
+      y -= midCrease * 0.075;
+
+      // Mirror-perturbed organic cortical gyri/sulci folds across left, center, and right
+      var ridge = gyriField(x * 1.16, y * 1.16, z * 1.16);
+      var foldVal = ridge * (1.0 - 0.72 * midCrease) * (1.0 - 0.55 * Math.min(1.0, sylCrease));
+      var disp = (foldVal - 0.40) * 0.078;
       var len = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1.0;
       x += (ux / len) * disp;
       y += (uy / len) * disp;
       z += (uz / len) * disp;
 
       pos.setXYZ(i, x, y, z);
-      sulcusAttr[i] = ridge;
+      sulcusAttr[i] = foldVal;
     }
 
     geo.setAttribute("aSulcus", new THREE.BufferAttribute(sulcusAttr, 1));
@@ -233,8 +245,9 @@
     return geo;
   }
 
-  function sculptCerebellumLobe(side) {
-    var geo = new THREE.SphereGeometry(1.0, 54, 40);
+  /* Sculpt 1 continuous golden-amber Cerebellum (left lobe + central vermis + right lobe). */
+  function sculptUnifiedCerebellumGeometry() {
+    var geo = new THREE.SphereGeometry(1.0, 64, 44);
     var pos = geo.attributes.position;
     var sulcusAttr = new Float32Array(pos.count);
 
@@ -243,18 +256,20 @@
       var uy = pos.getY(i);
       var uz = pos.getZ(i);
 
-      var x = ux * 0.38 + side * 0.31;
-      var y = uy * 0.27 - 0.56;
-      var z = uz * 0.33 - 0.71;
+      // Bilateral cerebellum lobes joined cleanly across central vermis
+      var vermisNotch = Math.exp(-Math.pow(ux / 0.18, 2.0));
+      var x = ux * 0.64;
+      var y = uy * (0.27 - vermisNotch * 0.04) - 0.56;
+      var z = uz * (0.33 - vermisNotch * 0.05) - 0.71;
 
-      var folia = 0.5 + 0.5 * Math.sin(uy * 34.0 + ux * 2.8 + uz * 1.6);
-      var disp = (folia - 0.5) * 0.030;
+      var folia = 0.5 + 0.5 * Math.sin(uy * 34.0 + Math.abs(ux) * 2.8 + uz * 1.4);
+      var disp = (folia - 0.5) * 0.028;
       x += ux * disp;
       y += uy * disp;
       z += uz * disp;
 
       pos.setXYZ(i, x, y, z);
-      sulcusAttr[i] = folia;
+      sulcusAttr[i] = folia * (1.0 - vermisNotch * 0.25);
     }
     geo.setAttribute("aSulcus", new THREE.BufferAttribute(sulcusAttr, 1));
     geo.computeVertexNormals();
@@ -293,10 +308,8 @@
     var cerebMat = createCortexMaterial("#b45309", "#fbbf24", "#fef3c7", 0.30);
     var stemMat = createCortexMaterial("#92400e", "#f59e0b", "#fde68a", 0.34);
 
-    [-1, 1].forEach(function (side) {
-      group.add(new THREE.Mesh(sculptHemisphereGeometry(side), cortexMat));
-      group.add(new THREE.Mesh(sculptCerebellumLobe(side), cerebMat));
-    });
+    group.add(new THREE.Mesh(sculptUnifiedCerebrumGeometry(), cortexMat));
+    group.add(new THREE.Mesh(sculptUnifiedCerebellumGeometry(), cerebMat));
     group.add(new THREE.Mesh(buildBrainstemGeometry(), stemMat));
 
     var ccCurve = new THREE.CatmullRomCurve3([
@@ -681,40 +694,62 @@
     return { mesh: mesh, mat: mat };
   }
 
+  function drawRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
   function makeRoleSprite(name, sub, colorHex) {
     var c = document.createElement("canvas");
-    c.width = 384; c.height = 112;
+    c.width = 400; c.height = 116;
     var ctx = c.getContext("2d");
-    ctx.fillStyle = "rgba(8, 15, 32, 0.82)";
+    ctx.fillStyle = "rgba(8, 15, 32, 0.88)";
     ctx.strokeStyle = colorHex;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(8, 10, 368, 92, 22);
+    ctx.lineWidth = 3.5;
+    drawRoundedRect(ctx, 6, 8, 388, 100, 22);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = colorHex;
     ctx.beginPath();
-    ctx.arc(38, 42, 10, 0, Math.PI * 2);
+    ctx.arc(38, 44, 10, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 28px sans-serif";
-    ctx.fillText(name, 62, 50);
+    ctx.fillText(name, 62, 52);
 
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "20px sans-serif";
-    ctx.fillText(sub, 62, 82);
+    ctx.fillText(sub, 62, 84);
 
     var tex = new THREE.CanvasTexture(c);
-    var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    tex.needsUpdate = true;
+    var mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+    });
     var sp = new THREE.Sprite(mat);
-    sp.scale.set(3.2, 0.94, 1);
+    sp.scale.set(3.4, 1.0, 1);
+    sp.renderOrder = 999;
     return sp;
   }
 
   function buildResearchTeam(scene) {
     var teamGroup = new THREE.Group();
+    var teamHitMeshes = [];
     var profile = [
       new THREE.Vector2(0.00, -1.00),
       new THREE.Vector2(0.32, -1.00),
@@ -736,7 +771,9 @@
       var g = new THREE.Group();
       var holoMat = FG.synapse.createHologramPersonMaterial(spec.color);
       var body = new THREE.Mesh(bodyGeo, holoMat);
+      body.userData.teamMember = spec;
       g.add(body);
+      teamHitMeshes.push(body);
 
       var ringMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(spec.color),
@@ -764,7 +801,7 @@
       g.add(coreOrb);
 
       var sprite = makeRoleSprite(spec.role, spec.sub, spec.color);
-      sprite.position.set(0, 1.38, 0);
+      sprite.position.set(0, 1.42, 0);
       g.add(sprite);
 
       teamGroup.add(g);
@@ -791,12 +828,12 @@
         m.group.lookAt(0, up[1] * brainScale * 0.25, 0);
         // Anchor directly at the person's chest center orb
         m.worldAnchor.copy(m.group.position);
-        m.sprite.visible = !!showLabels;
+        m.sprite.visible = showLabels !== false;
       });
     }
 
     layout(6.2, true);
-    return { group: teamGroup, members: members, layout: layout };
+    return { group: teamGroup, members: members, hitMeshes: teamHitMeshes, layout: layout };
   }
 
   FG.scene = {
@@ -883,15 +920,22 @@
           camState.yaw -= dx * 0.006;
           camState.pitch = Math.max(-1.35, Math.min(1.35, camState.pitch + dy * 0.006));
           updateCamera();
-        } else if (callbacks.onHover && instMesh) {
+        } else if (!drag && e.target === canvas) {
           mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
           mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
           raycaster.setFromCamera(mouse, camera);
-          var hits = raycaster.intersectObject(instMesh);
+          var hits = instMesh ? raycaster.intersectObject(instMesh) : [];
           if (hits.length && nodes[hits[0].instanceId] && nodes[hits[0].instanceId].visible) {
-            callbacks.onHover(nodes[hits[0].instanceId], e.clientX, e.clientY);
+            if (callbacks.onHover) callbacks.onHover(nodes[hits[0].instanceId], e.clientX, e.clientY);
+          } else if (settings.showTeam !== false && layoutMode === "brain" && callbacks.onHoverTeam) {
+            var th = raycaster.intersectObjects(teamRig.hitMeshes, false);
+            if (th.length && th[0].object.userData.teamMember) {
+              callbacks.onHoverTeam(th[0].object.userData.teamMember, e.clientX, e.clientY);
+            } else {
+              if (callbacks.onHover) callbacks.onHover(null, e.clientX, e.clientY);
+            }
           } else {
-            callbacks.onHover(null, e.clientX, e.clientY);
+            if (callbacks.onHover) callbacks.onHover(null, e.clientX, e.clientY);
           }
         }
       });

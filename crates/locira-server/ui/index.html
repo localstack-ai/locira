@@ -10,18 +10,18 @@
   <canvas id="universeCanvas"></canvas>
 
   <div class="hud-top">
-    <div class="glass brand-pill">
+    <div class="glass brand-pill" data-tip="Locira Brain Status|Shows whether the viewer is connected to your live local Locira server or demo mode, plus the total loaded memory neurons.">
       <span class="brand-dot"></span>
       <span>Locira Brain</span>
       <span id="sourceBadge" style="color:var(--muted); font-weight:500;">Loading…</span>
     </div>
 
     <div id="topStats" class="glass stats-pill">
-      <div class="stat-box"><label>MEMORIES</label><b id="stItems">·</b></div>
-      <div class="stat-box"><label>TRACTS</label><b id="stLinks">·</b></div>
-      <div class="stat-box"><label>GRADUATED</label><b id="stGraduated">·</b></div>
-      <div class="stat-box"><label>CANDIDATES</label><b id="stCandidates">·</b></div>
-      <div class="tier-bars">
+      <div class="stat-box" data-tip="Total Memories|Total memory items currently loaded across Permanent Memory (~/.locira/permanent/) and your active project (.locira/)."><label>MEMORIES</label><b id="stItems">·</b></div>
+      <div class="stat-box" data-tip="White-Matter Tracts|Connected neural edges linking related memories (fixes, supports, caused_by, similarity)."><label>TRACTS</label><b id="stLinks">·</b></div>
+      <div class="stat-box" data-tip="Graduated Skills|Proven lessons that succeeded 3+ times across 2+ sessions and earned permanent placement in Basal Ganglia / Permanent Memory."><label>GRADUATED</label><b id="stGraduated">·</b></div>
+      <div class="stat-box" data-tip="Candidate Lessons|Early 1/3 or 2/3 lessons still proving themselves in local project memory before qualifying for Permanent Memory."><label>CANDIDATES</label><b id="stCandidates">·</b></div>
+      <div class="tier-bars" data-tip="Memory Temperature Tiers|HOT = pinned/core rules always prioritized; WARM = active project memories; COLD = older decaying or archived items.">
         <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
         <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
         <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
@@ -29,28 +29,29 @@
     </div>
 
     <div class="glass freeze-pill">
-      <span id="firingStatus">Brain Idle</span>
-      <button id="btnClearFocus" class="btn hidden" title="Unfreeze non-matching neurons and resume">Unfreeze</button>
-      <button id="btnLayout" class="btn btn-accent" title="Toggle Anatomical Brain Atlas vs. 3D Semantic Space">Brain Atlas</button>
-      <button id="btnPauseFire" class="btn hidden" title="Pause/Resume firing playback">Pause</button>
+      <span id="firingStatus" data-tip="Live Firing State|Shows whether the brain is idle, tracing a recall across the 7 interns, or frozen on search results.">Brain Idle</span>
+      <button id="btnClearFocus" class="btn hidden" data-tip="Unfreeze Brain (Esc)|Clears the search highlight, thaws all frozen neurons & tubes, and resumes normal view.">Unfreeze</button>
+      <button id="btnLayout" class="btn btn-accent" data-tip="Switch 3D Layout|Toggles between the Anatomical Brain Atlas (7 neuroanatomical lobes) and Semantic 3D spread.">Brain Atlas</button>
+      <button id="btnPauseFire" class="btn hidden" data-tip="Pause Firing Playback|Pauses or resumes real-time recall firing animations.">Pause</button>
     </div>
   </div>
 
   <!-- Live Recall Scrubber & History Bar -->
   <div id="recallBar" class="glass hidden">
     <span id="rbLabel" class="rb-label">Recall Wave</span>
-    <input id="rbScrubber" type="range" min="0" max="100" value="100" />
-    <label class="rb-speed">Speed
+    <input id="rbScrubber" type="range" min="0" max="100" value="100" data-tip="Recall Timeline Scrubber|Shows the progression of the current recall wave from intern dispatch to final brief." />
+    <label class="rb-speed" data-tip="Playback Speed|Slows down (0.5x) or speeds up (2x) the colored streak animations so you can inspect how interns search.">Speed
       <select id="rbSpeed">
         <option value="0.5">0.5×</option>
         <option value="1" selected>1×</option>
         <option value="2">2×</option>
       </select>
     </label>
-    <select id="rbHistory" title="Replay recent recalls"><option value="">Recent Recalls…</option></select>
+    <select id="rbHistory" data-tip="Replay Recent Recalls|Re-runs any of your last 10 recall queries so you can watch the intern traces fire again."><option value="">Recent Recalls…</option></select>
   </div>
 
   <div id="hoverTip" class="glass hidden"></div>
+  <div id="uiTooltip" class="glass hidden"></div>
 
   <aside id="memPopup" class="glass hidden">
     <div class="pop-head">
@@ -73,33 +74,33 @@
     <h3 style="margin:0 0 10px; font-size:15px;">Locira Brain &amp; Mastery Tuner</h3>
 
     <div class="set-sec">// 3D VIEWER CONTROLS</div>
-    <div class="set-row"><span>Auto-rotate</span><input id="setAutoRotate" type="checkbox" /></div>
-    <div class="set-row"><span>Rotation speed (<span id="valRotateSpeed">0.08</span>)</span>
+    <div class="set-row" data-tip="Auto-Rotate Brain|Gently spins the camera around the 3D brain when idle. Turning off freezes rotation permanently (auto-pauses during search freeze)."><span>Auto-rotate</span><input id="setAutoRotate" type="checkbox" /></div>
+    <div class="set-row" data-tip="Rotation Speed|Controls how fast the camera orbits when Auto-rotate is enabled."><span>Rotation speed (<span id="valRotateSpeed">0.08</span>)</span>
       <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
-    <div class="set-row"><span>Show 3D Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
-    <div class="set-row"><span>Show Research Team</span><input id="setShowTeam" type="checkbox" checked /></div>
-    <div class="set-row"><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
-    <div class="set-row"><span>Show Translucent Cortex</span><input id="setShowCortex" type="checkbox" checked /></div>
+    <div class="set-row" data-tip="Show 3D Worker Cards|Shows or hides the floating role cards above Lead Researcher and the 7 Specialist Interns around the brain."><span>Show 3D Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
+    <div class="set-row" data-tip="Show Research Team|Shows or hides the 8 holographic team members and their conduits into the brain."><span>Show Research Team</span><input id="setShowTeam" type="checkbox" checked /></div>
+    <div class="set-row" data-tip="Show Translucent Axon Tubes|Shows or hides all translucent 3D neural tubes connecting memories and brain centers."><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
+    <div class="set-row" data-tip="Show Translucent Cortex|Shows or hides the outer folded 3D brain shell around the neurons."><span>Show Translucent Cortex</span><input id="setShowCortex" type="checkbox" checked /></div>
 
     <div class="set-sec">// 7 SPECIALIST INTERNS</div>
     <div id="storeSetStatus" class="set-status"></div>
-    <div class="set-row"><span>Permanent Brain (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Visual Cortex (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Archivist FTS5 (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Associator Vec (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Connector Graph (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Historian Time (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Auditor Trust (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row"><span>Convergence α (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
+    <div class="set-row" data-tip="Permanent Brain Weight|Higher values give always-on Permanent rules, graduated skills, and cross-project memories stronger influence in recall."><span>Permanent Brain (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Visual Cortex Weight|Boosts visual embeddings, OCR text, screenshots, diagrams, and video keyframes during recall."><span>Visual Cortex (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Archivist (FTS5) Weight|Boosts exact keyword and identifier matches (BM25). Raise if exact symbol or phrase matches matter most."><span>Archivist FTS5 (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Associator (Vector) Weight|Boosts conceptual semantic similarity. Raise to find related ideas even when exact words differ."><span>Associator Vec (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Connector (Graph) Weight|Boosts memories reached by walking linked axon edges (fixes, caused_by, supports)."><span>Connector Graph (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Historian (Timeline) Weight|Boosts recent events, approaching deadlines (Comets), and active candidate lessons."><span>Historian Time (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Auditor (Safety/Trust) Weight|Boosts warnings, core rules, and checks file integrity while downranking low-trust items."><span>Auditor Trust (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row" data-tip="Convergence Bonus (alpha)|Extra score boost when multiple independent interns find the same memory. Higher values favor consensus hits."><span>Convergence α (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
 
     <div class="set-sec">// MASTERY GATE (HUMAN LEARNING)</div>
-    <div class="set-row"><span>Min Successes (&gt; couple)</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
-    <div class="set-row"><span>Min Distinct Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
-    <div class="set-row"><span>Min Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
-    <div class="set-row"><span>Quarantine Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
+    <div class="set-row" data-tip="Minimum Successes|How many successful uses an AI lesson needs before graduating to Permanent Memory (default 3 prevents saving lucky 1-offs)."><span>Min Successes (&gt; couple)</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
+    <div class="set-row" data-tip="Minimum Distinct Sessions|Requires the lesson to work across at least this many separate sessions before graduating."><span>Min Distinct Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
+    <div class="set-row" data-tip="Minimum Graduation Trust|Minimum trust score (0.10-0.99) required for a lesson to promote from Hippocampus to Basal Ganglia."><span>Min Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
+    <div class="set-row" data-tip="Quarantine Threshold|If failures push a memory's trust below this score, it moves to Amygdala and hides from normal recall."><span>Quarantine Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
 
     <div class="set-sec">// SLEEP MODEL &amp; CONSOLIDATION</div>
-    <div class="set-row">
+    <div class="set-row" data-tip="Sleep Model Provider|Select which AI API runs during Sleep Consolidation to summarize, re-sort brain lobes, link memories, and extract candidate lessons.">
       <span>Provider API</span>
       <select id="setSleepProvider">
         <option value="switchyard">Switchyard (Local OpenAI API)</option>
@@ -112,46 +113,46 @@
       </select>
     </div>
     <div id="sleepLlmFields">
-      <div class="set-row">
+      <div class="set-row" data-tip="Sleep Model Name|Model ID sent to the provider (e.g., qwen4, gpt-4o-mini, claude-3-5-haiku-latest). Click Fetch to query available models.">
         <span>Model Name</span>
         <div class="set-wide-row">
           <input id="setSleepModel" type="text" list="sleepModelOptions" placeholder="qwen4" />
           <datalist id="sleepModelOptions"></datalist>
-          <button id="btnFetchSleepModels" type="button" class="btn btn-sm" title="Fetch models from provider API">Fetch</button>
+          <button id="btnFetchSleepModels" type="button" class="btn btn-sm" data-tip="Fetch Models|Queries your selected provider endpoint for available model names.">Fetch</button>
         </div>
       </div>
-      <div class="set-row">
+      <div class="set-row" data-tip="API Base URL|HTTP(S) endpoint URL for your Sleep Model (e.g. http://127.0.0.1:8899/v1 for Switchyard).">
         <span>API Base URL</span>
         <input id="setSleepApiBase" type="text" placeholder="http://127.0.0.1:8899/v1" />
       </div>
-      <div class="set-row">
+      <div class="set-row" data-tip="API Key|Optional for local Switchyard/Ollama; required for cloud APIs. Supports env:VAR_NAME and is never sent back to the browser.">
         <span>API Key</span>
         <div class="set-wide-row">
           <input id="setSleepApiKey" type="password" placeholder="Optional or env:KEY" autocomplete="off" />
-          <button id="btnClearSleepKey" type="button" class="btn btn-sm" title="Clear saved API key">Clear</button>
+          <button id="btnClearSleepKey" type="button" class="btn btn-sm" data-tip="Clear Saved API Key|Removes the stored Sleep API key from your config.">Clear</button>
         </div>
       </div>
       <div id="sleepKeyHint" class="set-status" style="margin:2px 0 4px;"></div>
-      <div class="set-row"><span>Max Items / Sleep</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
+      <div class="set-row" data-tip="Max Items per Sleep Run|Caps how many memories the Sleep LLM processes per click so Sleep stays fast and low-cost."><span>Max Items / Sleep</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
     </div>
     <div class="set-btn-row">
-      <button id="btnSaveSleepModel" type="button" class="btn">Save Sleep Model</button>
-      <button id="btnTestSleepModel" type="button" class="btn">Test Model</button>
+      <button id="btnSaveSleepModel" type="button" class="btn" data-tip="Save Sleep Settings|Persists your Sleep provider, model, URL, and key globally to ~/.locira/config.toml.">Save Sleep Model</button>
+      <button id="btnTestSleepModel" type="button" class="btn" data-tip="Test Connection|Sends a quick test prompt to verify the Sleep Model responds and measures latency.">Test Model</button>
     </div>
-    <div class="set-row"><span>Near-dup merge (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
-    <div class="set-row"><span>Auto-link thresh (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
-    <div class="set-row"><span>Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
-    <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;">Run Sleep Consolidation Now</button>
+    <div class="set-row" data-tip="Near-Duplicate Threshold|Vector similarity threshold (0.70-0.99) above which Sleep merges redundant memories and decays duplicates."><span>Near-dup merge (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
+    <div class="set-row" data-tip="Auto-Link Threshold|Similarity threshold (0.50-0.95) above which Sleep weaves new translucent white-matter tubes between related memories."><span>Auto-link thresh (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
+    <div class="set-row" data-tip="Recall Token Budget|Maximum tokens packed into each Research Brief returned to AI agents. Higher sends more context; lower keeps responses tight."><span>Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
+    <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;" data-tip="Run Sleep Consolidation|Deduplicates near-matches, builds new neural links, sorts memories into brain lobes, runs your Sleep LLM, and graduates 3/3 lessons.">Run Sleep Consolidation Now</button>
     <div id="sleepStatus" class="set-status" style="margin:2px 0 8px;"></div>
-    <button id="btnResetView" class="btn" style="width:100%;">Reset Brain Camera</button>
+    <button id="btnResetView" class="btn" style="width:100%;" data-tip="Reset Camera|Re-centers the 3D camera on the whole brain.">Reset Brain Camera</button>
   </div>
 
   <div class="glass hud-bottom">
     <div class="search-wrap">
-      <input id="searchBox" type="search" placeholder="Fire brain recall… (Enter to run 7 Interns)" autocomplete="off" />
+      <input id="searchBox" type="search" placeholder="Fire brain recall… (Enter to run 7 Interns)" autocomplete="off" data-tip="Brain Search & Recall|Type to jump to any memory, or press Enter to dispatch Lead Researcher + all 7 Interns, freeze non-matching neurons, and trace the paths." />
       <div id="searchResults" class="glass hidden"></div>
     </div>
-    <label class="sel-pill"><span>REGION</span>
+    <label class="sel-pill" data-tip="Filter by Brain Lobe|Zooms camera to a specific anatomical brain region and shows only memories stored there."><span>REGION</span>
       <select id="fRegion">
         <option value="all">ALL LOBES</option>
         <option value="pfc">PFC (Executive)</option>
@@ -163,7 +164,7 @@
         <option value="amygdala">Amygdala (Alerts)</option>
       </select>
     </label>
-    <label class="sel-pill"><span>TYPE</span>
+    <label class="sel-pill" data-tip="Filter by Memory Kind|Show all memories, only Playbooks/Lessons, only upcoming Deadline Comets, or only Pinned core items."><span>TYPE</span>
       <select id="fType">
         <option value="all">ALL</option>
         <option value="playbook">PLAYBOOKS</option>
@@ -171,12 +172,12 @@
         <option value="pinned">PINNED</option>
       </select>
     </label>
-    <label class="chk-pill"><input id="fPrivate" type="checkbox" /><span>PRIVATE</span></label>
-    <span id="visCount" class="vis-count"></span>
+    <label class="chk-pill" data-tip="Include Private Memories|When checked, also displays memories marked 'private' (secrets always remain masked)."><input id="fPrivate" type="checkbox" /><span>PRIVATE</span></label>
+    <span id="visCount" class="vis-count" data-tip="Visible Neuron Count|Shows how many memory neurons match your current lobe/type/privacy filters."></span>
     <div id="regionChips" class="chip-row"></div>
-    <button id="btnHome" class="btn">Home</button>
-    <button id="btn-vr" class="btn btn-accent hidden">Enter VR</button>
-    <button id="btnGear" class="btn">⚙ Tuner</button>
+    <button id="btnHome" class="btn" data-tip="Home View|Unfreezes any active search, clears popup, and resets the camera to the whole brain.">Home</button>
+    <button id="btn-vr" class="btn btn-accent hidden" data-tip="Enter Meta Quest VR|Launches an immersive WebXR session inside the 3D Living Brain.">Enter VR</button>
+    <button id="btnGear" class="btn" data-tip="Open Cognitive Tuner|Configure 7 Intern weights, Mastery Gate rules, 3D visuals, and Sleep Model APIs.">⚙ Tuner</button>
   </div>
 
   <script src="vendor/three.min.js"></script>

@@ -124,6 +124,16 @@
     pop.classList.remove("hidden");
   }
 
+  var LOBE_TIPS = {
+    pfc: "Prefrontal Cortex (Executive)|Holds your active rules, preferences, goals, and upcoming deadline Comets.",
+    hippocampus: "Hippocampus (Working Memory)|Stores recent project episodes, notes, and early 1/3 or 2/3 lessons still proving themselves.",
+    neocortex: "Neocortex (Permanent Knowledge)|Stores long-term facts, architecture knowledge, and cross-project reference portals.",
+    basal_ganglia: "Basal Ganglia (Proven Skills)|Stores graduated 3/3+ how-to playbooks that automatically fire on matching tasks.",
+    occipital: "Occipital Lobe (Visual Cortex)|Stores screenshots, diagrams, images, and video keyframes.",
+    temporal: "Temporal Lobe (Language & Audio)|Stores voice memos, transcripts, and ingested documents.",
+    amygdala: "Amygdala (Safety & Alerts)|Holds failure warnings, anti-patterns, and low-trust quarantined memories.",
+  };
+
   function renderRegionChips() {
     var box = $("regionChips");
     box.innerHTML = "";
@@ -131,6 +141,7 @@
       var reg = FG.REGIONS[key];
       var btn = document.createElement("button");
       btn.className = "chip" + (state.filters.region === key ? "" : " off");
+      btn.setAttribute("data-tip", LOBE_TIPS[key] || (reg.label + "|Filter & zoom camera into " + reg.label + "."));
       btn.innerHTML = '<span class="chip-dot" style="background:' + reg.color + '"></span>' + key.replace("_", " ");
       btn.onclick = function () {
         state.filters.region = state.filters.region === key ? "all" : key;
@@ -346,15 +357,109 @@
     });
   }
 
+  function initTooltips() {
+    var box = $("uiTooltip");
+    if (!box) return;
+    var curEl = null;
+
+    function placeTip(x, y) {
+      var pad = 12;
+      var w = box.offsetWidth || 260;
+      var h = box.offsetHeight || 72;
+      var lx = Math.min(window.innerWidth - w - pad, x + 14);
+      var ly = y + 16;
+      if (ly + h > window.innerHeight - pad) ly = Math.max(pad, y - h - 12);
+      box.style.left = Math.max(pad, lx) + "px";
+      box.style.top = Math.max(pad, ly) + "px";
+    }
+
+    function showTip(el, x, y) {
+      var raw = el.getAttribute("data-tip") || "";
+      if (!raw) return;
+      var parts = raw.split("|");
+      box.innerHTML = "";
+      if (parts.length > 1) {
+        var tDiv = document.createElement("div");
+        tDiv.className = "tip-title";
+        tDiv.textContent = parts[0];
+        var bDiv = document.createElement("div");
+        bDiv.className = "tip-body";
+        bDiv.textContent = parts.slice(1).join("|");
+        box.appendChild(tDiv);
+        box.appendChild(bDiv);
+      } else {
+        var sDiv = document.createElement("div");
+        sDiv.className = "tip-body";
+        sDiv.textContent = raw;
+        box.appendChild(sDiv);
+      }
+      box.classList.remove("hidden");
+      placeTip(x, y);
+    }
+
+    document.addEventListener("pointerover", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+      if (el) {
+        curEl = el;
+        var hoverBox = $("hoverTip");
+        if (hoverBox) hoverBox.classList.add("hidden");
+        showTip(el, e.clientX, e.clientY);
+      } else if (curEl) {
+        curEl = null;
+        box.classList.add("hidden");
+      }
+    });
+    document.addEventListener("pointermove", function (e) {
+      if (curEl) placeTip(e.clientX, e.clientY);
+    });
+    document.addEventListener("pointerout", function (e) {
+      if (curEl && (!e.relatedTarget || !curEl.contains(e.relatedTarget))) {
+        var next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest("[data-tip]") : null;
+        if (!next) { curEl = null; box.classList.add("hidden"); }
+      }
+    });
+    document.addEventListener("pointerdown", function () {
+      box.classList.add("hidden");
+    });
+  }
+
+  function showCanvasTip(title, subtitle, x, y) {
+    var tip = $("hoverTip");
+    if (!tip) return;
+    tip.innerHTML = "";
+    var tEl = document.createElement("div");
+    tEl.style.fontWeight = "700";
+    tEl.style.color = "#38bdf8";
+    tEl.textContent = title;
+    tip.appendChild(tEl);
+    if (subtitle) {
+      var sEl = document.createElement("div");
+      sEl.style.color = "#cbd5e1";
+      sEl.style.marginTop = "2px";
+      sEl.textContent = subtitle;
+      tip.appendChild(sEl);
+    }
+    var lx = Math.min(window.innerWidth - 290, x + 14);
+    var ly = Math.min(window.innerHeight - 90, y + 14);
+    tip.style.left = Math.max(10, lx) + "px";
+    tip.style.top = Math.max(10, ly) + "px";
+    tip.classList.remove("hidden");
+  }
+
   function boot() {
+    initTooltips();
     var brain = new FG.scene.BrainAtlas($("universeCanvas"), {
       onHover: function (node, x, y) {
         var tip = $("hoverTip");
         if (!node || !node.item) { tip.classList.add("hidden"); return; }
-        tip.textContent = (node.item.sensitivity === "secret" ? "[secret]" : node.item.title) + " · " + node.item.brain_region;
-        tip.style.left = (x + 14) + "px";
-        tip.style.top = (y + 14) + "px";
-        tip.classList.remove("hidden");
+        var regInfo = (FG.REGIONS && FG.REGIONS[node.item.brain_region]) || { label: node.item.brain_region };
+        var title = node.item.sensitivity === "secret" ? "[secret]" : (node.item.title || ("Memory #" + node.item.id));
+        var sub = regInfo.label + " · " + node.item.kind + " · Trust " + Math.round((node.item.trust_score || 1) * 100) + "% (Click to inspect)";
+        showCanvasTip(title, sub, x, y);
+      },
+      onHoverTeam: function (spec, x, y) {
+        if (!spec) { $("hoverTip").classList.add("hidden"); return; }
+        showCanvasTip(spec.role + " (" + spec.sub + ")", spec.desc, x, y);
       },
       onSelect: function (node) { renderPopup(node); },
     });
