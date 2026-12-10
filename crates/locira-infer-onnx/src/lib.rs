@@ -711,11 +711,31 @@ pub fn ensure_manifest(models_dir: &Path) -> Result<ModelManifest> {
     let mut parsed: ModelManifest =
         serde_json::from_str(&raw).unwrap_or_else(|_| default_manifest());
     let def = default_manifest();
+    let mut changed = false;
     for entry in &mut parsed.models {
-        if entry.tokenizer_url.is_none() {
-            if let Some(d) = def.models.iter().find(|m| m.role == entry.role) {
+        if let Some(d) = def.models.iter().find(|m| m.role == entry.role) {
+            if !entry.ready && entry.source_url.is_none() {
+                entry.model_id = d.model_id.clone();
+                entry.path = d.path.clone();
+                entry.source_url = d.source_url.clone();
                 entry.tokenizer_url = d.tokenizer_url.clone();
+                changed = true;
+            } else if entry.tokenizer_url.is_none() && d.tokenizer_url.is_some() {
+                entry.tokenizer_url = d.tokenizer_url.clone();
+                changed = true;
             }
+        }
+    }
+    for d in def.models {
+        if !parsed.models.iter().any(|m| m.role == d.role) {
+            parsed.models.push(d);
+            changed = true;
+        }
+    }
+    if changed {
+        let tmp = manifest_path.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string_pretty(&parsed)?).is_ok() {
+            let _ = std::fs::rename(&tmp, &manifest_path);
         }
     }
     Ok(parsed)
@@ -1271,5 +1291,44 @@ mod tests {
         println!("ONNX rerank MaxP tail scores={tail_scores:?} (len={})", tail_doc.len());
         assert!(tail_scores[1] > tail_scores[2] + 5.0);
         let _ = std::fs::remove_dir_all(&tmp_home);
+    }
+
+    #[test]
+    fn ensure_manifest_migrates_legacy_unpulled_entries() {
+        let tmp_dir = std::env::temp_dir().join(format!("locira_legacy_man_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::write(
+            tmp_dir.join("manifest.json"),
+            r#"{
+  "models": [
+    {
+      "role": "text_embed",
+      "model_id": "BAAI/bge-small-en-v1.5-int8",
+      "sha256": "builtin-cpu-proj-v1",
+      "path": "bge-small-en-v1.5-int8/model.onnx",
+      "ready": false
+    },
+    {
+      "role": "reranker",
+      "model_id": "jinaai/jina-reranker-v1-tiny-en-int8",
+      "sha256": "builtin-cpu-rerank-v1",
+      "path": "jina-reranker-v1-tiny-en-int8/model.onnx",
+      "ready": false
+    }
+  ]
+}"#,
+        )
+        .unwrap();
+
+        let migrated = ensure_manifest(&tmp_dir).unwrap();
+        let emb = migrated.models.iter().find(|m| m.role == "text_embed").unwrap();
+        let rer = migrated.models.iter().find(|m| m.role == "reranker").unwrap();
+        assert!(emb.source_url.is_some() && emb.tokenizer_url.is_some());
+        assert_eq!(rer.model_id, "cross-encoder/ms-marco-MiniLM-L-6-v2-int8");
+        assert_eq!(rer.path, "ms-marco-MiniLM-L-6-v2-int8/model.onnx");
+        assert!(rer.source_url.is_some() && rer.tokenizer_url.is_some());
+        assert!(migrated.models.iter().any(|m| m.role == "audio_stt"));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
