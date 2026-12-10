@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locira — 3D Living Brain &amp; Cognitive Tuner</title>
+  <link rel="stylesheet" href="css/universe-hud.css" />
+</head>
+<body>
+  <canvas id="universeCanvas"></canvas>
+
+  <div class="hud-top">
+    <div class="glass brand-pill">
+      <span class="brand-dot"></span>
+      <span>Locira Brain</span>
+      <span id="sourceBadge" style="color:var(--muted); font-weight:500;">Loading…</span>
+    </div>
+
+    <div id="topStats" class="glass stats-pill">
+      <div class="stat-box"><label>MEMORIES</label><b id="stItems">·</b></div>
+      <div class="stat-box"><label>TRACTS</label><b id="stLinks">·</b></div>
+      <div class="stat-box"><label>GRADUATED</label><b id="stGraduated">·</b></div>
+      <div class="stat-box"><label>CANDIDATES</label><b id="stCandidates">·</b></div>
+      <div class="tier-bars">
+        <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
+        <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
+        <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
+      </div>
+    </div>
+
+    <div class="glass freeze-pill">
+      <span id="firingStatus">Brain Idle</span>
+      <button id="btnLayout" class="btn btn-accent" title="Toggle Anatomical Brain Atlas vs. 3D Semantic Space">Brain Atlas</button>
+      <button id="btnPauseFire" class="btn hidden" title="Pause/Resume firing playback">Pause</button>
+    </div>
+  </div>
+
+  <!-- Live Recall Scrubber & History Bar -->
+  <div id="recallBar" class="glass hidden">
+    <span id="rbLabel" class="rb-label">Recall Wave</span>
+    <input id="rbScrubber" type="range" min="0" max="100" value="100" />
+    <label class="rb-speed">Speed
+      <select id="rbSpeed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+      </select>
+    </label>
+    <select id="rbHistory" title="Replay recent recalls"><option value="">Recent Recalls…</option></select>
+  </div>
+
+  <div id="hoverTip" class="glass hidden"></div>
+
+  <aside id="memPopup" class="glass hidden">
+    <div class="pop-head">
+      <div>
+        <div id="popBadge" class="pop-badge">Memory</div>
+        <h3 id="popTitle" class="pop-title">Title</h3>
+      </div>
+      <button id="popClose" class="btn" title="Close popup">✕</button>
+    </div>
+    <div id="popMeta" class="pop-meta"></div>
+    <div id="popDetails" class="pop-details"></div>
+    <div id="popBreakdown" class="pop-extra hidden"></div>
+    <div id="popBody" class="pop-body"></div>
+    <div id="popMedia" class="pop-media hidden"></div>
+    <div id="popActions" class="pop-actions"></div>
+    <div id="popLinks" class="pop-links"></div>
+  </aside>
+
+  <div id="settingsMenu" class="glass hidden">
+    <h3 style="margin:0 0 10px; font-size:15px;">Locira Brain &amp; Mastery Tuner</h3>
+
+    <div class="set-sec">// 3D VIEWER CONTROLS</div>
+    <div class="set-row"><span>Auto-rotate</span><input id="setAutoRotate" type="checkbox" /></div>
+    <div class="set-row"><span>Rotation speed (<span id="valRotateSpeed">0.08</span>)</span>
+      <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
+    <div class="set-row"><span>Show 3D Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
+    <div class="set-row"><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
+    <div class="set-row"><span>Show Translucent Cortex</span><input id="setShowCortex" type="checkbox" checked /></div>
+
+    <div class="set-sec">// 7 SPECIALIST INTERNS</div>
+    <div id="storeSetStatus" class="set-status"></div>
+    <div class="set-row"><span>Permanent Brain (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Visual Cortex (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Archivist FTS5 (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Associator Vec (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Connector Graph (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Historian Time (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Auditor Trust (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
+    <div class="set-row"><span>Convergence α (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
+
+    <div class="set-sec">// MASTERY GATE (HUMAN LEARNING)</div>
+    <div class="set-row"><span>Min Successes (&gt; couple)</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
+    <div class="set-row"><span>Min Distinct Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
+    <div class="set-row"><span>Min Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
+    <div class="set-row"><span>Quarantine Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
+
+    <div class="set-sec">// SLEEP CONSOLIDATION &amp; RETENTION</div>
+    <div class="set-row"><span>Near-dup merge (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
+    <div class="set-row"><span>Auto-link thresh (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
+    <div class="set-row"><span>Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
+    <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 6px;">Run Sleep Consolidation Now</button>
+    <button id="btnResetView" class="btn" style="width:100%;">Reset Brain Camera</button>
+  </div>
+
+  <div class="glass hud-bottom">
+    <div class="search-wrap">
+      <input id="searchBox" type="search" placeholder="Fire brain recall… (Enter to run 7 Interns)" autocomplete="off" />
+      <div id="searchResults" class="glass hidden"></div>
+    </div>
+    <label class="sel-pill"><span>REGION</span>
+      <select id="fRegion">
+        <option value="all">ALL LOBES</option>
+        <option value="pfc">PFC (Executive)</option>
+        <option value="hippocampus">Hippocampus (Active)</option>
+        <option value="neocortex">Neocortex (Permanent)</option>
+        <option value="basal_ganglia">Basal Ganglia (Skills)</option>
+        <option value="occipital">Occipital (Visual)</option>
+        <option value="temporal">Temporal (Audio/Docs)</option>
+        <option value="amygdala">Amygdala (Alerts)</option>
+      </select>
+    </label>
+    <label class="sel-pill"><span>TYPE</span>
+      <select id="fType">
+        <option value="all">ALL</option>
+        <option value="playbook">PLAYBOOKS</option>
+        <option value="ephemeral">COMETS</option>
+        <option value="pinned">PINNED</option>
+      </select>
+    </label>
+    <label class="chk-pill"><input id="fPrivate" type="checkbox" /><span>PRIVATE</span></label>
+    <span id="visCount" class="vis-count"></span>
+    <div id="regionChips" class="chip-row"></div>
+    <button id="btnHome" class="btn">Home</button>
+    <button id="btn-vr" class="btn btn-accent hidden">Enter VR</button>
+    <button id="btnGear" class="btn">⚙ Tuner</button>
+  </div>
+
+  <script src="vendor/three.min.js"></script>
+  <script src="js/api-adapter.js"></script>
+  <script src="js/synapse-fx.js"></script>
+  <script src="js/vr-quest.js"></script>
+  <script src="js/brain-atlas.js"></script>
+  <script src="js/hud.js"></script>
+</body>
+</html>

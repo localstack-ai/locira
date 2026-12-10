@@ -1,0 +1,24 @@
+[package]
+name = "locira-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+locira-core = { path = "../locira-core" }
+locira-mcp = { path = "../locira-mcp" }
+locira-store-sqlite = { path = "../locira-store-sqlite" }
+mime_guess.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+locira-infer-onnx = { path = "../locira-infer-onnx" }
+tower = { version = "0.5", features = ["util"] }
+uuid.workspace = true
