@@ -9,7 +9,7 @@
         uniforms: {
           uTime: { value: 0.0 },
           uSearchFocus: { value: 0.0 },
-          uBaseOpacity: { value: 0.24 },
+          uBaseOpacity: { value: 0.30 },
         },
         vertexShader: [
           "attribute float aProgress;",
@@ -98,7 +98,7 @@
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.FrontSide,
+        side: THREE.DoubleSide,
       });
     },
 
