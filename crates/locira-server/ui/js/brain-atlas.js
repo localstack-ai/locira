@@ -5,12 +5,12 @@
 
   var REGIONS = {
     pfc:           { label: "Prefrontal Cortex", center: [0.0, 0.14, 0.80],   radii: [0.46, 0.33, 0.30], color: "#38bdf8" },
-    hippocampus:   { label: "Hippocampus",       center: [0.0, -0.17, 0.04],  radii: [0.24, 0.14, 0.28], color: "#a855f7" },
+    hippocampus:   { label: "Hippocampus",       center: [0.0, -0.17, 0.04],  radii: [0.34, 0.20, 0.34], color: "#a855f7" },
     neocortex:     { label: "Neocortex",         center: [0.0, 0.40, -0.04],  radii: [0.76, 0.40, 0.84], color: "#60a5fa" },
     basal_ganglia: { label: "Basal Ganglia",     center: [0.0, -0.56, -0.70], radii: [0.40, 0.22, 0.28], color: "#facc15" },
     occipital:     { label: "Occipital Lobe",    center: [0.0, 0.02, -0.90],  radii: [0.42, 0.28, 0.24], color: "#2dd4bf" },
     temporal:      { label: "Temporal Lobe",     center: [0.0, -0.25, 0.16],  radii: [0.74, 0.22, 0.44], color: "#fb923c" },
-    amygdala:      { label: "Amygdala",          center: [0.0, -0.23, 0.28],  radii: [0.16, 0.11, 0.12], color: "#f43f5e" },
+    amygdala:      { label: "Amygdala",          center: [0.0, -0.23, 0.28],  radii: [0.24, 0.16, 0.20], color: "#f43f5e" },
   };
   FG.REGIONS = REGIONS;
 
@@ -26,7 +26,7 @@
   ];
 
   function computeBrainScale(itemCount) {
-    return Math.max(6.2, Math.min(26.0, 6.2 * Math.cbrt(Math.max(60, itemCount || 0) / 60)));
+    return Math.max(6.8, Math.min(28.0, 6.8 * Math.cbrt(Math.max(50, itemCount || 0) / 50)));
   }
 
   function hash01(seed) {
@@ -44,7 +44,7 @@
       buckets[rk].push(i);
     }
 
-    var minSep = Math.max(0.82, Math.min(1.35, 0.95 * Math.pow(brainScale / 6.2, 0.35)));
+    var minSep = Math.max(0.95, Math.min(1.75, 1.08 * Math.pow(brainScale / 6.8, 0.45)));
     var minSepSq = minSep * minSep;
 
     Object.keys(buckets).forEach(function (rk) {
@@ -78,9 +78,9 @@
         out[idx] = new THREE.Vector3(x * brainScale, y * brainScale, z * brainScale);
       }
 
-      // Fast local pairwise repulsion pass (capped at <= 250 items per region for instant rebuilds)
-      if (total > 1 && total <= 260) {
-        for (var pass = 0; pass < 2; pass++) {
+      // Pairwise repulsion passes for generous separation across soma + dendrites
+      if (total > 1 && total <= 350) {
+        for (var pass = 0; pass < 4; pass++) {
           for (var a = 0; a < total; a++) {
             var pa = out[idxs[a]];
             for (var b = a + 1; b < total; b++) {
@@ -91,7 +91,7 @@
               var dSq = dx * dx + dy * dy + dz * dz;
               if (dSq > 0.0001 && dSq < minSepSq) {
                 var d = Math.sqrt(dSq);
-                var push = (minSep - d) * 0.34 / d;
+                var push = (minSep - d) * 0.36 / d;
                 pa.x += dx * push; pa.y += dy * push; pa.z += dz * push;
                 pb.x -= dx * push; pb.y -= dy * push; pb.z -= dz * push;
               }
@@ -104,12 +104,83 @@
     return out;
   }
 
-  function semanticPosForItem(it, brainScale) {
-    var spread = Math.max(9.5, brainScale * 1.65);
-    var h1 = hash01(it.id * 13 + 7) * 2 - 1;
-    var h2 = hash01(it.id * 17 + 19) * 2 - 1;
-    var h3 = hash01(it.id * 23 + 31) * 2 - 1;
-    return new THREE.Vector3(h1 * spread, h2 * spread * 0.72, h3 * spread);
+  /* Compute structured 7-constellation Semantic 3D coordinates grouped by brain region & topic. */
+  function computeSemanticPositions(items, brainScale) {
+    var out = new Array(items.length);
+    var buckets = {};
+    var regOrder = ["pfc", "neocortex", "hippocampus", "basal_ganglia", "occipital", "temporal", "amygdala"];
+    for (var i = 0; i < items.length; i++) {
+      var rk = REGIONS[items[i].brain_region] ? items[i].brain_region : "hippocampus";
+      if (!buckets[rk]) buckets[rk] = [];
+      buckets[rk].push(i);
+    }
+
+    var ringR = Math.max(13.0, brainScale * 1.55);
+    var minSep = Math.max(0.95, Math.min(1.75, 1.08 * Math.pow(brainScale / 6.8, 0.45)));
+    var minSepSq = minSep * minSep;
+
+    regOrder.forEach(function (rk, rIdx) {
+      var idxs = buckets[rk] || [];
+      var total = idxs.length;
+      if (!total) return;
+
+      // Arrange 7 region islands in an elevated ring (with neocortex slightly raised near upper-center)
+      var cPos;
+      if (rk === "neocortex") {
+        cPos = new THREE.Vector3(0, ringR * 0.34, -ringR * 0.18);
+      } else {
+        var ringIdx = rIdx > 1 ? rIdx - 1 : rIdx;
+        var ang = (ringIdx / 6) * Math.PI * 2 + 0.35;
+        var elev = ((ringIdx % 2 === 0) ? -0.22 : 0.14) * ringR;
+        cPos = new THREE.Vector3(Math.cos(ang) * ringR, elev, Math.sin(ang) * ringR);
+      }
+
+      // Sort within region by topic_path -> kind so related subtopics cluster together cleanly
+      idxs.sort(function (ia, ib) {
+        var ta = String(items[ia].topic_path || items[ia].kind || "");
+        var tb = String(items[ib].topic_path || items[ib].kind || "");
+        return ta < tb ? -1 : (ta > tb ? 1 : (items[ia].id - items[ib].id));
+      });
+
+      var clusterR = Math.max(2.2, Math.cbrt(Math.max(4, total)) * (brainScale * 0.28));
+      var phi = Math.PI * (3 - Math.sqrt(5));
+      for (var k = 0; k < total; k++) {
+        var idx = idxs[k];
+        var it = items[idx];
+        var gy = 1 - ((k + 0.5) / Math.max(1, total)) * 2;
+        var radXZ = Math.sqrt(Math.max(0, 1 - gy * gy));
+        var theta = k * phi + hash01(it.id * 7 + 3) * 0.35;
+        var shell = 0.42 + 0.58 * Math.cbrt((k + 0.5) / Math.max(1, total));
+        out[idx] = new THREE.Vector3(
+          cPos.x + Math.cos(theta) * radXZ * clusterR * shell,
+          cPos.y + gy * clusterR * 0.78 * shell,
+          cPos.z + Math.sin(theta) * radXZ * clusterR * shell
+        );
+      }
+
+      if (total > 1 && total <= 350) {
+        for (var pass = 0; pass < 3; pass++) {
+          for (var a = 0; a < total; a++) {
+            var pa = out[idxs[a]];
+            for (var b = a + 1; b < total; b++) {
+              var pb = out[idxs[b]];
+              var dx = pa.x - pb.x;
+              var dy = pa.y - pb.y;
+              var dz = pa.z - pb.z;
+              var dSq = dx * dx + dy * dy + dz * dz;
+              if (dSq > 0.0001 && dSq < minSepSq) {
+                var d = Math.sqrt(dSq);
+                var push = (minSep - d) * 0.36 / d;
+                pa.x += dx * push; pa.y += dy * push; pa.z += dz * push;
+                pb.x -= dx * push; pb.y -= dy * push; pb.z -= dz * push;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    return out;
   }
 
   /* 2-stage domain-warped organic gyri/sulci field (0 = deep sulcus crease, 1 = plump gyrus ridge) */
@@ -533,9 +604,9 @@
           N.normalize();
           B = new THREE.Vector3().crossVectors(T, N).normalize();
         }
-        // Flared hillock collar at both soma centers, sleek proportional lumen in mid-axon
+        // Flared hillock collar at both soma centers, delicate proportional lumen in mid-axon
         var waist = 1.0 - 0.50 * Math.sin(t * Math.PI);
-        var r = (isReal ? 0.072 : 0.052) * scaleRatio * waist;
+        var r = (isReal ? 0.032 : 0.022) * scaleRatio * waist;
         var ring = [];
         for (var j = 0; j < radSegs; j++) {
           var ang = (j / radSegs) * Math.PI * 2;
@@ -580,12 +651,30 @@
       adjByNodeId[dstId].push({ tractIdx: tractIdx, neighborId: srcId, forward: false });
     }
 
-    // 1. Add all real database edges (up to 1,200)
-    (edges || []).slice(0, 1200).forEach(function (e) {
-      var a = nodeById[e.src];
-      if (!a) return;
-      addPair(e.src, e.dst, a.baseColor, true);
+    // 1. Add prioritized database edges with per-node degree cap so hubs never fan into a dense mesh
+    var maxTubes = Math.min(750, Math.max(180, Math.floor(nodes.length * 2.5)));
+    var maxDbDeg = useSemantic ? 3 : 4;
+    var dbDeg = {};
+    var relPrio = { fixes: 4, supersedes: 4, caused_by: 4, part_of: 3, supports: 3, contradicts: 3, references_project: 3, relates_to: 2, depicts: 2, similar_to: 1 };
+    var sortedEdges = (edges || []).slice().sort(function (ea, eb) {
+      var pa = relPrio[ea.rel] || 1;
+      var pb = relPrio[eb.rel] || 1;
+      if (pa !== pb) return pb - pa;
+      return (eb.strength || eb.weight || 0.5) - (ea.strength || ea.weight || 0.5);
     });
+    for (var ei = 0; ei < sortedEdges.length && tractEntries.length < maxTubes; ei++) {
+      var e = sortedEdges[ei];
+      var a = nodeById[e.src];
+      var b = nodeById[e.dst];
+      if (!a || !b) continue;
+      if ((dbDeg[e.src] || 0) >= maxDbDeg || (dbDeg[e.dst] || 0) >= maxDbDeg) continue;
+      var prevCount = tractEntries.length;
+      addPair(e.src, e.dst, a.baseColor, true);
+      if (tractEntries.length > prevCount) {
+        dbDeg[e.src] = (dbDeg[e.src] || 0) + 1;
+        dbDeg[e.dst] = (dbDeg[e.dst] || 0) + 1;
+      }
+    }
 
     // 2. Identify anatomical lobe centers, central brain hub, and left/right hemisphere commissures
     var hubByRegion = {};
@@ -639,15 +728,13 @@
       if (rh && rhHub && rh.item.id !== rhHub.item.id) addPair(rh.item.id, rhHub.item.id, rh.baseColor, false);
     });
 
-    // 3. Connect remaining peripheral neurons cleanly into their local/center hubs so every soma connects
-    var maxTubes = 2000;
+    // 3. Connect only truly isolated peripheral neurons (1 subtle link) without creating spiderwebs
     for (var i = 0; i < nodes.length && tractEntries.length < maxTubes; i++) {
       var n = nodes[i];
       var deg = adjByNodeId[n.item.id] ? adjByNodeId[n.item.id].length : 0;
-      if (deg >= 2) continue;
+      if (deg >= 1) continue;
 
       var best1 = null, d1 = Infinity;
-      var best2 = null, d2 = Infinity;
       var step = nodes.length > 600 ? Math.max(1, Math.floor(nodes.length / 240)) : 1;
       for (var j = (i % step); j < nodes.length; j += step) {
         if (i === j) continue;
@@ -655,18 +742,15 @@
         var d = posOf(n).distanceToSquared(posOf(m));
         var effD = n.item.brain_region === m.item.brain_region ? d * 0.45 : d;
         if (effD < d1) {
-          d2 = d1; best2 = best1;
-          d1 = effD; best1 = m;
-        } else if (effD < d2) {
-          d2 = effD; best2 = m;
+          d1 = effD;
+          best1 = m;
         }
       }
-      if (best1) addPair(n.item.id, best1.item.id, n.baseColor, false);
       var regHub = hubByRegion[n.item.brain_region] || brainCenterHub;
-      if (deg === 0 && regHub && regHub.item.id !== n.item.id && tractEntries.length < maxTubes) {
+      if (best1) {
+        addPair(n.item.id, best1.item.id, n.baseColor, false);
+      } else if (regHub && regHub.item.id !== n.item.id) {
         addPair(n.item.id, regHub.item.id, n.baseColor, false);
-      } else if (deg === 0 && best2 && tractEntries.length < maxTubes) {
-        addPair(n.item.id, best2.item.id, n.baseColor, false);
       }
     }
 
@@ -688,12 +772,13 @@
   }
 
   /* Create 1 transient curved translucent 3D launch/return beam tube with streak attributes. */
-  function createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, brainScale) {
+  function createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, brainScale, radiusMul) {
     var scaleRatio = Math.max(0.85, (brainScale || 6.2) / 6.2);
+    var rMul = radiusMul || 1.0;
     var mid = startPos.clone().lerp(endPos, 0.5);
     mid.y += Math.max(0.35 * scaleRatio, startPos.distanceTo(endPos) * 0.11);
     var curve = new THREE.QuadraticBezierCurve3(startPos, mid, endPos);
-    var geo = new THREE.TubeGeometry(curve, 22, 0.060 * scaleRatio, 8, false);
+    var geo = new THREE.TubeGeometry(curve, 22, 0.048 * scaleRatio * rMul, 8, false);
     var count = geo.attributes.position.count;
     var uv = geo.attributes.uv;
 
@@ -1018,7 +1103,7 @@
       }
 
       function addBeam(startPos, endPos, colorHex, startTime, duration) {
-        var b = createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, currentScale);
+        var b = createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, currentScale, 1.15);
         beamGroup.add(b.mesh);
         beamMaterials.push(b.mat);
       }
@@ -1073,8 +1158,8 @@
             var rc = (REGIONS[regKey] || REGIONS.hippocampus).center;
             dstPos = new THREE.Vector3(rc[0] * currentScale, rc[1] * currentScale, rc[2] * currentScale);
           }
-          var b = createStreakTubeMesh(m.worldAnchor, dstPos, m.spec.color, -1.0, 0.70, currentScale);
-          b.mat.uniforms.uBaseOpacity.value = 0.16;
+          var b = createStreakTubeMesh(m.worldAnchor, dstPos, m.spec.color, -1.0, 0.70, currentScale, 0.72);
+          b.mat.uniforms.uBaseOpacity.value = 0.14;
           var aLit = b.mesh.geometry.attributes.aLit;
           for (var i = 0; i < aLit.count; i++) aLit.setX(i, 0.0);
           aLit.needsUpdate = true;
@@ -1134,7 +1219,8 @@
         if (count === 0) return;
 
         var brainPositions = computeRegionPositions(items.slice(0, count), currentScale);
-        var nScaleBase = Math.max(0.80, Math.min(2.2, currentScale / 6.8));
+        var semanticPositions = computeSemanticPositions(items.slice(0, count), currentScale);
+        var nScaleBase = Math.max(0.46, Math.min(0.88, 0.56 * Math.pow(currentScale / 6.8, 0.42)));
 
         var nGeo = neuronBaseGeo.clone();
         var colArr = new Float32Array(count * 3);
@@ -1158,11 +1244,11 @@
         instMesh = new THREE.InstancedMesh(nGeo, neuronMat, count);
         instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-        var hGeo = new THREE.SphereGeometry(0.42, 10, 8);
+        var hGeo = new THREE.SphereGeometry(0.32, 10, 8);
         var hMat = new THREE.MeshBasicMaterial({
           color: 0xffffff,
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.13,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -1175,7 +1261,7 @@
         for (var i = 0; i < count; i++) {
           var it = items[i];
           var bp = brainPositions[i];
-          var sp = semanticPosForItem(it, currentScale);
+          var sp = semanticPositions[i];
           var reg = REGIONS[it.brain_region] || REGIONS.hippocampus;
           var baseCol = new THREE.Color(reg.color);
           var radius = (it.pinned ? 1.28 : (it.lesson_stage === "graduated" ? 1.20 : 0.92)) * nScaleBase;
@@ -1395,6 +1481,13 @@
         setLayoutMode: function (mode) {
           if (layoutMode === mode) return;
           layoutMode = mode;
+          if (mode === "semantic" && camState.dist < currentScale * 4.6) {
+            camState.dist = currentScale * 4.8;
+            updateCamera();
+          } else if (mode === "brain" && camState.dist > currentScale * 4.4) {
+            camState.dist = currentScale * 4.2;
+            updateCamera();
+          }
           if (nodes.length) {
             layoutTransitioning = true;
             rebuildTractsForMode(mode);

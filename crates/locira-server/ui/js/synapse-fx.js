@@ -9,7 +9,7 @@
         uniforms: {
           uTime: { value: 0.0 },
           uSearchFocus: { value: 0.0 },
-          uBaseOpacity: { value: 0.30 },
+          uBaseOpacity: { value: 0.13 },
         },
         vertexShader: [
           "attribute float aProgress;",
@@ -60,7 +60,7 @@
           "  vec3 V = normalize(vViewDir);",
           "  float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);",
           "  float sheath = pow(1.0 - ndotv, 1.45);",
-          "  float lumen = 0.28 + 0.85 * sheath;",
+          "  float lumen = 0.20 + 0.65 * sheath;",
           "  float frozenDim = (uSearchFocus > 0.5 && vLit < 0.5) ? 1.0 : 0.0;",
           "  if (frozenDim > 0.5) {",
           "    vec3 dimCol = vec3(0.10, 0.17, 0.30) * (0.4 + 0.6 * sheath);",
@@ -73,7 +73,7 @@
           "    float dir = vPulseDir >= 0.0 ? 1.0 : -1.0;",
           "    float flow = 0.5 + 0.5 * sin((vProgress * dir * 14.0) - uTime * 4.8);",
           "    col = mix(col, vPulseColor * (0.85 + 0.45 * sheath), 0.72 + 0.22 * flow);",
-          "    alpha = clamp(max(alpha, 0.34 + 0.42 * sheath + 0.14 * flow), 0.0, 0.92);",
+          "    alpha = clamp(max(alpha, 0.46 + 0.44 * sheath + 0.14 * flow), 0.0, 0.94);",
           "  }",
           "  if (vPulseStart >= 0.0) {",
           "    float dur = max(0.15, vPulseDur);",
