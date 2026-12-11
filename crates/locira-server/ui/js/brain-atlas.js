@@ -1029,6 +1029,37 @@
       var vrCtrl = FG.vr ? FG.vr.attach(renderer, scene, camera, pickFromRay, {
         worldGroup: worldGroup,
         getScale: function () { return currentScale; },
+        getState: function () {
+          return {
+            layoutMode: layoutMode,
+            showCortex: settings.showCortex !== false,
+            showEdges: settings.showEdges !== false,
+            showTeam: settings.showTeam !== false,
+          };
+        },
+        toggleLayout: function () {
+          var next = layoutMode === "brain" ? "semantic" : "brain";
+          layoutMode = next;
+          if (nodes.length) {
+            layoutTransitioning = true;
+            rebuildTractsForMode(next);
+          }
+          var bl = document.getElementById("btnLayout");
+          if (bl) bl.textContent = next === "brain" ? "Brain Atlas" : "Semantic 3D";
+          return next;
+        },
+        toggleCortex: function () {
+          settings.showCortex = !settings.showCortex;
+          return settings.showCortex;
+        },
+        toggleEdges: function () {
+          settings.showEdges = !settings.showEdges;
+          return settings.showEdges;
+        },
+        toggleTeam: function () {
+          settings.showTeam = settings.showTeam === false ? true : false;
+          return settings.showTeam;
+        },
         restoreEnv: function () {
           scene.background = new THREE.Color(0x030611);
           scene.fog = new THREE.FogExp2(0x030611, 0.012 * (6.2 / currentScale));
@@ -1097,7 +1128,7 @@
           var n = nodes[hits[0].instanceId];
           if (n && n.visible && callbacks.onSelect) {
             callbacks.onSelect(n);
-            if (vrCtrl) vrCtrl.showPopup(n.item.title, n.item.snippet || n.item.text || "");
+            if (vrCtrl) vrCtrl.showPopup(n.item.title, n.item.snippet || n.item.text || "", n.item.brain_region, n.item.kind);
           }
         }
       }
