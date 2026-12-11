@@ -9,6 +9,8 @@
 
 **A local-first, CPU-native Rust cognitive memory engine that learns across sessions without cloud dependencies.**
 
+> **Work in Progress:** Locira is under active development — internal schemas, APIs, and retrieval heuristics continue to evolve.
+
 Locira pairs an always-on **Permanent Brain** (`~/.locira/permanent/`) with isolated **Per-Project Brains** (`<project>/.locira/`), retrieves via **7 parallel CPU specialist interns + quantized local ONNX**, enforces a **Mastery Gate** before skills become permanent, and renders live synaptic recall in an embedded **3D WebGL2/WebXR Brain Atlas**.
 
 ---
@@ -98,7 +100,7 @@ flowchart LR
 - **[Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)** — Full `LoCoMo` (`N=1,986`), `LongMemEval-S` (`N=500`), and `locira sleep` (`N=30`) results
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Dual-brain storage, Mastery Gate math, 3D Brain controls, and MCP setup
-- **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive thesis, 7-intern CPU recall pipeline, Mastery Gate, bi-temporal beliefs, and sleep consolidation
+- **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive recall model, multimodal memory (images/audio/video/docs), Attention Layer, 7-intern pipeline, bi-temporal beliefs, and sleep consolidation
 
 | Crate | Purpose |
 | :--- | :--- |
