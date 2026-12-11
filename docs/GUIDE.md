@@ -147,13 +147,13 @@ When launched with `--auto-init`:
 
 - `./scripts/install-autostart.sh --enable`: Installs `~/.config/systemd/user/locira-ui.service` + `~/.config/autostart/locira-ui.desktop` (zero `sudo`). On startup, `locira ui` scans ports `8777..=8797` for the first free port and writes its active URL & telemetry endpoint to `~/.locira/ui-runtime.json`, which CLI/MCP commands read automatically.
 - `./scripts/start-locira.sh --background --with-lab`: Starts both the 3D Living Brain UI and the HTML Learning Lab (`8788..=8808`). Use `--status` or `--stop` to check or stop cleanly.
-- `./scripts/setup-locira.sh`: Interactive 4-tab Web Setup & Install GUI (`http://127.0.0.1:8789`, or `--cli` for headless terminal setup) for selecting agents, installing `SessionStart` poke hooks, configuring Sleep models & Attention executors, and running `locira doctor`.
+- `./scripts/setup-locira.sh`: Interactive 4-tab Web Setup & Install GUI (`http://127.0.0.1:8789`, or `--cli` for headless terminal setup) for selecting agents, installing `SessionStart` poke hooks, configuring Sleep models, Curiosity/Dreaming & Attention executors, and running `locira doctor`.
 
-Locira exposes 16 tools (`^[A-Za-z0-9_-]{1,64}$`) and 2 MCP resources (`locira://attention/pending`, `locira://sim/problems`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
-- `locira_recall` — Query Permanent + Project brains and return a Research Brief (including due `attention_pokes` and matching `sim_context`).
-- `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`) and trigger Attention scan on deadlines.
+Locira exposes `20` tools (`^[A-Za-z0-9_-]{1,64}$`) and `4` MCP resources (`locira://attention/pending`, `locira://sim/problems`, `locira://curiosity/discoveries`, `locira://self/profile`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
+- `locira_recall` — Query Permanent + Project brains and return a Research Brief (including due `attention_pokes`, matching `sim_context`, and bounded `self_context` omitted under small-model mode).
+- `locira_remember` — Store a typed memory (`fact`, `decision`, `rule`, `preference`, `comet`, `warning`, `project_ref`) with optional `origin="self_researched"`, `sources`, `novelty_score`/`relevance_score`, and Attention deadline scanning.
 - `locira_record_lesson` — Save a procedural lesson (`candidate` 1/3).
-- `locira_report_outcome` — Report `success` / `failure` / `partial` to advance Mastery Gate or quarantine.
+- `locira_report_outcome` — Report `success` / `failure` / `partial` (or `loved` / `flopped` discovery feedback) to advance Mastery Gate, lock in discoveries, evolve `locira_self` taste, or quarantine.
 - `locira_supersede` — Replace an outdated memory while preserving bi-temporal history.
 - `locira_link` — Add an associative edge between two memories.
 - `locira_quarantine` — Quarantine or restore a memory.
@@ -162,15 +162,26 @@ Locira exposes 16 tools (`^[A-Za-z0-9_-]{1,64}$`) and 2 MCP resources (`locira:/
 - `locira_pack_export` — Export memories & graduated playbooks to `.ctxpack`.
 - `locira_pokes_list` / `locira_poke_resolve` — Inspect and resolve/snooze Attention Layer pokes cross-agent.
 - `locira_sim_open` / `locira_sim_attempt` / `locira_sim_verify` / `locira_sim_list` — Track root-cause SIM problems, pre-verification predictions, and model/domain provenance.
+- `locira_rsi_status` — Inspect bounded 5-gate CRSI status and weight history.
+- `locira_curiosity_seed` / `locira_discoveries_list` / `locira_self_profile` — Queue proactive curiosity research questions, inspect provisional/validated `self_researched` discoveries, and read Locira's emergent `locira_self` temperament/taste profile.
 
-### Attention Layer ("Pokes") & Multi-Agent Autonomous Dispatch
+### Attention Layer ("Pokes"), Proactive Curiosity & Autonomous Dispatch
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architectural overview. Quick CLI commands:
+See [ARCHITECTURE.md](./ARCHITECTURE.md) and [CURIOSITY_AND_SELF_SPEC.md](./CURIOSITY_AND_SELF_SPEC.md) for the full design. Quick CLI commands:
 ```bash
 locira poke scan
 locira poke list
 locira poke dispatch --dry-run
 locira poke resolve <id> --done
+locira curiosity enable
+locira curiosity proactivity 0.65
+locira curiosity seed "Why does white miso amplify caramelized onions?" --topic cooking/umami --permanent
+locira curiosity scan
+locira curiosity discoveries
+locira curiosity status
+locira self show
+locira self temperament curious
+locira self prune <id>
 locira sim open --root-cause "Premature completion check" --session s1
 locira sim attempt --problem-id 1 --what "Added test verification" --rationale "Verify pass" --predicted task_a --predicted task_b --model-id qwen4
 locira sim verify --attempt-id 1 --fixed task_a --missed task_b --passed 1 --total 2 --accepted

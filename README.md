@@ -31,9 +31,9 @@ locira recall "API format" --json
 ./scripts/open-viewer.sh
 ```
 
-- **Agent Setup & Settings UI:** `./scripts/setup-locira.sh` (interactive 4-tab web UI for MCP setup across 10 coding agents, sleep model config, and attention alerts; `--cli` for headless shells)
+- **Agent Setup & Settings UI:** `./scripts/setup-locira.sh` (interactive 4-tab web UI for MCP setup across 11 coding agents including Pi and Hermes native `MemoryProvider`, sleep model config, Curiosity/Dreaming proactivity slider, and attention alerts; `--cli` for headless shells)
 - **Boot Autostart:** `./scripts/install-autostart.sh` (user-level `systemd` + desktop autostart, auto-picks free port `8777..8797`)
-- **Sleep Consolidation:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics)
+- **Sleep Consolidation & Dreaming:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics, plus opt-in **Sleep Dreaming** generating `dream_curiosity` seeds & `self_reflections`)
 - **Meta Quest 3 VR & Mixed Reality (LAN HTTPS):** `./scripts/start-vr-https.sh` (starts a local Caddy + self-signed TLS proxy on `https://<LAN-IP>:8778` so Quest Browser enables WebXR)
 
 ---
@@ -47,6 +47,7 @@ locira recall "API format" --json
 <p align="center"><em>Launch locally anytime with <code>./scripts/open-viewer.sh</code> — watch all 7 parallel specialist interns fire synaptic traces across anatomical brain lobes in real time.</em></p>
 
 - **Desktop 3D & 7-Constellation Semantic View:** Switch between the anatomical `Brain Atlas` and structured 7-cluster `Semantic 3D` view with real-time synaptic firing traces across all 7 specialist interns.
+- **Provisional Outer-Halo & Validation Lock-In:** Self-researched discoveries orbit in a pulsing cyan/violet outer halo around their target lobe or constellation, then smoothly lock inward with a gold-white flash once validated (`loved`) or flash crimson on `flopped`, controlled from the **Discoveries** and **Self** HUD tabs.
 - **Meta Quest 3 VR (`Enter VR`) & Color Passthrough Mixed Reality (`Enter MR`):** Uses WebXR `immersive-ar` to float a ~1 m holographic 3D brain in your physical room, or `immersive-vr` for a full dark planetarium.
 - **Floating 3D Control Dock & Closeable Memory Cards:** Aim with Quest controllers or hand pinches to toggle `View: Brain` / `View: Semantic`, `Cortex`, `Tracts`, `Team`, `Recenter`, `Close Card`, or `Exit VR`; click any neuron to open a floating 3D memory card with a clickable `✕ Close` pill.
 - **Quest Touch Shortcuts:** Left stick moves X/Z (hold Grip for height Y), Right stick orbits and scales the hologram, **X/A** switches Brain/Semantic layout, **B/Y** closes open cards.
@@ -63,6 +64,9 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 | **Official `LongMemEval-S` (`N=500` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `66.0%` | **`76.4%` (`382/500`)** | **`+10.4 pp`**; ties or leads all 6 categories (`223.60 ms` CPU `p50`) |
 | **`LongMemEval-S multi-session` + `locira sleep` (`N=30`)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive `16.7%` / Pre-Sleep `36.7%` | **`46.7%` (`14/30`)** | **`3,610`** atomic facts extracted; **`-40%` CPU `p50`** (`217.56 -> 130.32 ms`) |
 | **3-Era Evolving-API Python Coding (`v1 -> v2 -> v3`, `36` tests)** | `Granite-4.2-3B` (CPU, `--reasoning off`), `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound` (`temp=0.0`) | Naive Flat RAG `30.6%` (`11/36`) | **`100.0%` (`36/36`)** | Deterministic bi-temporal `--as-of` verified with `python3 -I` unit tests |
+| **Hard Multi-Model Comparative (Suites 1–4 + Suite 5 CRSI)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | Naive `93.3%` / `98.3%` | **`98.3%` (`59/60`)** / **`95.0%` (`57/60`)** | **`6/6` CRSI** on both (`1.99 ms` / `2.08 ms` CPU `p50`; see [Hard Results](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)) |
+| **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `1` reflection), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~6.1 ms` recall |
+| **Fresh 11-Harness Container Install (`ubuntu:26.04`)** | Real fresh installs (`Hermes`, `OpenCode`, `Pi`, `Codex`, `Claude`, `Gemini`) | — | **`11/11` harnesses** | `opencode mcp list` live connected, native Hermes `MemoryProvider`, backups + sibling preservation ([Matrix](./benchmarks/HARNESS_INSTALL_RESULTS.md)) |
 | **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
 
 ---
@@ -72,8 +76,9 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 - **Two-Tier Dual-Brain Isolation:** Universal skills and cross-project references live in `~/.locira/permanent/`; repo decisions and episodes live in git-friendly `<project>/.locira/` (`memories.jsonl` + gitignored `memory.db`).
 - **Mastery Gate & Amygdala Quarantine:** Agent-learned procedures advance `candidate` (`1/3`) -> `probationary` (`2/3`) -> `graduated` only after `>=3` successes across `>=2` distinct sessions; repeated failures quarantine into `warnings[]`.
 - **Bi-Temporal Time Travel & Bounded CRSI:** `belief_triples` tracks versioned state transitions (`--as-of`), while 5-gate CRSI verifies self-improvements against held-out regressions with `~6 ms` rollback.
+- **Proactive Curiosity, Sleep Dreaming & Emergent Self-Model:** Opt-in awake idle gap-research via read-only Option-2 Pokes (`score <= 0.62`), a continuous `0.0..=1.0` Proactivity Slider (`silent` / `selective` / `eager`), overnight Dreaming inside `locira sleep`, and an emergent `curious` temperament (`locira_self`) tracking likes, dislikes, and bi-temporal `supersedes` mind-changes with user `prune` (auto-omitted under `--small-model`).
 - **Multimodal & Attention Dispatch:** Local CPU thumbnails/`dHash` for images (`Occipital`), secret-scrubbed document/transcript ingestion (`Temporal`), proactive `Attention` reminders, and `Session --delta` token deduplication (`-75%+` multi-turn tokens).
-- **Universal Interfaces:** Single native binary with CLI (`--json`), stdio + HTTP MCP server (16 tools + 2 resources), WebSocket telemetry, and embedded 3D WebGL2/WebXR Brain UI.
+- **Universal Interfaces:** Single native binary with CLI (`--json`), stdio + HTTP MCP server (`20` tools + `4` resources), WebSocket telemetry, and embedded 3D WebGL2/WebXR Brain UI.
 
 ```mermaid
 flowchart LR
@@ -105,16 +110,20 @@ flowchart LR
 ## Documentation & Workspace Crates
 
 - **[Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)** — Full `LoCoMo` (`N=1,986`), `LongMemEval-S` (`N=500`), and `locira sleep` (`N=30`) results
+- **[Proactive Curiosity & Dreaming Benchmark](./benchmarks/PROACTIVE_CURIOSITY_RESULTS.md)** — Live `12/12` Dreaming, Option-2 Poke, Slider, and Self-Model validation across local models
+- **[Hard Multi-Model Benchmark](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)** — `59/60` (`98.3%`) `Qwen4-35B-A3B-Unbound` and `57/60` (`95.0%`) `Inkling-2-Mini-IQ4R` comparative runs
+- **[11-Harness Fresh Install Verification](./benchmarks/HARNESS_INSTALL_RESULTS.md)** — Clean container installs (`Hermes v1.0.2`, `OpenCode 1.19.6`, `Pi 0.73.1`, `Codex 0.177.1`, `Claude Code 2.1.341`, `Gemini CLI 0.73.0`, + 5 IDE/Desktop configs)
+- **[Proactive Curiosity & Emergent Self-Model Spec](./docs/CURIOSITY_AND_SELF_SPEC.md)** — Full design specification for Option-2 research pokes, Dreaming, Discovery Gate, `locira_self`, and 3D outer-halo visualization
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Dual-brain storage, Mastery Gate math, 3D Brain controls, and MCP setup
 - **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive recall model, multimodal memory (images/audio/video/docs), Attention Layer, 7-intern pipeline, bi-temporal beliefs, and sleep consolidation
 
 | Crate | Purpose |
 | :--- | :--- |
-| `locira-core` | Domain types, Mastery Gate, `IntentRouter`, `LeadResearcher`, bi-temporal beliefs, CRSI, secret scrubber |
-| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation, `.ctxpack` bundles |
+| `locira-core` | Domain types, Mastery Gate, `IntentRouter`, `LeadResearcher`, bi-temporal beliefs, Curiosity/Self, CRSI, secret scrubber |
+| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation & Dreaming, `.ctxpack` bundles |
 | `locira-infer-onnx` | Local CPU quantized ONNX embeddings (`bge-small`) & MaxP cross-encoder reranking (`ms-marco-MiniLM`) |
 | `locira-media` | Image thumbnails/`dHash`, audio/video metadata, secret-scrubbed document chunking |
-| `locira-server` | `axum` HTTP/WS server, embedded 3D WebGL2/WebXR Brain UI, HTTP MCP |
-| `locira-mcp` | Stdio MCP server (16 tools + 2 resources) |
-| `locira-cli` | Single native `locira` CLI binary & `locira bench` suite |
+| `locira-server` | `axum` HTTP/WS server, embedded 3D WebGL2/WebXR Brain UI (with outer-halo validation lock-in), HTTP MCP |
+| `locira-mcp` | Stdio MCP server (`20` tools + `4` resources) |
+| `locira-cli` | Single native `locira` CLI binary (`curiosity`, `self`, `poke`, `sleep`, `bench`) |
