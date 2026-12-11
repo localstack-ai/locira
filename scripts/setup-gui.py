@@ -325,6 +325,25 @@ def build_status(home: Path, locira_home: Path, bin_path: str) -> dict[str, Any]
     key_set, key_hint = mask_api_key(str(sleep.get("api_key") or ""), s_prov)
 
     ferro_db = home / ".ferro" / "memory.db"
+    models_dir_env = os.environ.get("LOCIRA_MODELS_DIR", "").strip()
+    models_dir = Path(models_dir_env) if models_dir_env else (locira_home / "models")
+    manifest_path = models_dir / "manifest.json"
+    onnx_disabled = os.environ.get("LOCIRA_NO_ONNX", "").strip().lower() in ("1", "true", "yes")
+    onnx_ready = 0
+    if manifest_path.exists():
+        try:
+            mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+            entries = mdata.get("models") if isinstance(mdata, dict) else []
+            if isinstance(entries, list):
+                for e in entries:
+                    if not (isinstance(e, dict) and e.get("ready") and e.get("path")):
+                        continue
+                    raw_p = Path(str(e["path"]))
+                    resolved = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
+                    if resolved.exists():
+                        onnx_ready += 1
+        except Exception:
+            onnx_ready = 0
     return {
         "ok": True,
         "home": str(home),
@@ -368,6 +387,9 @@ def build_status(home: Path, locira_home: Path, bin_path: str) -> dict[str, Any]
         "vr_https_runtime": read_vr_https_runtime(locira_home),
         "ferro_detected": ferro_db.exists(),
         "ferro_default_url": "http://127.0.0.1:8766",
+        "onnx_ready_count": onnx_ready,
+        "onnx_active": (not onnx_disabled) and (onnx_ready >= 2),
+        "pi_mcp_extension": install_agents.check_pi_mcp_extension(home),
         "executor_bins": {
             k: bool(shutil.which(v)) for k, v in install_agents.HEADLESS_EXECUTOR_BINS.items()
         },
@@ -768,6 +790,33 @@ def create_setup_server(
                     self.send_json(200, {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()})
                 else:
                     self.send_json(200, {"ok": True, "report": json.loads(proc.stdout)})
+
+            elif path == "/api/models/pull":
+                env = os.environ.copy()
+                env["HOME"] = str(home)
+                env["LOCIRA_HOME"] = str(locira_home)
+                outputs = []
+                ok = True
+                for role in ("text_embed", "reranker"):
+                    p = subprocess.run([bin_path, "models", "pull", "--role", role], env=env, capture_output=True, text=True)
+                    outputs.append((p.stdout + "\n" + p.stderr).strip())
+                    if p.returncode != 0:
+                        ok = False
+                vp = subprocess.run([bin_path, "--json", "models", "verify"], env=env, capture_output=True, text=True)
+                verify_json = None
+                if vp.returncode == 0 and vp.stdout.strip():
+                    try:
+                        verify_json = json.loads(vp.stdout)
+                    except Exception:
+                        verify_json = vp.stdout.strip()
+                else:
+                    ok = False
+                self.send_json(200, {
+                    "ok": ok,
+                    "output": "\n".join(o for o in outputs if o),
+                    "verify": verify_json,
+                    "status": build_status(home, locira_home, bin_path),
+                })
 
             elif path == "/api/services/doctor":
                 env = os.environ.copy()

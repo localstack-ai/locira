@@ -1424,6 +1424,12 @@ async fn main() -> Result<()> {
             let due_pokes = store.pending_attention_pokes(10, false, false).unwrap_or_default();
             let open_sim = store.list_sim_problems(None, None, Some("open"), 20).unwrap_or_default();
             let models_rep = verify_model_manifest(&home).ok();
+            let onnx_disabled = std::env::var("LOCIRA_DISABLE_ONNX").ok().as_deref() == Some("1");
+            let onnx_active = !onnx_disabled
+                && models_rep
+                    .as_ref()
+                    .map(|m| m.ready_count >= 2)
+                    .unwrap_or(false);
             let rsi_runs = store.list_rsi_runs(5).unwrap_or_default();
 
             let doc = json!({
@@ -1443,6 +1449,7 @@ async fn main() -> Result<()> {
                     "provider": cfg.inference.provider,
                     "embed_model": cfg.inference.embed_model,
                     "models_ready": models_rep.as_ref().map(|m| m.ready_count).unwrap_or(0),
+                    "onnx_active": onnx_active,
                 },
                 "attention": {
                     "enabled": cfg.attention.enabled,
@@ -1466,7 +1473,8 @@ async fn main() -> Result<()> {
                 println!("  Home:      {}", home.display());
                 println!("  Project:   {}", root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(Permanent Brain only)".into()));
                 println!("  Memories:  {} items, {} links", stats.items, stats.links);
-                println!("  Inference: {} ({})", cfg.inference.provider, cfg.inference.embed_model);
+                let ready_n = models_rep.as_ref().map(|m| m.ready_count).unwrap_or(0);
+                println!("  Inference: {} ({}, onnx_models_ready={}/2)", cfg.inference.provider, cfg.inference.embed_model, ready_n);
                 println!("  Sleep LLM: {} / {}", cfg.sleep.provider, cfg.sleep.model);
                 println!("  Attention: enabled={}, autonomy={}, executor={}, due_pokes={}", cfg.attention.enabled, cfg.attention.default_autonomy, cfg.attention.executor, due_pokes.len());
                 println!("  Open SIM:  {} problems | RSI runs: {}", open_sim.len(), rsi_runs.len());

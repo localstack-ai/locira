@@ -7,8 +7,8 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use locira_core::attention::dispatch_poke;
-use locira_core::config::SleepSection;
+use locira_core::attention::{dispatch_poke, in_quiet_hours, local_hour};
+use locira_core::config::{SleepSection, TimeWindow};
 use locira_core::sleep_llm::{fetch_provider_models, test_sleep_model};
 use locira_core::types::{
     AttentionKind, AttentionStatus, AutonomyLevel, ItemKind, Modality, OpenSimProblemRequest,
@@ -100,6 +100,16 @@ pub fn build_router(state: AppState) -> Router {
         .fallback(get(serve_static))
         .with_state(state)
         .layer(cors)
+}
+
+pub fn should_run_auto_sleep(now_ts: i64, last_run_ts: Option<i64>, window: &TimeWindow) -> bool {
+    let hr = local_hour(now_ts);
+    if !in_quiet_hours(hr, window.start_hour, window.end_hour) {
+        return false;
+    }
+    last_run_ts
+        .map(|prev| now_ts.saturating_sub(prev) >= 20 * 3600)
+        .unwrap_or(true)
 }
 
 pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
@@ -224,6 +234,34 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                     }
                 }
             }
+        }
+    });
+
+    // Automatic Nightly Sleep & Dreaming Scheduler: checks every 300s and runs once per >=20h inside sleep.window.
+    let sleep_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            let (sleep_cfg, cur_cfg) = {
+                let guard = sleep_state.store.config.read();
+                (guard.sleep.clone(), guard.curiosity.clone())
+            };
+            if !(sleep_cfg.is_llm_enabled() || (cur_cfg.enabled && cur_cfg.dream_in_sleep)) {
+                continue;
+            }
+            let now_ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let last_ts = sleep_state.store.get_meta_i64("last_auto_sleep_at");
+            if !should_run_auto_sleep(now_ts, last_ts, &sleep_cfg.window) {
+                continue;
+            }
+            let _ = sleep_state.store.set_meta_i64("last_auto_sleep_at", now_ts);
+            let _ = sleep_state
+                .store
+                .run_sleep_consolidation_with_infer(Some(sleep_state.researcher.infer.as_ref()))
+                .await;
         }
     });
 
@@ -1550,5 +1588,36 @@ mod tests {
         assert_eq!(del_res.status(), StatusCode::OK);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn auto_sleep_scheduler_respects_window_and_cooldown() {
+        let win = TimeWindow {
+            start_hour: 22,
+            end_hour: 8,
+        };
+        // Find a timestamp guaranteed inside 22..8 local and another inside 10..20 local
+        let base_ts = 1_797_000_000_i64;
+        let mut inside_ts = None;
+        let mut outside_ts = None;
+        for h in 0..24_i64 {
+            let cand = base_ts + h * 3600;
+            let hr = local_hour(cand);
+            if in_quiet_hours(hr, win.start_hour, win.end_hour) && inside_ts.is_none() {
+                inside_ts = Some(cand);
+            }
+            if !in_quiet_hours(hr, win.start_hour, win.end_hour) && outside_ts.is_none() {
+                outside_ts = Some(cand);
+            }
+        }
+        let in_t = inside_ts.unwrap();
+        let out_t = outside_ts.unwrap();
+
+        assert!(!should_run_auto_sleep(out_t, None, &win));
+        assert!(should_run_auto_sleep(in_t, None, &win));
+        // Within 20h cooldown -> blocked
+        assert!(!should_run_auto_sleep(in_t, Some(in_t - 6 * 3600), &win));
+        // Past 20h cooldown -> allowed
+        assert!(should_run_auto_sleep(in_t, Some(in_t - 21 * 3600), &win));
     }
 }

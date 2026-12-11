@@ -11,13 +11,20 @@ env:
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Run workspace unit & integration tests
         run: cargo test --workspace
+      - name: Check Python scripts & Hermes plugin syntax
+        run: python3 -m py_compile scripts/*.py plugins/hermes/locira/__init__.py benchmarks/proactive_curiosity_benchmark.py
+      - name: Check 3D Brain UI JS syntax
+        run: node --check crates/locira-server/ui/js/*.js
       - name: Build release binary
         run: cargo build --release --bin locira
       - name: Smoke CLI help & fast bench

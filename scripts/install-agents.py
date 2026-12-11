@@ -405,6 +405,20 @@ def update_yaml_hermes(raw: str, bin_path: str, install: bool) -> str:
     return out
 
 
+def check_pi_mcp_extension(home: Path) -> bool:
+    """Return True if Pi settings.json references an MCP extension such as pi-mcp-adapter."""
+    for candidate in (home / ".pi" / "agent" / "settings.json", home / ".pi" / "settings.json"):
+        if not candidate.exists():
+            continue
+        try:
+            raw = candidate.read_text(encoding="utf-8", errors="replace").lower()
+            if "mcp" in raw:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def sync_hermes_memory_plugin(home: Path, uninstall: bool, dry_run: bool) -> str | None:
     src = REPO_DIR / "plugins" / "hermes" / "locira" / "__init__.py"
     dst_dir = home / ".hermes" / "plugins" / "locira"
@@ -488,6 +502,8 @@ def apply_agent(agent: dict[str, Any], bin_path: str, uninstall: bool, dry_run: 
         msg = str(path)
     if fmt == "yaml_hermes" and locals().get("plug_note"):
         msg = f"{msg}; {plug_note}"
+    if agent["id"] == "pi" and not uninstall and not check_pi_mcp_extension(path.parents[2]):
+        msg = f"{msg}; hint: run 'pi install npm:pi-mcp-adapter' to enable MCP loading in Pi"
     return (action_lbl, msg)
 
 

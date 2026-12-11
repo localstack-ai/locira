@@ -426,9 +426,19 @@ def main() -> int:
     ap.add_argument("--models", default="Inkling-2-Mini-IQ4R,Qwen4-35B-A3B-Unbound")
     ap.add_argument("--endpoints", default="http://127.0.0.1:8000/v1,http://127.0.0.1:8899/v1")
     ap.add_argument("--bin", default="target/release/locira")
+    ap.add_argument("--models-dir", default=None, help="ONNX models directory (defaults to ~/.locira/models if present)")
+    ap.add_argument("--no-onnx", action="store_true", help="Disable ONNX models")
     ap.add_argument("--out", default="benchmarks/proactive_curiosity_scorecard.json")
     ap.add_argument("--md-out", default="benchmarks/PROACTIVE_CURIOSITY_RESULTS.md")
     args = ap.parse_args()
+
+    if args.no_onnx:
+        os.environ["LOCIRA_DISABLE_ONNX"] = "1"
+        os.environ.pop("LOCIRA_MODELS_DIR", None)
+    else:
+        mdir = Path(args.models_dir).expanduser() if args.models_dir else (Path.home() / ".locira" / "models")
+        if (mdir / "manifest.json").exists():
+            os.environ["LOCIRA_MODELS_DIR"] = str(mdir)
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     endpoints = [e.strip() for e in args.endpoints.split(",") if e.strip()]

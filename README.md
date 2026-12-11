@@ -18,9 +18,9 @@ Locira pairs an always-on **Permanent Brain** (`~/.locira/permanent/`) with isol
 ## Quick Start
 
 ```bash
-# 1. Install the binary and optional quantized CPU ONNX models (bge-small + MiniLM)
-#    Optional flags: --from-source, --with-autostart, --with-setup
-./scripts/install.sh --with-onnx
+# 1. Install the binary and quantized CPU ONNX SOTA models by default (bge-small + MiniLM)
+#    Optional flags: --no-onnx, --from-source, --with-autostart, --with-setup
+./scripts/install.sh
 
 # 2. Initialize a project brain, store memories, and recall on CPU
 locira init --name my-project --summary "Core workspace"
@@ -33,7 +33,7 @@ locira recall "API format" --json
 
 - **Agent Setup & Settings UI:** `./scripts/setup-locira.sh` (interactive 4-tab web UI for MCP setup across 11 coding agents including Pi and Hermes native `MemoryProvider`, sleep model config, Curiosity/Dreaming proactivity slider, and attention alerts; `--cli` for headless shells)
 - **Boot Autostart:** `./scripts/install-autostart.sh` (user-level `systemd` + desktop autostart, auto-picks free port `8777..8797`)
-- **Sleep Consolidation & Dreaming:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics, plus opt-in **Sleep Dreaming** generating `dream_curiosity` seeds & `self_reflections`)
+- **Sleep Consolidation, Auto-Scheduler & Dreaming:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics, automatic nightly scheduling inside `locira ui` honoring `sleep.window`, bounded drift deduplication, and opt-in **Sleep Dreaming** generating `dream_curiosity` seeds & `self_reflections`)
 - **Meta Quest 3 VR & Mixed Reality (LAN HTTPS):** `./scripts/start-vr-https.sh` (starts a local Caddy + self-signed TLS proxy on `https://<LAN-IP>:8778` so Quest Browser enables WebXR)
 
 ---
@@ -64,8 +64,10 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 | **Official `LongMemEval-S` (`N=500` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `66.0%` | **`76.4%` (`382/500`)** | **`+10.4 pp`**; ties or leads all 6 categories (`223.60 ms` CPU `p50`) |
 | **`LongMemEval-S multi-session` + `locira sleep` (`N=30`)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive `16.7%` / Pre-Sleep `36.7%` | **`46.7%` (`14/30`)** | **`3,610`** atomic facts extracted; **`-40%` CPU `p50`** (`217.56 -> 130.32 ms`) |
 | **3-Era Evolving-API Python Coding (`v1 -> v2 -> v3`, `36` tests)** | `Granite-4.2-3B` (CPU, `--reasoning off`), `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound` (`temp=0.0`) | Naive Flat RAG `30.6%` (`11/36`) | **`100.0%` (`36/36`)** | Deterministic bi-temporal `--as-of` verified with `python3 -I` unit tests |
-| **Hard Multi-Model Comparative (Suites 1–4 + Suite 5 CRSI)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | Naive `93.3%` / `98.3%` | **`98.3%` (`59/60`)** / **`95.0%` (`57/60`)** | **`6/6` CRSI** on both (`1.99 ms` / `2.08 ms` CPU `p50`; see [Hard Results](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)) |
-| **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `1` reflection), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~6.1 ms` recall |
+| **Hard Multi-Model Comparative (Suites 1–4 + Suite 5 CRSI, ONNX default)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | Naive `93.3%` / `98.3%` | **`98.3%` (`59/60`)** / **`96.7%` (`58/60`)** | **`6/6` CRSI** (`Qwen4`) / **`5/6` CRSI** (`Inkling`, 5/5 engine gates + 1 JSON format miss; `125.54 ms` / `124.57 ms` cold CLI ONNX `p50`; [Hard Results](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)) |
+| **Live v4 SOTA Suite (`4` Tracks, ONNX default)** | `Qwen4-35B-A3B-Unbound` | Baseline `0%` | **`100%` LoCoMo-Micro (`4/4` tracks)** | Zero-overlap paraphrase hit `true` (`113.59 ms`), Bi-temporal `--as-of` `true`, Bounded CRSI `true` ([Live v4 Results](./benchmarks/LIVE_V4_CURIOSITY_RESULTS.md)) |
+| **Unattended Autonomous Poke E2E (`6` live checks, ONNX default)** | `Qwen4-35B-A3B-Unbound` | — | **`6/6` (`2.69 s` wall)** | Non-dry-run `locira poke dispatch` -> live MCP recall + synthesis -> `self_researched` discovery (`0.65`) -> `done` ([Poke E2E Results](./benchmarks/UNATTENDED_POKE_E2E_RESULTS.md)) |
+| **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks, ONNX default)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `0–2` reflections), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~150 ms` ONNX recall |
 | **Fresh 11-Harness Container Install (`ubuntu:26.04`)** | Real fresh installs (`Hermes`, `OpenCode`, `Pi`, `Codex`, `Claude`, `Gemini`) | — | **`11/11` harnesses** | `opencode mcp list` live connected, native Hermes `MemoryProvider`, backups + sibling preservation ([Matrix](./benchmarks/HARNESS_INSTALL_RESULTS.md)) |
 | **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
 
@@ -110,8 +112,10 @@ flowchart LR
 ## Documentation & Workspace Crates
 
 - **[Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)** — Full `LoCoMo` (`N=1,986`), `LongMemEval-S` (`N=500`), and `locira sleep` (`N=30`) results
+- **[Unattended Autonomous Poke E2E](./benchmarks/UNATTENDED_POKE_E2E_RESULTS.md)** — Live `6/6` non-dry-run `locira poke dispatch` -> MCP synthesis -> discovery lifecycle with ONNX active
 - **[Proactive Curiosity & Dreaming Benchmark](./benchmarks/PROACTIVE_CURIOSITY_RESULTS.md)** — Live `12/12` Dreaming, Option-2 Poke, Slider, and Self-Model validation across local models
-- **[Hard Multi-Model Benchmark](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)** — `59/60` (`98.3%`) `Qwen4-35B-A3B-Unbound` and `57/60` (`95.0%`) `Inkling-2-Mini-IQ4R` comparative runs
+- **[Hard Multi-Model Benchmark](./benchmarks/LIVE_HARD_CURIOSITY_RESULTS.md)** — ONNX-default `59/60` (`98.3%`) `Qwen4-35B-A3B-Unbound` and `58/60` (`96.7%`) `Inkling-2-Mini-IQ4R` comparative runs
+- **[Live v4 SOTA Suite](./benchmarks/LIVE_V4_CURIOSITY_RESULTS.md)** — ONNX-default `4/4` tracks passing (`100%` LoCoMo-Micro, zero-word-overlap paraphrase recall, bi-temporal `--as-of`, CRSI)
 - **[11-Harness Fresh Install Verification](./benchmarks/HARNESS_INSTALL_RESULTS.md)** — Clean container installs (`Hermes v1.0.2`, `OpenCode 1.19.6`, `Pi 0.73.1`, `Codex 0.177.1`, `Claude Code 2.1.341`, `Gemini CLI 0.73.0`, + 5 IDE/Desktop configs)
 - **[Proactive Curiosity & Emergent Self-Model Spec](./docs/CURIOSITY_AND_SELF_SPEC.md)** — Full design specification for Option-2 research pokes, Dreaming, Discovery Gate, `locira_self`, and 3D outer-halo visualization
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries

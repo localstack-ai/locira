@@ -175,6 +175,7 @@
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
         <span id="hdrBinBadge" class="badge info">Binary…</span>
+        <span id="hdrOnnxBadge" class="badge">ONNX…</span>
         <span id="hdrUiBadge" class="badge">3D UI…</span>
         <span id="hdrStatus" class="status-line">Ready</span>
       </div>
@@ -433,6 +434,14 @@
         </div>
 
         <div class="svc-box">
+          <div class="agent-name">CPU ONNX SOTA Models <span id="svcOnnxBadge" class="badge">Checking…</span></div>
+          <div id="svcOnnxUrl" class="status-line">bge-small-en-v1.5-int8 + ms-marco-MiniLM-L-6-v2-int8 (~65 MB total, 0 cloud calls).</div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btnPullOnnx" class="btn btn-sm btn-primary">Pull / Verify ONNX</button>
+          </div>
+        </div>
+
+        <div class="svc-box">
           <div class="agent-name">Import Ferro Memories <span id="svcFerroBadge" class="badge">Checking…</span></div>
           <input id="fFerroUrl" type="text" value="http://127.0.0.1:8766" style="background:rgba(15,23,42,0.88);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;" />
           <div style="display:flex;gap:8px;">
@@ -550,6 +559,15 @@
         $("subPath").textContent = "Home: " + st.locira_home + " · Config: " + st.locira_home + "/config.toml";
         $("hdrBinBadge").className = "badge " + (st.bin_exists ? "ok" : "fail");
         $("hdrBinBadge").textContent = st.bin_exists ? "Binary Ready ✓" : "Binary Missing";
+
+        var onnxOk = !!st.onnx_active;
+        var onnxN = st.onnx_ready_count != null ? Number(st.onnx_ready_count) : 0;
+        $("hdrOnnxBadge").className = "badge " + (onnxOk ? "ok" : "warn");
+        $("hdrOnnxBadge").textContent = onnxOk ? "ONNX SOTA ✓" : ("ONNX " + onnxN + "/2");
+        if ($("svcOnnxBadge")) {
+          $("svcOnnxBadge").className = "badge " + (onnxOk ? "ok" : "warn");
+          $("svcOnnxBadge").textContent = onnxOk ? "Ready (2/2) ✓" : (onnxN + "/2 Needed");
+        }
 
         var uiRt = st.ui_runtime || {};
         $("hdrUiBadge").className = "badge " + (uiRt.running ? "ok" : "warn");
@@ -811,6 +829,7 @@
       $("btnLabStart").onclick = function () { runService("/api/services/lab", {}, "Starting Learning Lab"); };
       $("btnVrStart").onclick = function () { runService("/api/services/vr-https", { action: "start" }, "Starting Quest 3 VR/MR HTTPS proxy"); };
       $("btnVrStop").onclick = function () { runService("/api/services/vr-https", { action: "stop" }, "Stopping Quest 3 VR/MR HTTPS proxy"); };
+      $("btnPullOnnx").onclick = function () { runService("/api/models/pull", {}, "Pulling & verifying CPU ONNX SOTA models"); };
       $("btnImportFerro").onclick = function () { runService("/api/services/import-ferro", { url: $("fFerroUrl").value.trim(), permanent: true, auto_split: true }, "Importing Ferro memories"); };
       $("btnDoctor").onclick = function () { runService("/api/services/doctor", {}, "Running Locira Doctor"); };
 

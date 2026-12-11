@@ -746,7 +746,12 @@ pub fn list_model_manifest(locira_home: &Path) -> Result<ModelManifest> {
 }
 
 pub fn verify_model_manifest(locira_home: &Path) -> Result<ModelVerifyReport> {
-    let models_dir = locira_home.join("models");
+    let models_dir = std::env::var("LOCIRA_MODELS_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| locira_home.join("models"));
     let manifest = ensure_manifest(&models_dir)?;
     let mut entries = Vec::with_capacity(manifest.models.len());
     let mut ready_count = 0usize;

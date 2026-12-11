@@ -1350,9 +1350,19 @@ def main() -> int:
     parser.add_argument("--models", default=",".join(DEFAULT_MODELS), help="Comma-separated model IDs to test sequentially")
     parser.add_argument("--endpoints", default=",".join(DEFAULT_ENDPOINTS), help="Comma-separated OpenAI-compatible base URLs")
     parser.add_argument("--bin", default="target/release/locira", help="Path to locira binary")
+    parser.add_argument("--models-dir", default=None, help="ONNX models directory (defaults to ~/.locira/models if present)")
+    parser.add_argument("--no-onnx", action="store_true", help="Disable ONNX models")
     parser.add_argument("--out", default="benchmarks/hard_scorecard.json", help="JSON output path")
     parser.add_argument("--md-out", default="benchmarks/HARD_BENCHMARK_RESULTS.md", help="Markdown report path")
     args = parser.parse_args()
+
+    if args.no_onnx:
+        os.environ["LOCIRA_DISABLE_ONNX"] = "1"
+        os.environ.pop("LOCIRA_MODELS_DIR", None)
+    else:
+        mdir = Path(args.models_dir).expanduser() if args.models_dir else (Path.home() / ".locira" / "models")
+        if (mdir / "manifest.json").exists():
+            os.environ["LOCIRA_MODELS_DIR"] = str(mdir)
 
     bin_path = str(Path(args.bin).resolve())
     models = [m.strip() for m in args.models.split(",") if m.strip()]

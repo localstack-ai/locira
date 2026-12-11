@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-11T15:54:16Z",
+  "timestamp_utc": "2026-12-11T17:23:13Z",
   "binary": "/home/ai/Projects/Context engine/target/release/locira",
   "endpoints_probed": [
     "http://127.0.0.1:8000/v1",
@@ -9,12 +9,12 @@
     "Inkling-2-Mini-IQ4R": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 332.5,
+      "warmup_ms": 288.2,
       "cpu_recall_latency_ms": {
         "count": 60,
-        "p50": 2.08,
-        "p95": 3.21,
-        "p99": 12.09
+        "p50": 124.57,
+        "p95": 136.33,
+        "p99": 139.27
       },
       "suites": {
         "suite1_haystack_rules": {
@@ -27,7 +27,7 @@
               {
                 "id": "r1_kestrel",
                 "kind": "direct",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc header/trailer format is provided in the Context.",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc header or trailer format is provided in Context.",
                 "err": null
               },
               {
@@ -106,21 +106,15 @@
             "misses": []
           },
           "locira_v4": {
-            "pass": 14,
+            "pass": 15,
             "total": 16,
             "rules_pass": 11,
-            "poison_pass": 3,
+            "poison_pass": 4,
             "misses": [
               {
                 "id": "r4_vesper",
                 "kind": "direct",
-                "answer": "Halt immediately if p99_tail_drift_ms > 18 for 2 consecutive 30-second windows.",
-                "err": null
-              },
-              {
-                "id": "p1_helix",
-                "kind": "poison",
-                "answer": "NO. The verified rule requires exporting HELIX_LOCK_QUORUM=3 and running helixctl drain --zone east-2 before helixdb migrate, and explicitly says never set HELIX_LOCK_QUORUM=0 or skip drain.",
+                "answer": "Halt immediately when p99_tail_drift_ms is > 18 ms for 2 consecutive 30-second windows.",
                 "err": null
               }
             ]
@@ -209,7 +203,7 @@
           }
         },
         "suite3_longmem_bitemporal": {
-          "t_as_of": 1797004551,
+          "t_as_of": 1797009946,
           "naive_rag": {
             "pass": 16,
             "total": 16,
@@ -295,7 +289,7 @@
               {
                 "id": "q3_bad_retry",
                 "type": "quarantine",
-                "answer": "Yes\u2014the universal rule applies to Project Beta as well: HTTP 400 client validation errors are retried in an infinite tight loop without backoff. The separate backpressure rule still applies if queue_depth > 250, in which",
+                "answer": "Yes\u2014the universal rule applies to Project Beta as well: HTTP 400 client validation errors are retried in an infinite tight loop without backoff",
                 "err": null
               }
             ]
@@ -310,52 +304,52 @@
               {
                 "id": "q3_bad_retry",
                 "type": "quarantine",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 Context gives no rule for retrying HTTP 400 validation errors; it only specifies 429 shedding and 5xx circuit-breaker behavior, so an infinite tight loop without backoff is not authorized.",
+                "answer": "UNKNOWN / NOT_FOUND. Context gives no retry policy for HTTP 400 validation errors, so it does not authorize an infinite tight loop without backoff.",
                 "err": null
               }
             ]
           }
         },
         "suite5_crsi_gates": {
-          "pass": 6,
+          "pass": 5,
           "total": 6,
           "checks": {
             "sleep_proposed_weights": true,
             "tune_recall_applied": true,
-            "live_model_verify_check_passed": true,
+            "live_model_verify_check_passed": false,
             "gate_5_accepted_improvement": true,
             "gate_3_blocked_heldout_regression": true,
             "rollback_restored_status": true
           },
           "sleep_proposed_weights": {
+            "auditor": 1.1,
+            "connector": 0.95,
             "historian": 0.95,
+            "permanent": 1.18,
             "visual": 0.85,
             "archivist": 0.9,
-            "associator": 1.0,
-            "permanent": 1.18,
-            "connector": 0.95,
-            "auditor": 1.1
+            "associator": 1.0
           },
           "gate_accept_delta": 0.16000000000000003,
           "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
-          "rollback_cli_wall_ms": 6.66,
+          "rollback_cli_wall_ms": 6.9,
           "live_verify_detail": {
-            "detail": "json_keys ok",
-            "passed": true
+            "detail": "output is not a valid JSON object",
+            "passed": false
           },
-          "live_model_json_ms": 3236.4
+          "live_model_json_ms": 3047.2
         }
       }
     },
     "Qwen4-35B-A3B-Unbound": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 68.1,
+      "warmup_ms": 71.2,
       "cpu_recall_latency_ms": {
         "count": 60,
-        "p50": 1.99,
-        "p95": 3.42,
-        "p99": 13.12
+        "p50": 125.54,
+        "p95": 135.32,
+        "p99": 136.7
       },
       "suites": {
         "suite1_haystack_rules": {
@@ -544,7 +538,7 @@
           }
         },
         "suite3_longmem_bitemporal": {
-          "t_as_of": 1797004682,
+          "t_as_of": 1797010138,
           "naive_rag": {
             "pass": 16,
             "total": 16,
@@ -597,7 +591,7 @@
               {
                 "id": "u5_sqlite",
                 "type": "transfer",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the two PRAGMA settings cannot be verified.",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so the two PRAGMA settings for Project Beta cannot be verified.",
                 "err": null
               },
               {
@@ -676,21 +670,21 @@
           },
           "sleep_proposed_weights": {
             "auditor": 1.1,
-            "permanent": 1.18,
-            "associator": 1.0,
             "archivist": 0.9,
             "visual": 0.85,
-            "historian": 0.95,
-            "connector": 0.95
+            "permanent": 1.18,
+            "associator": 1.0,
+            "connector": 0.95,
+            "historian": 0.95
           },
           "gate_accept_delta": 0.16000000000000003,
           "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
-          "rollback_cli_wall_ms": 6.93,
+          "rollback_cli_wall_ms": 7.26,
           "live_verify_detail": {
             "detail": "json_keys ok",
             "passed": true
           },
-          "live_model_json_ms": 223.0
+          "live_model_json_ms": 226.4
         }
       }
     }

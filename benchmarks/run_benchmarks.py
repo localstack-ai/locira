@@ -523,9 +523,19 @@ def main() -> int:
     parser.add_argument("--model", default="qwen4")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""))
     parser.add_argument("--bin", default=DEFAULT_BIN)
+    parser.add_argument("--models-dir", default=None, help="ONNX models directory (defaults to ~/.locira/models if present)")
+    parser.add_argument("--no-onnx", action="store_true", help="Disable ONNX models (lexical FTS5 + int8 mode only)")
     parser.add_argument("--out", default=str(ROOT / "benchmarks" / "latest_scorecard.json"))
     parser.add_argument("--md-out", default=str(ROOT / "benchmarks" / "LATEST_RESULTS.md"))
     args = parser.parse_args()
+
+    if args.no_onnx:
+        os.environ["LOCIRA_DISABLE_ONNX"] = "1"
+        os.environ.pop("LOCIRA_MODELS_DIR", None)
+    else:
+        mdir = Path(args.models_dir).expanduser() if args.models_dir else (Path.home() / ".locira" / "models")
+        if (mdir / "manifest.json").exists():
+            os.environ["LOCIRA_MODELS_DIR"] = str(mdir)
 
     if not Path(args.bin).exists():
         print(f"ERROR: locira binary not found at {args.bin}", file=sys.stderr)

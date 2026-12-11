@@ -3,8 +3,8 @@
     {
       "model": "Inkling-2-Mini-IQ4R",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 332.8,
-      "sleep_ms": 23411.5,
+      "warmup_ms": 245.8,
+      "sleep_ms": 18641.6,
       "sleep_report": {
         "anchors_changed": 0,
         "anchors_checked": 0,
@@ -12,12 +12,12 @@
         "items_pruned": 0,
         "items_reclassified": 3,
         "lessons_graduated": 0,
-        "links_created": 2,
-        "llm_curiosity_seeds": 3,
+        "links_created": 1,
+        "llm_curiosity_seeds": 2,
         "llm_facts_extracted": 0,
         "llm_items_processed": 5,
-        "llm_lessons_extracted": 2,
-        "llm_self_reflections": 1,
+        "llm_lessons_extracted": 0,
+        "llm_self_reflections": 0,
         "proposed_weights": {
           "archivist": 0.8999999761581421,
           "associator": 1.0,
@@ -30,8 +30,8 @@
         "sleep_model": "Inkling-2-Mini-IQ4R",
         "sleep_provider": "openai_compatible"
       },
-      "dream_curiosity_seeds": 3,
-      "dream_self_reflections": 1,
+      "dream_curiosity_seeds": 2,
+      "dream_self_reflections": 0,
       "curiosity_poke": {
         "id": 2,
         "dedupe_key": "curiosity_gap:stub:permanent:5",
@@ -45,8 +45,8 @@
         "status": "open",
         "autonomy": "propose",
         "attempt_count": 0,
-        "created_at": 1797006566,
-        "updated_at": 1797006566
+        "created_at": 1797009559,
+        "updated_at": 1797009559
       },
       "poke_dry_run": {
         "poke_id": 2,
@@ -57,8 +57,8 @@
         "command_preview": "opencode run \"[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen \u2026\"",
         "output_excerpt": "[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen mechanism: Shallow caramelization observation\nGap Details: High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.\nConstraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\nStudy Playbook:\n1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n5. Resolve this poke when finished: `locira_poke_resolve(id=2, status=\"done\", note=\"<concise summary>\")`."
       },
-      "research_ms": 5714.2,
-      "research_excerpt": "White miso accelerates browning because fermentation has already proteolyzed soy into free amino acids and peptides (plus glutamate and reducing sugars), so the onion\u2019s sugars meet a nitrogen-rich Maillard substrate rath",
+      "research_ms": 5389.7,
+      "research_excerpt": "White miso adds dissolved reducing sugars, free amino acids/peptides, and salt, so mid-cook addition concentrates onion juices and drops local water activity, accelerating the Maillard reaction (reducing sugar + amino ac",
       "provisional_trust": 0.65,
       "loved_trust": 0.85,
       "flopped_trust": 0.3,
@@ -67,7 +67,7 @@
         "0.45": "selective",
         "0.9": "eager"
       },
-      "recall_ms": 6.05,
+      "recall_ms": 151.1,
       "self_profile_after_sleep": {
         "temperament": 3,
         "likes": 1,
@@ -82,7 +82,7 @@
         "open_curiosity_pokes": 2,
         "pokes_last_24h": 2,
         "proactivity": 0.65,
-        "queued_seeds": 4,
+        "queued_seeds": 3,
         "self_model_enabled": true,
         "share_threshold": 0.35
       },
@@ -107,8 +107,8 @@
     {
       "model": "Qwen4-35B-A3B-Unbound",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 107.7,
-      "sleep_ms": 4320.6,
+      "warmup_ms": 104.2,
+      "sleep_ms": 5331.8,
       "sleep_report": {
         "anchors_changed": 0,
         "anchors_checked": 0,
@@ -117,11 +117,11 @@
         "items_reclassified": 3,
         "lessons_graduated": 0,
         "links_created": 2,
-        "llm_curiosity_seeds": 2,
+        "llm_curiosity_seeds": 3,
         "llm_facts_extracted": 1,
         "llm_items_processed": 5,
         "llm_lessons_extracted": 2,
-        "llm_self_reflections": 1,
+        "llm_self_reflections": 2,
         "proposed_weights": {
           "archivist": 0.8999999761581421,
           "associator": 1.0,
@@ -134,8 +134,8 @@
         "sleep_model": "Qwen4-35B-A3B-Unbound",
         "sleep_provider": "openai_compatible"
       },
-      "dream_curiosity_seeds": 2,
-      "dream_self_reflections": 1,
+      "dream_curiosity_seeds": 3,
+      "dream_self_reflections": 2,
       "curiosity_poke": {
         "id": 2,
         "dedupe_key": "curiosity_gap:stub:permanent:5",
@@ -149,8 +149,8 @@
         "status": "open",
         "autonomy": "propose",
         "attempt_count": 0,
-        "created_at": 1797006595,
-        "updated_at": 1797006595
+        "created_at": 1797009584,
+        "updated_at": 1797009584
       },
       "poke_dry_run": {
         "poke_id": 2,
@@ -161,8 +161,8 @@
         "command_preview": "opencode run \"[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen \u2026\"",
         "output_excerpt": "[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen mechanism: Shallow caramelization observation\nGap Details: High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.\nConstraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\nStudy Playbook:\n1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n5. Resolve this poke when finished: `locira_poke_resolve(id=2, status=\"done\", note=\"<concise summary>\")`."
       },
-      "research_ms": 3440.2,
-      "research_excerpt": "Miso's accelerated browning is Maillard, not caramelization: the paste delivers free glutamate, amino acids and small peptides from koji proteolysis plus koji-derived glucose and maltose, and its near-neutral-to-slightly",
+      "research_ms": 3235.6,
+      "research_excerpt": "Miso's added free glutamate, amino acids, and residual reducing sugars shift the browning pathway from true caramelization (sucrose dehydration/fragmentation, ~150\u2013180 \u00b0C, alkaline-favored) toward the Maillard reaction, ",
       "provisional_trust": 0.65,
       "loved_trust": 0.85,
       "flopped_trust": 0.3,
@@ -171,10 +171,10 @@
         "0.45": "selective",
         "0.9": "eager"
       },
-      "recall_ms": 6.1,
+      "recall_ms": 149.9,
       "self_profile_after_sleep": {
         "temperament": 3,
-        "likes": 1,
+        "likes": 2,
         "dislikes": 1
       },
       "curiosity_status": {
@@ -186,7 +186,7 @@
         "open_curiosity_pokes": 2,
         "pokes_last_24h": 2,
         "proactivity": 0.65,
-        "queued_seeds": 3,
+        "queued_seeds": 4,
         "self_model_enabled": true,
         "share_threshold": 0.35
       },

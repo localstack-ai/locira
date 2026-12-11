@@ -583,13 +583,26 @@ impl LeadResearcher {
 
         for (rank, entry) in scored.into_iter().enumerate() {
             let norm_s1 = (entry.2.stage1_score / max_s1).clamp(0.0, 1.0);
+            let is_graduated_playbook = entry
+                .3
+                .lesson
+                .as_ref()
+                .is_some_and(|l| l.stage == LessonStage::Graduated);
             if !rerank_skipped {
                 // Hard neural rejection guard: if real MiniLM strongly rejects everything (logit < -8.6),
-                // drop false-premise distractors unless strong high-cosine neural vector match (> 0.72).
-                if best_rr < 0.015 && entry.1.rerank < 0.015 && entry.1.vec_text < 0.72 {
+                // drop false-premise distractors unless strong high-cosine neural vector match (> 0.72),
+                // or a Graduated Basal Ganglia playbook matched semantically (vec_text >= 0.45).
+                let vec_keep = entry.1.vec_text >= 0.72
+                    || (is_graduated_playbook && entry.1.vec_text >= 0.45);
+                if best_rr < 0.015 && entry.1.rerank < 0.015 && !vec_keep {
                     continue;
                 }
-                if rank >= 2 && entry.1.rerank < 0.012 && entry.1.vec_text < 0.72 {
+                if rank >= 2
+                    && !is_graduated_playbook
+                    && entry.1.rerank < 0.025
+                    && entry.1.vec_text < 0.72
+                    && entry.1.bm25 < 0.70
+                {
                     continue;
                 }
                 if rank >= 8 && entry.1.rerank < min_rr && norm_s1 < 0.72 {

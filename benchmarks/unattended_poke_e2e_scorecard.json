@@ -1,0 +1,59 @@
+{
+  "timestamp_utc": "2026-12-11T17:19:00Z",
+  "model": "Qwen4-35B-A3B-Unbound",
+  "endpoint": "http://127.0.0.1:8000/v1",
+  "onnx_active": true,
+  "dispatch_ms": 2691.2,
+  "dispatch_result": {
+    "poke_id": 1,
+    "executor": "custom",
+    "autonomy": "propose",
+    "dry_run": false,
+    "launched": true,
+    "command_preview": "sh -lc \"/home/ai/.hermes/installs/c9ec854ca7aa9a0a/environments/b3d9c351cd3d48c88760c4\u2026\"",
+    "output_excerpt": "{\"recalled_self_count\": 2, \"remembered_id\": 5, \"resolved_status\": \"done\"}"
+  },
+  "discoveries": [
+    {
+      "id": 5,
+      "uid": "01a2661d-8502-76a5-a430-9ad5191ac21a",
+      "title": "Alkaline pH speeds onion Maillard browning at the cost of mushiness",
+      "content": "# Why Baking Soda Accelerates Onion Caramelization\n\n## Mechanistic Explanation (WHY + Trade-offs + Failure Mode)\n\n**WHY:** Baking soda (sodium bicarbonate) raises the pH of the cooking environment, which accelerates two key processes: (1) the breakdown of pectin in onion cell walls\u2014pectin's ester bonds hydrolyze faster under alkaline conditions, releasing more free water and softening structure sooner\u2014and (2) the Maillard reaction itself, because the amino groups on amino acids become deprotonated (more nucleophilic) at higher pH, reacting more readily with reducing sugars to form the brown melanoidin pigments. The combination of faster cell-wall collapse and accelerated non-enzymatic browning means onions reach deep golden-brown caramelization in roughly half the time compared to neutral-pH cooking.\n\n**Trade-offs:** The alkaline environment suppresses the bright, sharp sulfur compounds that give well-caramelized onions their complex sweetness-by-contrast; the result is a smoother, darker, more uniformly sweet flavor with less acidic brightness. Excess bicarbonate also creates a soapy or metallic off-taste and can produce an overly soft, mushy texture rather than the slightly chewy-tender bite of properly slow-caramelized onions.\n\n**Failure mode:** Too much baking soda (beyond ~\u00bc tsp per pound of onions) causes the onions to dissolve into a grey-brown paste before true Maillard browning develops, because the extreme pH denatures proteins and breaks down structure faster than surface moisture can evaporate\u2014wet onions can't brown well, so they steam and collapse instead. Additionally, high pH inhibits the formation of the volatile aldehydes and ketones responsible for caramel's aromatic complexity, yielding flat-tasting browning rather than flavor-rich caramelization.\n\n---\n\n## Locira Memory Operations\n\n```\nlocira_recall(topic=\"baking soda onion caramelization mechanism\")\n\u2192 No existing memories found. Novel topic.\n```\n\n```\nlocira_remember(\n  kind=\"fact\",\n  content=\"Baking soda accelerates onion caramelization by raising pH, which (1) speeds pectin hydrolysis in cell walls and (2) deprotonates amino groups for faster Maillard reaction with reducing sugars. Net effect: browning in ~half the time.\",\n  origin=\"self_researched\",\n  sources=[\"McGee, On Food and Cooking (pH & browning",
+      "topic_path": "cooking/chemistry",
+      "brain_region": "neocortex",
+      "trust_score": 0.65,
+      "discovery_score": 0.978,
+      "shared": true,
+      "sources": [
+        "unattended-live-llm-mcp-runner"
+      ],
+      "curiosity_depth": 1,
+      "created_at": 1797009540
+    }
+  ],
+  "share_poke": {
+    "id": 3,
+    "dedupe_key": "discovery_share:permanent:5",
+    "kind": "discovery_share",
+    "brain_region": "pfc",
+    "title": "Discovery: Alkaline pH speeds onion Maillard browning at the cost of mushiness",
+    "body": "# Why Baking Soda Accelerates Onion Caramelization\n\n## Mechanistic Explanation (WHY + Trade-offs + Failure Mode)\n\n**WHY:** Baking soda (sodium bicarbonate) raises the pH of the cooking environment, which accelerates two key processes: (1) the breakdown of pect",
+    "source_store": "permanent",
+    "source_item_id": 5,
+    "score": 0.9780000000000001,
+    "status": "open",
+    "autonomy": "notify",
+    "attempt_count": 0,
+    "created_at": 1797009540,
+    "updated_at": 1797009540
+  },
+  "checks": {
+    "doctor_onnx_active_ok": true,
+    "dispatch_launched_ok": true,
+    "runner_mcp_roundtrip_ok": true,
+    "poke_resolved_done_ok": true,
+    "discovery_created_at_provisional_trust_ok": true,
+    "discovery_share_queued_ok": true
+  },
+  "passed": true
+}

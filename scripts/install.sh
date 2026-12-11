@@ -8,7 +8,7 @@ set -euo pipefail
 
 REPO="${LOCIRA_REPO:-localstack-ai/locira}"
 INSTALL_DIR="${LOCIRA_INSTALL_DIR:-$HOME/.local/bin}"
-WITH_ONNX=0
+WITH_ONNX=1
 FROM_SOURCE=0
 WITH_AUTOSTART=0
 WITH_SETUP=0
@@ -16,7 +16,8 @@ WITH_SETUP=0
 usage() {
   cat <<'EOF'
 Usage: install.sh [OPTIONS]
-  --with-onnx         Pull quantized CPU ONNX embedder + reranker into ~/.locira/models
+  --with-onnx         Pull quantized CPU ONNX embedder + reranker into ~/.locira/models (default)
+  --no-onnx           Skip automatic ONNX model download (lexical FTS5 + int8 mode only)
   --from-source       Skip prebuilt release lookup and build from local Cargo source
   --with-autostart    Enable always-on background autostart after install (repo checkout)
   --with-setup        Launch interactive Setup GUI/Wizard after install (repo checkout)
@@ -28,6 +29,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --with-onnx) WITH_ONNX=1; shift ;;
+    --no-onnx) WITH_ONNX=0; shift ;;
     --from-source) FROM_SOURCE=1; shift ;;
     --with-autostart) WITH_AUTOSTART=1; shift ;;
     --with-setup) WITH_SETUP=1; shift ;;
@@ -112,9 +114,14 @@ if [[ -n "$REPO_ROOT" && -f "$REPO_ROOT/docs/assets/locira-icon.png" ]]; then
 fi
 
 if [[ "$WITH_ONNX" -eq 1 ]]; then
-  "$INSTALL_DIR/locira" models pull --role text_embed
-  "$INSTALL_DIR/locira" models pull --role reranker
-  "$INSTALL_DIR/locira" models verify
+  echo "Pulling default local CPU ONNX SOTA models (use --no-onnx to skip)..."
+  if "$INSTALL_DIR/locira" models pull --role text_embed \
+    && "$INSTALL_DIR/locira" models pull --role reranker \
+    && "$INSTALL_DIR/locira" models verify; then
+    echo "ONNX SOTA models ready (bge-small-en-v1.5-int8 + ms-marco-MiniLM-L-6-v2-int8)."
+  else
+    echo "Warning: ONNX model download failed (offline?). Falling back cleanly to lexical FTS5 + int8 until you run 'locira models pull'." >&2
+  fi
 fi
 
 INSTALLED_VER="$("$INSTALL_DIR/locira" --version 2>/dev/null || echo "locira")"

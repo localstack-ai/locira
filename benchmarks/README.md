@@ -1,6 +1,6 @@
 # Locira SOTA v4.0 Reproducible Benchmark Suite
 
-Run all 4 benchmark tracks inside isolated temporary `HOME`/`LOCIRA_HOME` workspaces (your live `~/.locira/` brain is never touched):
+Run all 4 benchmark tracks inside isolated temporary `HOME`/`LOCIRA_HOME` workspaces (your live `~/.locira/` brain is never touched). All benchmark harnesses auto-enable quantized CPU ONNX (`bge-small-en-v1.5-int8` + `ms-marco-MiniLM-L-6-v2-int8`) via `LOCIRA_MODELS_DIR=~/.locira/models` by default; pass `--no-onnx` for lexical-only runs:
 
 ```bash
 # Offline zero-dependency benchmark verification
@@ -22,8 +22,9 @@ python3 benchmarks/run_benchmarks.py --mode live \
 3. **4-Pillar Small-Model Learning v2:** Zero-surface-word paraphrase retrieval, 120-distractor haystack isolation, Amygdala quarantine, and Sleep consolidation populating `proposed_weights`.
 4. **Bounded CRSI 5-Gate Proof:** Proves rejection of `P8`-style zero-fix candidates and held-out forgetting (`>1%`), deterministic `verification_check` contracts, `< 5 ms` CPU weight tuning, and instant rollback.
 
-## Preserved Data Artifacts (2026-12-11 Curiosity + Multi-Harness Verification)
-- **Live Proactive Curiosity, Sleep Dreaming & Emergent Self-Model (`Inkling-2-Mini-IQ4R` & `Qwen4-35B-A3B-Unbound`):** `PROACTIVE_CURIOSITY_RESULTS.md` / `proactive_curiosity_scorecard.json` (run via `benchmarks/proactive_curiosity_benchmark.py`)
-- **Live Hard Benchmark (`Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R`):** `LIVE_HARD_CURIOSITY_RESULTS.md` / `live_hard_curiosity_scorecard.json`
-- **Live v4 Benchmark (`Qwen4-35B-A3B-Unbound`):** `LIVE_V4_CURIOSITY_RESULTS.md` / `live_v4_curiosity_scorecard.json`
+## Preserved Data Artifacts (2026-12-11 ONNX-Default SOTA & Curiosity Verification)
+- **Unattended Autonomous Poke E2E (`Qwen4-35B-A3B-Unbound`, ONNX default):** `UNATTENDED_POKE_E2E_RESULTS.md` / `unattended_poke_e2e_scorecard.json` (run via `benchmarks/unattended_poke_e2e.py`, `6/6` non-dry-run dispatch -> MCP recall -> live synthesis -> `self_researched` discovery -> `done` resolution)
+- **Live Proactive Curiosity, Sleep Dreaming & Emergent Self-Model (`Inkling-2-Mini-IQ4R` & `Qwen4-35B-A3B-Unbound`, ONNX default):** `PROACTIVE_CURIOSITY_RESULTS.md` / `proactive_curiosity_scorecard.json` (run via `benchmarks/proactive_curiosity_benchmark.py`, `12/12` on both)
+- **Live Hard Benchmark (`Qwen4-35B-A3B-Unbound` `59/60` & `Inkling-2-Mini-IQ4R` `58/60`, ONNX default):** `LIVE_HARD_CURIOSITY_RESULTS.md` / `live_hard_curiosity_scorecard.json`
+- **Live v4 Benchmark (`Qwen4-35B-A3B-Unbound`, `4/4` tracks, `100%` LoCoMo-Micro, ONNX default):** `LIVE_V4_CURIOSITY_RESULTS.md` / `live_v4_curiosity_scorecard.json`
 - **Fresh 11-Harness Container Install & Discovery Verification (Hermes `v1.0.2`, OpenCode `1.19.6`, Pi `0.73.1`, Codex `0.177.1`, Claude Code `2.1.341`, Gemini CLI `0.73.0`, + 5 IDE/Desktop configs):** `HARNESS_INSTALL_RESULTS.md` / `harness_install_scorecard.json`
