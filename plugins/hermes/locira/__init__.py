@@ -119,15 +119,72 @@ def _resolve_bin() -> str:
     return shutil.which("locira") or DEFAULT_BIN
 
 
+def _read_profile_memory_cfg(hermes_home: Optional[str]) -> dict[str, Any]:
+    if not hermes_home:
+        return {}
+    cfg_path = Path(hermes_home) / "config.yaml"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        import yaml  # type: ignore
+
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8", errors="replace")) or {}
+        mem = data.get("memory")
+        return mem if isinstance(mem, dict) else {}
+    except Exception:
+        return {}
+
+
+def _read_profile_env_value(hermes_home: Optional[str], key: str) -> str:
+    if not hermes_home:
+        return ""
+    env_path = Path(hermes_home) / ".env"
+    if not env_path.is_file():
+        return ""
+    try:
+        for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            if k.strip() == key:
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        return ""
+    return ""
+
+
 def _resolve_locira_home(hermes_home: Optional[str]) -> str:
+    mem_cfg = _read_profile_memory_cfg(hermes_home)
+    cfg_home = str(mem_cfg.get("locira_home") or "").strip()
+    if cfg_home:
+        return os.path.expanduser(cfg_home)
+    prof_env_home = _read_profile_env_value(hermes_home, "LOCIRA_HOME")
+    if prof_env_home:
+        return os.path.expanduser(prof_env_home)
     env_home = os.environ.get("LOCIRA_HOME", "").strip()
     if env_home:
         return os.path.expanduser(env_home)
     if os.path.isdir(DEFAULT_LOCIRA_HOME):
         return DEFAULT_LOCIRA_HOME
     if hermes_home:
-        return str(Path(hermes_home).parent / ".locira")
+        candidate = Path(hermes_home).parent / ".locira"
+        if candidate.is_dir():
+            return str(candidate)
     return os.path.expanduser("~/.locira")
+
+
+def _resolve_sync_turns(hermes_home: Optional[str]) -> bool:
+    mem_cfg = _read_profile_memory_cfg(hermes_home)
+    if "locira_sync_turns" in mem_cfg and mem_cfg["locira_sync_turns"] is not None:
+        val = mem_cfg["locira_sync_turns"]
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() not in ("0", "false", "no", "off")
+    env_val = _read_profile_env_value(hermes_home, "LOCIRA_SYNC_TURNS")
+    if env_val:
+        return env_val.strip().lower() not in ("0", "false", "no", "off")
+    return True
 
 
 def _format_brief(brief: dict[str, Any]) -> tuple[str, int]:
@@ -184,6 +241,7 @@ class LociraMemoryProvider:
         self._agent_context = "primary"
         self._session_id = ""
         self._include_private = False
+        self._sync_turns = True
         self._closed = False
         self._unavailable_reason = ""
         self._threads: list[threading.Thread] = []
@@ -212,6 +270,7 @@ class LociraMemoryProvider:
         self._bin = _resolve_bin()
         self._hermes_home = kwargs.get("hermes_home") or None
         self._locira_home = _resolve_locira_home(self._hermes_home)
+        self._sync_turns = _resolve_sync_turns(self._hermes_home)
         self._workspace = kwargs.get("agent_workspace") or os.getcwd()
         self._agent_context = str(kwargs.get("agent_context") or "primary")
         self._session_id = str(session_id or "")
@@ -314,7 +373,7 @@ class LociraMemoryProvider:
         messages: Optional[list[dict[str, Any]]] = None,
         turn_author: Optional[dict[str, Any]] = None,
     ) -> None:
-        if self._agent_context != "primary" or self._closed:
+        if self._agent_context != "primary" or self._closed or not self._sync_turns:
             return
         text = str(user_content or "").strip()
         if not text or len(text) < 16 or _is_trivial(text) or not messages:

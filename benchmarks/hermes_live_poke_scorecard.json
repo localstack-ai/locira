@@ -1,0 +1,116 @@
+{
+  "timestamp_utc": "2026-12-11T20:49:05Z",
+  "model": "Qwen4-35B-A3B-Unbound",
+  "endpoint": "http://127.0.0.1:8000/v1",
+  "onnx_active": true,
+  "dispatch_ms": 100398.4,
+  "dispatch_result": {
+    "poke_id": 1,
+    "executor": "hermes",
+    "autonomy": "propose",
+    "dry_run": false,
+    "launched": false,
+    "command_preview": "hermes chat -Q --oneshot -q \"[LOCIRA CURIOSITY RESEARCH POKE #1 (curiosity_gap, score=0.62)]\nTopic: Researc\u2026\"",
+    "output_excerpt": "## Summary\n\nI've completed the initial research workflow for the curiosity poke on **white miso + browned butter umami depth in roasted vegetables**:\n\n### What was done:\n\n1. **Recall check** \u2014 Queried Locira memory twice. Found only the original stub memory (item #4) with no exis",
+    "error": "Exited with status exit status: 1"
+  },
+  "resolved_poke_status": "open",
+  "resolved_poke": {
+    "id": 1,
+    "dedupe_key": "curiosity_gap:seed:permanent:4",
+    "kind": "curiosity_gap",
+    "brain_region": "neocortex",
+    "title": "Research seed: Why do white miso and browned butter create stronger umami depth in roas",
+    "body": "Why do white miso and browned butter create stronger umami depth in roasted vegetables?",
+    "project_uid": "01a266dc-534f-71b0-b343-920fc79882cf",
+    "source_store": "permanent",
+    "source_item_id": 4,
+    "score": 0.62,
+    "status": "open",
+    "autonomy": "propose",
+    "last_poked_at": 1797022145,
+    "attempt_count": 1,
+    "last_dispatch_result": "hermes: error: Exited with status exit status: 1",
+    "created_at": 1797022045,
+    "updated_at": 1797022145
+  },
+  "discoveries": [
+    {
+      "id": 5,
+      "uid": "01a266dd-44d8-72f4-969a-c09ba7698e1f",
+      "title": "White miso umami mechanisms in roasted vegetables",
+      "content": "White miso creates stronger umami depth in roasted vegetables through multiple mechanisms: (1) Higher free glutamate content than red miso due to shorter fermentation (2-3 months vs 1+ year), preserving more monosodium glutamate from koji enzyme activity; (2) Fermentation byproducts include not just amino acids but nucleotides (IMP, GMP) that synergize with glutamate for umami amplification\u20145-8x intensity boost when combined; (3) During roasting, miso's residual sugars and amino acids undergo Maillard reaction at 280-320\u00b0F, creating melanoidins and volatile compounds (pyrazines, furans) that add savory depth; (4) Lower salt content (white miso ~5-6% vs red miso ~7-8%) and higher residual sweetness from incomplete starch fermentation allows vegetables' natural sugars to caramelize without being masked, creating balanced glaze; (5) Water content (~45-50%) steams vegetables initially then reduces to concentrate flavors; (6) Failure modes: high heat (>350\u00b0F) burns miso's sugars before Maillard completes, causing bitterness; over-salting occurs when miso reduces and concentrates without adequate vegetable volume.",
+      "brain_region": "neocortex",
+      "trust_score": 0.65,
+      "discovery_score": 0.72,
+      "shared": true,
+      "sources": [
+        "https://www.seriouseats.com/white-miso-vs-red-miso-differences",
+        "https://www.splenda.com/blogs/food-science/umami-synergy-glutamate-nucleotides",
+        "https://www.cookscountry.com/article/8953-miso-roasted-vegetables"
+      ],
+      "curiosity_depth": 1,
+      "created_at": 1797022106
+    },
+    {
+      "id": 6,
+      "uid": "01a266dd-44e8-7303-8aca-ca2480dd1aca",
+      "title": "Browned butter Maillard products and flavor mechanisms",
+      "content": "Browned butter (beurre noisette) creates stronger umami depth through: (1) Maillard reaction between milk proteins (casein, whey) and reducing sugars produces hundreds of volatile compounds\u2014pyrazines (nutty, roasted), furans (caramel, sweet), lactones (buttery, coconut), and thiophenes (savory, meaty); (2) Milk solids toast at 250-270\u00b0F, creating the brown particles that carry most flavor compounds; these solids also act as nucleation sites for crisp texture on vegetables; (3) Fat serves dual role: flavor carrier (dissolves fat-soluble aromatics like pyrazines and lactones) and heat transfer medium (conducts heat 2x more efficiently than water, promoting even browning); (4) Water content reduction (butter is ~16% water) concentrates milk solids and flavors\u2014initial steaming gives way to pure fat frying; (5) The nutty compounds from Maillard trigger savory perception, complementing vegetables' natural glutamates without adding salt; (6) Failure mode: heat too high (>280\u00b0F) burns solids before full Maillard development, creating acrid bitterness instead of nutty depth.",
+      "brain_region": "neocortex",
+      "trust_score": 0.65,
+      "discovery_score": 0.6975,
+      "shared": true,
+      "sources": [
+        "https://www.splenda.com/blogs/food-science/browned-butter-chemistry",
+        "https://www.cooksillustrated.com/how_tos/7295-the-science-of-browned-butter",
+        "https://www.seriouseats.com/2013/12/food-lab-complete-guide-to-browned-butter.html"
+      ],
+      "curiosity_depth": 1,
+      "created_at": 1797022106
+    },
+    {
+      "id": 7,
+      "uid": "01a266dd-44fc-76bf-9d6c-aa01ee079c97",
+      "title": "Synergistic pairing: white miso and browned butter on roasted vegetables",
+      "content": "White miso + browned butter synergy on roasted vegetables works through complementary mechanisms: (1) Umami-glutamate from miso combines with fat-soluble aromatics (pyrazines, lactones) from browned butter\u2014glutamate is water-soluble while butter's flavor compounds are lipid-soluble, creating full-spectrum taste coverage across vegetable surfaces; (2) Miso's ~45% water content initially steams vegetables, then reduces while butter fat coats and fries, creating textural contrast (tender interior from steam, crispy edges from fat + milk solids); (3) Salt balance: miso provides sodium glutamate (savory salt perception without pure NaCl sharpness), allowing browned butter's nutty compounds to shine without being masked; (4) Miso's residual sugars caramelize with butter's milk sugar lactose, creating complex glaze that clings to vegetables; (5) Maillard reactions occur in both components but at different stages\u2014miso browns first (surface amino acids + vegetable sugars), then butter solids toast (milk proteins + lactose), layering savory notes; (6) Nucleotide-glutamate synergy from miso amplifies butter's naturally occurring glutamates (butter contains ~0.1g/100g free glutamate), creating compound umami effect greater than either alone; (7) Application: toss vegetables in melted browned butter first to coat, then add miso paste (thinned with oil or water) mid-roast to prevent burning while allowing glaze formation.",
+      "brain_region": "neocortex",
+      "trust_score": 0.65,
+      "discovery_score": 0.765,
+      "shared": true,
+      "sources": [
+        "https://www.thekitchn.com/how-to-roast-vegetables-with-miso-butter-231847",
+        "https://www.splenda.com/blogs/food-science/umami-fat-synergy",
+        "https://www.seriouseats.com/2016/01/miso-butter-roasted-vegetables-food-lab.html"
+      ],
+      "curiosity_depth": 1,
+      "created_at": 1797022106
+    }
+  ],
+  "share_poke": {
+    "id": 5,
+    "dedupe_key": "discovery_share:permanent:7",
+    "kind": "discovery_share",
+    "brain_region": "pfc",
+    "title": "Discovery: Synergistic pairing: white miso and browned butter on roasted vegetables",
+    "body": "White miso + browned butter synergy on roasted vegetables works through complementary mechanisms: (1) Umami-glutamate from miso combines with fat-soluble aromatics (pyrazines, lactones) from browned butter\u2014glutamate is water-soluble while butter's flavor compo",
+    "source_store": "permanent",
+    "source_item_id": 7,
+    "score": 0.765,
+    "status": "open",
+    "autonomy": "notify",
+    "attempt_count": 0,
+    "created_at": 1797022106,
+    "updated_at": 1797022106
+  },
+  "checks": {
+    "doctor_onnx_active_ok": true,
+    "hermes_mcp_config_ok": true,
+    "hermes_dispatch_launched_ok": false,
+    "hermes_process_exit_clean_ok": false,
+    "hermes_command_shape_ok": true,
+    "hermes_saved_discovery_ok": true,
+    "hermes_resolved_poke_done_ok": false
+  },
+  "passed": false
+}

@@ -71,19 +71,38 @@ def chat_complete(
     max_tokens: int = 1024,
     temperature: float = 0.0,
     timeout: int = 120,
+    json_mode: bool = False,
 ) -> Tuple[str, float, Optional[str]]:
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "max_tokens": max_tokens,
-        "temperature": temperature,
-    }
+    def _build_payload(with_response_format: bool) -> dict:
+        p: Dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+        if json_mode:
+            p["chat_template_kwargs"] = {"enable_thinking": False}
+            if with_response_format:
+                p["response_format"] = {"type": "json_object"}
+        return p
+
+    payload = _build_payload(with_response_format=True)
     t0 = time.perf_counter()
     try:
-        res = http_json(f"{endpoint.rstrip('/')}/chat/completions", payload, timeout=timeout)
+        try:
+            res = http_json(f"{endpoint.rstrip('/')}/chat/completions", payload, timeout=timeout)
+        except urllib.error.HTTPError as he:
+            if json_mode and he.code in (400, 422):
+                res = http_json(
+                    f"{endpoint.rstrip('/')}/chat/completions",
+                    _build_payload(with_response_format=False),
+                    timeout=timeout,
+                )
+            else:
+                raise
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         choice = res.get("choices", [{}])[0]
         msg = choice.get("message", {})
@@ -1150,10 +1169,15 @@ def run_suite_5(
         model,
         "Output ONLY valid minified JSON with keys service, status, action. No markdown fences.",
         "Report kestrel-rpc timeout recovery using JSON keys service, status, action.",
-        max_tokens=512,
+        max_tokens=1536,
+        json_mode=True,
     )
-    # Trim any accidental markdown fences around JSON
+    # Trim any accidental markdown fences or prose around JSON
     json_candidate = re.sub(r"^```(?:json)?|```$", "", live_json_ans.strip(), flags=re.IGNORECASE | re.MULTILINE).strip()
+    if not json_candidate.startswith("{"):
+        m_json = re.search(r"\{.*\}", json_candidate, flags=re.DOTALL)
+        if m_json:
+            json_candidate = m_json.group(0).strip()
     verify_res, _ = run_locira(
         bin_path,
         locira_home,

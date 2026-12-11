@@ -903,7 +903,15 @@ async fn call_tool(
             serde_json::to_value(items)?
         }
         "locira_poke_resolve" => {
-            let id = args.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let id = args
+                .get("id")
+                .or_else(|| args.get("poke_id"))
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_f64().map(|f| f as i64))
+                        .or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse::<i64>().ok()))
+                })
+                .unwrap_or(0);
             let st_s = args.get("status").and_then(|v| v.as_str()).unwrap_or("done");
             let snooze_h = args.get("snooze_hours").and_then(|v| v.as_f64());
             let note = args.get("note").and_then(|v| v.as_str());

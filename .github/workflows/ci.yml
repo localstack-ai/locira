@@ -22,9 +22,9 @@ jobs:
       - name: Run workspace unit & integration tests
         run: cargo test --workspace
       - name: Check Python scripts & Hermes plugin syntax
-        run: python3 -m py_compile scripts/*.py plugins/hermes/locira/__init__.py benchmarks/proactive_curiosity_benchmark.py
+        run: python3 -m py_compile scripts/*.py plugins/hermes/locira/__init__.py benchmarks/proactive_curiosity_benchmark.py benchmarks/unattended_poke_e2e.py benchmarks/hard_benchmark.py benchmarks/run_benchmarks.py benchmarks/hermes_live_poke_e2e.py benchmarks/warm_onnx_bench.py
       - name: Check 3D Brain UI JS syntax
-        run: node --check crates/locira-server/ui/js/*.js
+        run: for f in crates/locira-server/ui/js/*.js; do node --check "$f"; done
       - name: Build release binary
         run: cargo build --release --bin locira
       - name: Smoke CLI help & fast bench

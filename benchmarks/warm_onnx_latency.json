@@ -1,0 +1,20 @@
+{
+  "items": 500,
+  "onnx_active": true,
+  "cold_cli_wall_ms": {
+    "count": 10,
+    "p50": 150.97,
+    "p95": 152.36
+  },
+  "warm_http_wall_ms": {
+    "count": 50,
+    "p50": 11.01,
+    "p95": 13.27,
+    "p99": 20.56
+  },
+  "warm_engine_ms": {
+    "count": 50,
+    "p50": 10.41,
+    "p95": 12.65
+  }
+}

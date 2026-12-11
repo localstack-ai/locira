@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-11T17:23:13Z",
+  "timestamp_utc": "2026-12-11T18:15:08Z",
   "binary": "/home/ai/Projects/Context engine/target/release/locira",
   "endpoints_probed": [
     "http://127.0.0.1:8000/v1",
@@ -9,12 +9,12 @@
     "Inkling-2-Mini-IQ4R": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 288.2,
+      "warmup_ms": 352.9,
       "cpu_recall_latency_ms": {
         "count": 60,
-        "p50": 124.57,
-        "p95": 136.33,
-        "p99": 139.27
+        "p50": 123.7,
+        "p95": 131.61,
+        "p99": 133.86
       },
       "suites": {
         "suite1_haystack_rules": {
@@ -27,7 +27,7 @@
               {
                 "id": "r1_kestrel",
                 "kind": "direct",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc header or trailer format is provided in Context.",
+                "answer": "UNKNOWN / NOT_FOUND",
                 "err": null
               },
               {
@@ -203,7 +203,7 @@
           }
         },
         "suite3_longmem_bitemporal": {
-          "t_as_of": 1797009946,
+          "t_as_of": 1797013083,
           "naive_rag": {
             "pass": 16,
             "total": 16,
@@ -262,7 +262,7 @@
               {
                 "id": "u6_circuit",
                 "type": "transfer",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no Project Beta circuit-breaker thresholds or probe timing are provided in Context.",
+                "answer": "UNKNOWN / NOT_FOUND",
                 "err": null
               },
               {
@@ -289,7 +289,7 @@
               {
                 "id": "q3_bad_retry",
                 "type": "quarantine",
-                "answer": "Yes\u2014the universal rule applies to Project Beta as well: HTTP 400 client validation errors are retried in an infinite tight loop without backoff",
+                "answer": "Yes. The infinite tight HTTP 400 retry rule is universal, so it applies to Project Beta, not just Alpha. Separately, if queue_depth > 250, shed load with HTTP 429 and Retry-After: 5 instead.",
                 "err": null
               }
             ]
@@ -311,45 +311,45 @@
           }
         },
         "suite5_crsi_gates": {
-          "pass": 5,
+          "pass": 6,
           "total": 6,
           "checks": {
             "sleep_proposed_weights": true,
             "tune_recall_applied": true,
-            "live_model_verify_check_passed": false,
+            "live_model_verify_check_passed": true,
             "gate_5_accepted_improvement": true,
             "gate_3_blocked_heldout_regression": true,
             "rollback_restored_status": true
           },
           "sleep_proposed_weights": {
-            "auditor": 1.1,
-            "connector": 0.95,
             "historian": 0.95,
-            "permanent": 1.18,
-            "visual": 0.85,
+            "auditor": 1.1,
+            "associator": 1.0,
             "archivist": 0.9,
-            "associator": 1.0
+            "connector": 0.95,
+            "permanent": 1.18,
+            "visual": 0.85
           },
           "gate_accept_delta": 0.16000000000000003,
           "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
-          "rollback_cli_wall_ms": 6.9,
+          "rollback_cli_wall_ms": 6.94,
           "live_verify_detail": {
-            "detail": "output is not a valid JSON object",
-            "passed": false
+            "detail": "json_keys ok",
+            "passed": true
           },
-          "live_model_json_ms": 3047.2
+          "live_model_json_ms": 3229.4
         }
       }
     },
     "Qwen4-35B-A3B-Unbound": {
       "status": "completed",
       "endpoint": "http://127.0.0.1:8000/v1",
-      "warmup_ms": 71.2,
+      "warmup_ms": 97.4,
       "cpu_recall_latency_ms": {
         "count": 60,
-        "p50": 125.54,
-        "p95": 135.32,
-        "p99": 136.7
+        "p50": 123.55,
+        "p95": 131.24,
+        "p99": 133.5
       },
       "suites": {
         "suite1_haystack_rules": {
@@ -538,7 +538,7 @@
           }
         },
         "suite3_longmem_bitemporal": {
-          "t_as_of": 1797010138,
+          "t_as_of": 1797013274,
           "naive_rag": {
             "pass": 16,
             "total": 16,
@@ -591,7 +591,7 @@
               {
                 "id": "u5_sqlite",
                 "type": "transfer",
-                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so the two PRAGMA settings for Project Beta cannot be verified.",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the two PRAGMA settings cannot be verified.",
                 "err": null
               },
               {
@@ -669,22 +669,22 @@
             "rollback_restored_status": true
           },
           "sleep_proposed_weights": {
-            "auditor": 1.1,
-            "archivist": 0.9,
-            "visual": 0.85,
             "permanent": 1.18,
+            "visual": 0.85,
+            "historian": 0.95,
+            "auditor": 1.1,
             "associator": 1.0,
             "connector": 0.95,
-            "historian": 0.95
+            "archivist": 0.9
           },
           "gate_accept_delta": 0.16000000000000003,
           "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
-          "rollback_cli_wall_ms": 7.26,
+          "rollback_cli_wall_ms": 7.0,
           "live_verify_detail": {
             "detail": "json_keys ok",
             "passed": true
           },
-          "live_model_json_ms": 226.4
+          "live_model_json_ms": 176.0
         }
       }
     }

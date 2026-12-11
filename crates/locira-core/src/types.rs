@@ -1014,8 +1014,8 @@ impl AttentionStatus {
     pub fn from_str(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
             "in_flight" => Self::InFlight,
-            "snoozed" => Self::Snoozed,
-            "done" => Self::Done,
+            "snoozed" | "snooze" => Self::Snoozed,
+            "done" | "resolved" | "complete" | "completed" | "closed" | "dismissed" => Self::Done,
             _ => Self::Open,
         }
     }

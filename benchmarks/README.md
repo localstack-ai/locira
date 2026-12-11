@@ -24,6 +24,8 @@ python3 benchmarks/run_benchmarks.py --mode live \
 
 ## Preserved Data Artifacts (2026-12-11 ONNX-Default SOTA & Curiosity Verification)
 - **Unattended Autonomous Poke E2E (`Qwen4-35B-A3B-Unbound`, ONNX default):** `UNATTENDED_POKE_E2E_RESULTS.md` / `unattended_poke_e2e_scorecard.json` (run via `benchmarks/unattended_poke_e2e.py`, `6/6` non-dry-run dispatch -> MCP recall -> live synthesis -> `self_researched` discovery -> `done` resolution)
+- **Real Hermes CLI Autonomous Poke E2E (`hermes chat -Q --oneshot`, ONNX default):** `HERMES_LIVE_POKE_RESULTS.md` / `hermes_live_poke_scorecard.json` (run via `benchmarks/hermes_live_poke_e2e.py`, verifies live `hermes` launch, `locira mcp` wiring, `3` `self_researched` discoveries + queued `discovery_share`, `4/7` checks with `max_turns=20` turn limit reached before `locira_poke_resolve`)
+- **Warm Persistent ONNX vs. Cold CLI Latency (`500` items):** `warm_onnx_latency.json` (run via `benchmarks/warm_onnx_bench.py`, `11.01 ms` p50 / `13.27 ms` p95 warm HTTP vs `150.97 ms` p50 cold CLI)
 - **Live Proactive Curiosity, Sleep Dreaming & Emergent Self-Model (`Inkling-2-Mini-IQ4R` & `Qwen4-35B-A3B-Unbound`, ONNX default):** `PROACTIVE_CURIOSITY_RESULTS.md` / `proactive_curiosity_scorecard.json` (run via `benchmarks/proactive_curiosity_benchmark.py`, `12/12` on both)
 - **Live Hard Benchmark (`Qwen4-35B-A3B-Unbound` `59/60` & `Inkling-2-Mini-IQ4R` `58/60`, ONNX default):** `LIVE_HARD_CURIOSITY_RESULTS.md` / `live_hard_curiosity_scorecard.json`
 - **Live v4 Benchmark (`Qwen4-35B-A3B-Unbound`, `4/4` tracks, `100%` LoCoMo-Micro, ONNX default):** `LIVE_V4_CURIOSITY_RESULTS.md` / `live_v4_curiosity_scorecard.json`

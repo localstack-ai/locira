@@ -330,7 +330,16 @@ pub fn executor_command_preview(
         "gemini-cli" => Some(("gemini".into(), vec!["-p".into(), prompt.to_string()])),
         "opencode" => Some(("opencode".into(), vec!["run".into(), prompt.to_string()])),
         "pi" => Some(("pi".into(), vec!["-p".into(), prompt.to_string()])),
-        "hermes" => Some(("hermes".into(), vec!["run".into(), prompt.to_string()])),
+        "hermes" => Some((
+            "hermes".into(),
+            vec![
+                "chat".into(),
+                "-Q".into(),
+                "--oneshot".into(),
+                "-q".into(),
+                prompt.to_string(),
+            ],
+        )),
         "antigravity" => {
             let url = webhook_url.trim();
             if !url.is_empty() {
@@ -654,6 +663,19 @@ mod tests {
         }
         assert!(executor_command_preview("webhook", "", "http://127.0.0.1:9999/hook", "hello", None).is_some());
         assert!(executor_command_preview("custom", "echo ok", "", "hello", None).is_some());
+        assert_eq!(
+            executor_command_preview("hermes", "", "", "hello", None),
+            Some((
+                "hermes".into(),
+                vec![
+                    "chat".into(),
+                    "-Q".into(),
+                    "--oneshot".into(),
+                    "-q".into(),
+                    "hello".into()
+                ]
+            ))
+        );
     }
 
     #[tokio::test]
