@@ -9,10 +9,10 @@ python3 benchmarks/run_benchmarks.py --mode mock \
   --out benchmarks/latest_scorecard.json \
   --md-out benchmarks/LATEST_RESULTS.md
 
-# Live endpoint benchmark (Switchyard / Ollama / OpenAI-compatible)
+# Live endpoint benchmark (Local OpenAI-compatible / Ollama / llama-server)
 python3 benchmarks/run_benchmarks.py --mode live \
-  --api-base http://127.0.0.1:8899/v1 \
-  --model qwen4 \
+  --api-base http://127.0.0.1:8000/v1 \
+  --model Qwen4-35B-A3B-Unbound \
   --bin target/release/locira
 ```
 

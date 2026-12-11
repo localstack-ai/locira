@@ -12,8 +12,8 @@ Welcome to the complete handbook for **Locira** — a local-first, CPU-native co
 5. [All-Media Local CPU Ingestion](#5-all-media-local-cpu-ingestion)
 6. [3D Living Brain Visualizer & Live Firing](#6-3d-living-brain-visualizer--live-firing)
 7. [Universal MCP & CLI Reference](#7-universal-mcp--cli-reference)
-8. [Switchyard Small-Model Evaluation (Harness + Model)](#8-switchyard-small-model-evaluation-harness--model)
-9. [Hosted API & Scaling Boundaries](#9-hosted-api--scaling-boundaries)
+8. [Local Small-Model Evaluation (Harness + Model)](#8-local-small-model-evaluation-harness--model)
+9. [Architecture Trait Boundaries](#9-architecture-trait-boundaries)
 
 ---
 
@@ -121,7 +121,7 @@ Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..8797` if
 
 Open **`⚙ Tuner` -> `// SLEEP MODEL & CONSOLIDATION`** (or edit `~/.locira/config.toml` under `[sleep]`):
 
-- **`switchyard` / `openai_compatible`:** Local OpenAI-compatible endpoints (Switchyard on `http://127.0.0.1:8899/v1` with e.g. `qwen4`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
+- **`openai_compatible`:** Local OpenAI-compatible endpoints (`llama-server`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
 - **`openai`:** OpenAI (`https://api.openai.com/v1`, reads `sleep.api_key` or `OPENAI_API_KEY`).
 - **`anthropic`:** Anthropic Messages API (`https://api.anthropic.com`, reads `sleep.api_key` or `ANTHROPIC_API_KEY`).
 - **`gemini`:** Google Gemini API (`https://generativelanguage.googleapis.com`, reads `sleep.api_key` or `GEMINI_API_KEY` / `GOOGLE_API_KEY`).
@@ -147,7 +147,7 @@ When launched with `--auto-init`:
 
 - `./scripts/install-autostart.sh --enable`: Installs `~/.config/systemd/user/locira-ui.service` + `~/.config/autostart/locira-ui.desktop` (zero `sudo`). On startup, `locira ui` scans ports `8777..=8797` for the first free port and writes its active URL & telemetry endpoint to `~/.locira/ui-runtime.json`, which CLI/MCP commands read automatically.
 - `./scripts/start-locira.sh --background --with-lab`: Starts both the 3D Living Brain UI and the HTML Learning Lab (`8788..=8808`). Use `--status` or `--stop` to check or stop cleanly.
-- `./scripts/setup-locira.sh`: Interactive 4-tab Web Setup & Install GUI (`http://127.0.0.1:8789`, or `--cli` for headless terminal setup) for selecting agents, installing `SessionStart` poke hooks, configuring Sleep models & Attention executors, importing Ferro memories, and running `locira doctor`.
+- `./scripts/setup-locira.sh`: Interactive 4-tab Web Setup & Install GUI (`http://127.0.0.1:8789`, or `--cli` for headless terminal setup) for selecting agents, installing `SessionStart` poke hooks, configuring Sleep models & Attention executors, and running `locira doctor`.
 
 Locira exposes 16 tools (`^[A-Za-z0-9_-]{1,64}$`) and 2 MCP resources (`locira://attention/pending`, `locira://sim/problems`) over **stdio** or **Streamable HTTP** (`POST /mcp`):
 - `locira_recall` — Query Permanent + Project brains and return a Research Brief (including due `attention_pokes` and matching `sim_context`).
@@ -165,7 +165,7 @@ Locira exposes 16 tools (`^[A-Za-z0-9_-]{1,64}$`) and 2 MCP resources (`locira:/
 
 ### Attention Layer ("Pokes") & Multi-Agent Autonomous Dispatch
 
-See [SPEC_ATTENTION_SIM_SETUP.md](./SPEC_ATTENTION_SIM_SETUP.md) for the complete architecture. Quick CLI commands:
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the architectural overview. Quick CLI commands:
 ```bash
 locira poke scan
 locira poke list
@@ -179,41 +179,33 @@ locira doctor
 
 ---
 
-## 8. Switchyard Small-Model Evaluation (Harness + Model)
+## 8. Local Small-Model Evaluation (Harness + Model)
 
-Should you test **just the model** or **a harness + model** on Switchyard?
-
-**Always run Harness + Model (`tests/switchyard_eval.py`).** Testing a small LLM standalone only measures its frozen base weights. Testing **Harness + Model** measures the actual closed-loop system:
+Always evaluate **Harness + Model (`tests/eval_small_model_learning.py`)** rather than standalone frozen prompts. Testing a small LLM standalone only measures its base weights; testing **Harness + Model** measures the closed-loop system:
 1. **Baseline (Model Alone):** Small model answers trap tasks with zero memory.
 2. **Trials 1 → 4 (Model + Locira):** On mistakes, Locira saves `candidate` lessons; on subsequent trials, Locira recalls relevant briefs before the model answers and records outcomes (`1/3 → 2/3 → 3/3`), graduating proven procedures to **Basal Ganglia / Permanent Brain**.
 
 ```bash
 # 1. Interactive HTML Learning Lab Dashboard (4-pillar suite + standalone report export)
 python3 tests/eval_small_model_learning.py --mode mock-http --serve --port 8788
-# Open http://127.0.0.1:8788 — run mock tests or test live Qwen 4 / OpenAI / Anthropic / Gemini models
+# Open http://127.0.0.1:8788 — run mock tests or test live local OpenAI-compatible / OpenAI / Anthropic / Gemini models
 
 # 2. Generate a standalone offline HTML report + JSON scorecard (zero server needed)
 python3 tests/eval_small_model_learning.py --mode mock-http --html-out tests/learning_report.html --json-out tests/learning_scorecard.json
 
-# 3. Run the 4-Pillar suite live against Switchyard (e.g. qwen4)
+# 3. Run the 4-Pillar suite live against a local OpenAI-compatible endpoint
 python3 tests/eval_small_model_learning.py \
   --mode live \
-  --provider switchyard \
-  --api-base http://127.0.0.1:8899/v1 \
-  --model qwen4 \
+  --provider openai_compatible \
+  --api-base http://127.0.0.1:8000/v1 \
+  --model Qwen4-35B-A3B-Unbound \
   --html-out tests/learning_report.html
-
-# 4. Legacy compact CLI harness (tests/switchyard_eval.py)
-python3 tests/switchyard_eval.py --mode mock-weak --bin ./target/release/locira
 ```
 
 Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D Living Brain fire and graduate lessons during the benchmark!
 
 ---
 
-## 9. Hosted API & Scaling Boundaries
+## 9. Architecture Trait Boundaries
 
-`locira-core` isolates storage, inference, and tenant auth behind three traits in [`crates/locira-core/src/traits.rs`](../crates/locira-core/src/traits.rs):
-- `StorageBackend` (`DualBrainStore` locally → `PostgresPgvectorBackend` / `LibSqlMultiTenantBackend` in hosted SaaS)
-- `InferenceProvider` (`CpuInferenceProvider` locally → `RemoteGpuProvider` / `HybridCloudBoostProvider`)
-- `AuthTenantPolicy` (`LocalSingleUserPolicy` locally → `ApiKeyOAuthTenantPolicy` for multi-tenant RBAC)
+`locira-core` isolates storage, inference, and auth behind traits in [`crates/locira-core/src/traits.rs`](../crates/locira-core/src/traits.rs) (`StorageBackend`, `InferenceProvider`, `AuthTenantPolicy`) so alternative storage or inference backends can be swapped cleanly without changing core recall logic.

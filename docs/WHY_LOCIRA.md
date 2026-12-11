@@ -31,7 +31,7 @@ Locira was engineered specifically to solve these failure modes with a **single 
 
 All numbers below come directly from running [`benchmarks/crsi_adversarial_benchmark.py`](../benchmarks/crsi_adversarial_benchmark.py), [`benchmarks/dumb_model_coding_benchmark.py`](../benchmarks/dumb_model_coding_benchmark.py), and [`benchmarks/run_small_ladder.py`](../benchmarks/run_small_ladder.py) sequentially against live local models in isolated temporary stores:
 - **CPU Edge Models (`llama-server -ngl 0 -np 1 -c 8192 --reasoning off`):** `Qwen3.5-0.8B-Q4_K_M`, `Qwen3.5-2B-Q4_K_M`, `Gemma-4-E2B-it-Q4_K_M`, `Granite-4.2-3B-Q4_K_M`.
-- **Radiance GPU Models (`http://127.0.0.1:8000/v1`):** `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound`.
+- **Local GPU Models (`http://127.0.0.1:8000/v1`):** `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound`.
 
 ### 1. Evolution Through Time: 3-Era Bi-Temporal Chain (`v1 -> v2 -> v3`, 30 Queries + 150 Noise Logs)
 Under 150 same-entity distracting episodes and neutral titles (`"Service Config Record #101 / #201 / #301"` with no `"Update"` or `"Switch"` hints), querying `Current (v3)`, `Mid-Era (--as-of t2)`, and `Early-Era (--as-of t1)`:

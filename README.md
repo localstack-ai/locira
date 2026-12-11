@@ -98,7 +98,7 @@ flowchart LR
 - **[Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)** — Full `LoCoMo` (`N=1,986`), `LongMemEval-S` (`N=500`), and `locira sleep` (`N=30`) results
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Dual-brain storage, Mastery Gate math, 3D Brain controls, and MCP setup
-- **[Specifications](./SPEC.md)** — Core `v3.0` schema, [Attention/SIM/Setup Spec](./docs/SPEC_ATTENTION_SIM_SETUP.md), and [v4.0 SOTA Spec](./docs/SPEC_SOTA_V4.md)
+- **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive thesis, 7-intern CPU recall pipeline, Mastery Gate, bi-temporal beliefs, and sleep consolidation
 
 | Crate | Purpose |
 | :--- | :--- |
