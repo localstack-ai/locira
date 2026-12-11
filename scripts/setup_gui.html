@@ -389,6 +389,16 @@
         </div>
 
         <div class="svc-box">
+          <div class="agent-name">Quest 3 VR / Mixed Reality (LAN HTTPS) <span id="svcVrBadge" class="badge">Checking…</span></div>
+          <div id="svcVrUrl" class="status-line">Local HTTPS proxy (:8778) for Quest Browser WebXR VR &amp; Passthrough MR.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btnVrStart" class="btn btn-sm btn-primary">Start VR/MR HTTPS</button>
+            <button type="button" id="btnVrStop" class="btn btn-sm btn-danger">Stop</button>
+            <a id="lnkVrOpen" href="#" target="_blank" rel="noopener" class="btn btn-sm hidden" style="text-decoration:none;">Open ↗</a>
+          </div>
+        </div>
+
+        <div class="svc-box">
           <div class="agent-name">Import Ferro Memories <span id="svcFerroBadge" class="badge">Checking…</span></div>
           <input id="fFerroUrl" type="text" value="http://127.0.0.1:8766" style="background:rgba(15,23,42,0.88);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font:inherit;font-size:12px;" />
           <div style="display:flex;gap:8px;">
@@ -557,6 +567,20 @@
           $("lnkLabOpen").classList.add("hidden");
         }
 
+        var vrRt = st.vr_https_runtime || {};
+        if (vrRt.running && vrRt.url) {
+          $("svcVrBadge").className = "badge ok";
+          $("svcVrBadge").textContent = "Running ✓";
+          $("svcVrUrl").textContent = "Quest 3 HTTPS at " + vrRt.url;
+          $("lnkVrOpen").href = vrRt.url;
+          $("lnkVrOpen").classList.remove("hidden");
+        } else {
+          $("svcVrBadge").className = "badge " + (vrRt.prereqs_ok === false ? "warn" : "");
+          $("svcVrBadge").textContent = vrRt.prereqs_ok === false ? "Needs caddy/openssl" : "Stopped";
+          $("svcVrUrl").textContent = "Local HTTPS proxy (:8778) for Quest Browser WebXR VR & Passthrough MR.";
+          $("lnkVrOpen").classList.add("hidden");
+        }
+
         $("svcFerroBadge").className = "badge " + (st.ferro_detected ? "info" : "");
         $("svcFerroBadge").textContent = st.ferro_detected ? "~/.ferro/memory.db Found" : "Optional";
       }
@@ -719,6 +743,8 @@
       $("btnUiStart").onclick = function () { runService("/api/services/ui", { action: "start" }, "Starting 3D Brain UI"); };
       $("btnUiStop").onclick = function () { runService("/api/services/ui", { action: "stop" }, "Stopping UI services"); };
       $("btnLabStart").onclick = function () { runService("/api/services/lab", {}, "Starting Learning Lab"); };
+      $("btnVrStart").onclick = function () { runService("/api/services/vr-https", { action: "start" }, "Starting Quest 3 VR/MR HTTPS proxy"); };
+      $("btnVrStop").onclick = function () { runService("/api/services/vr-https", { action: "stop" }, "Stopping Quest 3 VR/MR HTTPS proxy"); };
       $("btnImportFerro").onclick = function () { runService("/api/services/import-ferro", { url: $("fFerroUrl").value.trim(), permanent: true, auto_split: true }, "Importing Ferro memories"); };
       $("btnDoctor").onclick = function () { runService("/api/services/doctor", {}, "Running Locira Doctor"); };
 

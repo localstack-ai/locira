@@ -19,6 +19,7 @@ Locira pairs an always-on **Permanent Brain** (`~/.locira/permanent/`) with isol
 
 ```bash
 # 1. Install the binary and optional quantized CPU ONNX models (bge-small + MiniLM)
+#    Optional flags: --from-source, --with-autostart, --with-setup
 ./scripts/install.sh --with-onnx
 
 # 2. Initialize a project brain, store memories, and recall on CPU

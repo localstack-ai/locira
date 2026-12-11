@@ -59,6 +59,9 @@ def resolve_bin_path(explicit: str | None = None) -> str:
     release_bin = REPO_DIR / "target" / "release" / "locira"
     if release_bin.exists():
         return str(release_bin)
+    local_bin = Path.home() / ".local" / "bin" / "locira"
+    if local_bin.exists():
+        return str(local_bin)
     found = shutil.which("locira")
     return found or str(release_bin)
 
@@ -201,6 +204,37 @@ def read_lab_runtime(locira_home: Path) -> dict[str, Any]:
         return {"running": False, "url": None, "pid": None}
 
 
+def read_vr_https_runtime(locira_home: Path) -> dict[str, Any]:
+    prereqs_ok = bool(shutil.which("caddy") and shutil.which("openssl"))
+    pid_path = locira_home / "vr-https.pid"
+    if not pid_path.exists():
+        return {"running": False, "url": None, "pid": None, "prereqs_ok": prereqs_ok}
+    try:
+        pid = int(pid_path.read_text(encoding="utf-8").strip())
+        if not pid_alive(pid):
+            return {"running": False, "url": None, "pid": None, "prereqs_ok": prereqs_ok}
+        ip_path = locira_home / "vr-ip.txt"
+        ip = ip_path.read_text(encoding="utf-8").strip() if ip_path.exists() else "127.0.0.1"
+        port = 8778
+        caddy_path = locira_home / "vr-caddyfile"
+        if caddy_path.exists():
+            for ln in caddy_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = ln.strip()
+                if s.startswith("https://:"):
+                    raw_port = s[len("https://:") :].split()[0].rstrip("{")
+                    if raw_port.isdigit():
+                        port = int(raw_port)
+                        break
+        return {
+            "running": True,
+            "url": f"https://{ip or '127.0.0.1'}:{port}",
+            "pid": pid,
+            "prereqs_ok": prereqs_ok,
+        }
+    except Exception:
+        return {"running": False, "url": None, "pid": None, "prereqs_ok": prereqs_ok}
+
+
 def forward_settings_to_ui(locira_home: Path, patch: dict[str, Any]) -> None:
     rt = read_ui_runtime(locira_home)
     if not rt.get("running") or not rt.get("url"):
@@ -280,6 +314,7 @@ def build_status(home: Path, locira_home: Path, bin_path: str) -> dict[str, Any]
         "autostart": check_autostart_enabled(home),
         "ui_runtime": read_ui_runtime(locira_home),
         "lab_runtime": read_lab_runtime(locira_home),
+        "vr_https_runtime": read_vr_https_runtime(locira_home),
         "ferro_detected": ferro_db.exists(),
         "ferro_default_url": "http://127.0.0.1:8766",
         "executor_bins": {
@@ -603,6 +638,30 @@ def create_setup_server(
                     env=env,
                     capture_output=True,
                     text=True,
+                )
+                self.send_json(
+                    200,
+                    {
+                        "ok": proc.returncode == 0,
+                        "output": (proc.stdout + "\n" + proc.stderr).strip(),
+                        "status": build_status(home, locira_home, bin_path),
+                    },
+                )
+
+            elif path == "/api/services/vr-https":
+                cmd = ["bash", str(SCRIPT_DIR / "start-vr-https.sh")]
+                if body.get("action") == "stop":
+                    cmd.append("--stop")
+                env = os.environ.copy()
+                env["HOME"] = str(home)
+                env["LOCIRA_HOME"] = str(locira_home)
+                env["LOCIRA_BIN"] = bin_path
+                proc = subprocess.run(
+                    cmd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    start_new_session=True,
                 )
                 self.send_json(
                     200,
