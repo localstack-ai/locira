@@ -68,7 +68,9 @@ if pid > 0:
         alive = True
     except OSError:
         alive = False
-print(f"Locira UI: {\"RUNNING\" if alive else \"STOPPED (stale runtime file)\"} | URL: {rt.get(\"url\")} | PID: {pid}")
+status = "RUNNING" if alive else "STOPPED (stale runtime file)"
+url = rt.get("url")
+print(f"Locira UI: {status} | URL: {url} | PID: {pid}")
 ' "$RT_FILE"
   else
     echo "Locira UI: STOPPED (no $RT_FILE)"

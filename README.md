@@ -33,16 +33,22 @@ locira recall "API format" --json
 - **Agent Setup & Settings UI:** `./scripts/setup-locira.sh` (interactive 4-tab web UI for MCP setup across 10 coding agents, sleep model config, and attention alerts; `--cli` for headless shells)
 - **Boot Autostart:** `./scripts/install-autostart.sh` (user-level `systemd` + desktop autostart, auto-picks free port `8777..8797`)
 - **Sleep Consolidation:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics)
+- **Meta Quest 3 VR & Mixed Reality (LAN HTTPS):** `./scripts/start-vr-https.sh` (starts a local Caddy + self-signed TLS proxy on `https://<LAN-IP>:8778` so Quest Browser enables WebXR)
 
 ---
 
-## 3D Living Brain Visualizer
+## 3D Living Brain Visualizer & Quest 3 VR / Mixed Reality
 
 <p align="center">
   <img src="./docs/assets/locira-brain-viewer.png" alt="Locira 3D Living Brain Visualizer" width="100%" />
 </p>
 
 <p align="center"><em>Launch locally anytime with <code>./scripts/open-viewer.sh</code> — watch all 7 parallel specialist interns fire synaptic traces across anatomical brain lobes in real time.</em></p>
+
+- **Desktop 3D & 7-Constellation Semantic View:** Switch between the anatomical `Brain Atlas` and structured 7-cluster `Semantic 3D` view with real-time synaptic firing traces across all 7 specialist interns.
+- **Meta Quest 3 VR (`Enter VR`) & Color Passthrough Mixed Reality (`Enter MR`):** Uses WebXR `immersive-ar` to float a ~1 m holographic 3D brain in your physical room, or `immersive-vr` for a full dark planetarium.
+- **Floating 3D Control Dock & Closeable Memory Cards:** Aim with Quest controllers or hand pinches to toggle `View: Brain` / `View: Semantic`, `Cortex`, `Tracts`, `Team`, `Recenter`, `Close Card`, or `Exit VR`; click any neuron to open a floating 3D memory card with a clickable `✕ Close` pill.
+- **Quest Touch Shortcuts:** Left stick moves X/Z (hold Grip for height Y), Right stick orbits and scales the hologram, **X/A** switches Brain/Semantic layout, **B/Y** closes open cards.
 
 ---
 
