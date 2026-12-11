@@ -7,6 +7,9 @@ BIN_PATH="${LOCIRA_BIN:-$REPO_DIR/target/release/locira}"
 LOCAL_BIN_DIR="$HOME/.local/bin"
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 AUTOSTART_DIR="$HOME/.config/autostart"
+ICON_SRC="$REPO_DIR/docs/assets/locira-icon.png"
+ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+ICON_DST="$ICON_DIR/locira.png"
 SERVICE_FILE="$SYSTEMD_USER_DIR/locira-ui.service"
 DESKTOP_FILE="$AUTOSTART_DIR/locira-ui.desktop"
 
@@ -49,8 +52,8 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     systemctl --user disable --now locira-ui.service 2>/dev/null || true
     systemctl --user daemon-reload 2>/dev/null || true
   fi
-  rm -f "$SERVICE_FILE" "$DESKTOP_FILE"
-  echo "Removed Locira UI autostart ($SERVICE_FILE and $DESKTOP_FILE)."
+  rm -f "$SERVICE_FILE" "$DESKTOP_FILE" "$ICON_DST"
+  echo "Removed Locira UI autostart ($SERVICE_FILE, $DESKTOP_FILE, and $ICON_DST)."
   exit 0
 fi
 
@@ -81,6 +84,7 @@ Type=Application
 Name=Locira Brain Viewer
 Comment=Always-on Locira 3D Living Brain Visualizer & API
 Exec=\"$BIN_PATH\" ui --host 127.0.0.1 --port 8777
+Icon=$ICON_DST
 Terminal=false
 Categories=Development;Utility;
 X-GNOME-Autostart-enabled=true
@@ -102,6 +106,11 @@ if [[ "$NO_SYMLINK" -eq 0 ]]; then
 fi
 
 mkdir -p "$SYSTEMD_USER_DIR" "$AUTOSTART_DIR"
+if [[ -f "$ICON_SRC" ]]; then
+  mkdir -p "$ICON_DIR"
+  cp "$ICON_SRC" "$ICON_DST"
+  echo "Installed desktop icon    -> $ICON_DST"
+fi
 printf '%s' "$SERVICE_CONTENT" >"$SERVICE_FILE"
 printf '%s' "$DESKTOP_CONTENT" >"$DESKTOP_FILE"
 echo "Wrote systemd user service -> $SERVICE_FILE"

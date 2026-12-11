@@ -1,7 +1,11 @@
-# Locira
+<p align="center">
+  <img src="./docs/assets/locira-logo.png" alt="Locira — Cognitive Memory Engine" width="680" />
+</p>
 
-[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
-[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg)](./.github/workflows/ci.yml)
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
+</p>
 
 **A local-first, CPU-native Rust cognitive memory engine that learns across sessions without cloud dependencies.**
 
@@ -27,6 +31,16 @@ locira recall "API format" --json
 - **Agent Setup & Settings UI:** `./scripts/setup-locira.sh` (interactive 4-tab web UI for MCP setup across 10 coding agents, sleep model config, and attention alerts; `--cli` for headless shells)
 - **Boot Autostart:** `./scripts/install-autostart.sh` (user-level `systemd` + desktop autostart, auto-picks free port `8777..8797`)
 - **Sleep Consolidation:** `locira sleep` (supports local OpenAI-compatible endpoints, OpenAI, Anthropic, Gemini, or zero-network CPU heuristics)
+
+---
+
+## 3D Living Brain Visualizer
+
+<p align="center">
+  <img src="./docs/assets/locira-brain-viewer.png" alt="Locira 3D Living Brain Visualizer" width="100%" />
+</p>
+
+<p align="center"><em>Launch locally anytime with <code>./scripts/open-viewer.sh</code> — watch all 7 parallel specialist interns fire synaptic traces across anatomical brain lobes in real time.</em></p>
 
 ---
 
