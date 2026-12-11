@@ -93,8 +93,8 @@ Across all 36 executable checks, Naive Flat RAG collapsed to `11/36 (30.6%)`, wh
 
 ---
 
-### 5. Official Unmodified Public Third-Party Benchmarks (`LoCoMo` & `LongMemEval-S`, `Qwen4-35B-A3B-Unbound`)
-Running official unmodified questions across the **complete** [`snap-research/locomo`](https://github.com/snap-research/locomo) dataset (`N=1,986` questions across all 10 conversations and 5 categories) and the **complete** [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) dataset (`N=500` tasks across all 6 categories) includes **real in-process local CPU ONNX inference** (`BAAI/bge-small-en-v1.5-int8` 384d embeddings + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` MaxP sliding-window reranking, `ort` + pure-Rust `tokenizers`), Stage-1 channel diversity, and neural hard-noise pruning:
+### 5. Official Unmodified Public Third-Party Benchmarks (`LoCoMo` & `LongMemEval-S`, `Qwen4-35B-A3B-Unbound`, Thinking OFF)
+Running official unmodified questions across the **complete** [`snap-research/locomo`](https://github.com/snap-research/locomo) dataset (`N=1,986` questions across all 10 conversations and 5 categories) and the **complete** [`xiaowu0162/longmemeval-cleaned`](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) dataset (`N=500` tasks across all 6 categories) using `Qwen4-35B-A3B-Unbound` with **thinking OFF** (`enable_thinking: false`, `temperature: 0.0`) includes **real in-process local CPU ONNX inference** (`BAAI/bge-small-en-v1.5-int8` 384d embeddings + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` MaxP sliding-window reranking, `ort` + pure-Rust `tokenizers`), Stage-1 channel diversity, and neural hard-noise pruning:
 
 | Public Benchmark | Arm | Judge Accuracy | Avg Token-F1 | Host CPU Recall | Highlights / Honest Gaps |
 | :--- | :--- | :---: | :---: | :---: | :--- |

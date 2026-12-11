@@ -2,6 +2,7 @@
 
 - **Generated:** `2026-12-10T22:32:20Z`
 - **Model & Judge:** `Qwen4-35B-A3B-Unbound` (`http://127.0.0.1:8000/v1`)
+- **Thinking / Decoding:** Thinking **OFF** (`chat_template_kwargs: {"enable_thinking": false}`, `temperature: 0.0`) across QA, Judge, and `locira sleep`
 - **Integrity Note:** Unmodified public questions and ground-truth references from `snap-research/locomo` and `xiaowu0162/longmemeval-cleaned`. Locira ran on host CPU (`BAAI/bge-small-en-v1.5-int8` + `cross-encoder/ms-marco-MiniLM-L-6-v2-int8` ONNX + FTS5 + graph + historian) with `0` cloud calls.
 
 ## 1. Official Public `LoCoMo` (`N=1986` Full Dataset Across All 10 Conversations & 5 Categories)

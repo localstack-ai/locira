@@ -933,6 +933,7 @@ def build_markdown(sc: Dict[str, Any]) -> str:
         "",
         f"- **Generated:** `{sc['timestamp_utc']}`",
         f"- **Model & Judge:** `{sc['model']}` (`{sc['endpoint']}`)",
+        "- **Thinking / Decoding:** Thinking **OFF** (`chat_template_kwargs: {\"enable_thinking\": false}`, `temperature: 0.0`) across QA, Judge, and `locira sleep`",
         f"- **Integrity Note:** Unmodified public questions and ground-truth references from `snap-research/locomo` and `xiaowu0162/longmemeval-cleaned`. {mode_note}",
         "",
         f"## 1. Official Public `LoCoMo` (`N={loc['questions_evaluated']}` {loc_scope})",

@@ -48,15 +48,15 @@ locira recall "API format" --json
 
 ## Headline Benchmarks
 
-Measured with `0` cloud API calls using local CPU retrieval and local/edge open-weight models. See full breakdowns, per-category diagnostics, and reproducible scripts in [Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md) and [Why Locira?](./docs/WHY_LOCIRA.md).
+Measured with `0` cloud API calls using local CPU retrieval and local/edge open-weight models. Public benchmarks ran with thinking disabled (`chat_template_kwargs: {"enable_thinking": false}`, `temperature: 0.0`). See full breakdowns, per-category diagnostics, and reproducible scripts in [Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md) and [Why Locira?](./docs/WHY_LOCIRA.md).
 
-| Benchmark | Baseline | **Locira v4.0** | Measured Result / CPU Latency |
-| :--- | :---: | :---: | :--- |
-| **Official `LoCoMo` (`N=1,986` Full Dataset)** | Naive Flat RAG `60.7%` | **`71.5%` (`1420/1986`)** | **`+10.8 pp`** (`36.46 ms` host CPU `p50` w/ ONNX) |
-| **Official `LongMemEval-S` (`N=500` Full Dataset)** | Naive Flat RAG `66.0%` | **`76.4%` (`382/500`)** | **`+10.4 pp`**; ties or leads all 6 categories (`223.60 ms` CPU `p50`) |
-| **`LongMemEval-S multi-session` + `locira sleep` (`N=30`)** | Naive `16.7%` / Pre-Sleep `36.7%` | **`46.7%` (`14/30`)** | **`3,610`** atomic facts extracted; **`-40%` CPU `p50`** (`217.56 -> 130.32 ms`) |
-| **3-Era Evolving-API Python Coding (`v1 -> v2 -> v3`, `36` tests)** | Naive Flat RAG `30.6%` (`11/36`) | **`100.0%` (`36/36`)** | Deterministic bi-temporal `--as-of` across `3B–35B` models (`python3 -I`) |
-| **Synthetic Lexical Engine (`locira bench --items 1000`)** | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
+| Benchmark | Model & Thinking | Baseline | **Locira v4.0** | Measured Result / CPU Latency |
+| :--- | :--- | :---: | :---: | :--- |
+| **Official `LoCoMo` (`N=1,986` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `60.7%` | **`71.5%` (`1420/1986`)** | **`+10.8 pp`** (`36.46 ms` host CPU `p50` w/ ONNX) |
+| **Official `LongMemEval-S` (`N=500` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `66.0%` | **`76.4%` (`382/500`)** | **`+10.4 pp`**; ties or leads all 6 categories (`223.60 ms` CPU `p50`) |
+| **`LongMemEval-S multi-session` + `locira sleep` (`N=30`)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive `16.7%` / Pre-Sleep `36.7%` | **`46.7%` (`14/30`)** | **`3,610`** atomic facts extracted; **`-40%` CPU `p50`** (`217.56 -> 130.32 ms`) |
+| **3-Era Evolving-API Python Coding (`v1 -> v2 -> v3`, `36` tests)** | `Granite-4.2-3B` (CPU, `--reasoning off`), `Inkling-2-Mini-IQ4R`, `Qwen4-35B-A3B-Unbound` (`temp=0.0`) | Naive Flat RAG `30.6%` (`11/36`) | **`100.0%` (`36/36`)** | Deterministic bi-temporal `--as-of` verified with `python3 -I` unit tests |
+| **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
 
 ---
 
