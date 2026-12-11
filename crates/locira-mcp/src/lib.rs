@@ -931,6 +931,12 @@ mod tests {
         std::fs::create_dir_all(&proj).unwrap();
 
         let store = Arc::new(DualBrainStore::init_project(&home, &proj, "mcp-test", None).unwrap());
+        let mut quiet_off = std::collections::HashMap::new();
+        quiet_off.insert(
+            "attention.quiet_hours".to_string(),
+            json!({ "start_hour": 0, "end_hour": 0 }),
+        );
+        store.patch_settings(&quiet_off).unwrap();
         let infer = Arc::new(CpuInferenceProvider::new(&home));
         let researcher = Arc::new(LeadResearcher::new(
             store.clone(),
