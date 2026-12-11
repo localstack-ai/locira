@@ -959,7 +959,7 @@
 
   FG.scene = {
     BrainAtlas: function (canvas, callbacks) {
-      var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: "high-performance" });
+      var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -982,21 +982,24 @@
       }
       updateCamera();
 
-      var brainShell = buildAnatomicalBrain(scene);
+      var worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      var brainShell = buildAnatomicalBrain(worldGroup);
       brainShell.group.scale.setScalar(currentScale);
 
       var neuronGroup = new THREE.Group();
-      scene.add(neuronGroup);
+      worldGroup.add(neuronGroup);
 
       var beamGroup = new THREE.Group();
-      scene.add(beamGroup);
+      worldGroup.add(beamGroup);
       var beamMaterials = [];
 
       var teamConduitGroup = new THREE.Group();
-      scene.add(teamConduitGroup);
+      worldGroup.add(teamConduitGroup);
       var teamConduits = [];
 
-      var teamRig = buildResearchTeam(scene);
+      var teamRig = buildResearchTeam(worldGroup);
 
       var settings = { autoRotate: true, rotateSpeed: 0.08, showLabels: true, showEdges: true, showCortex: true, showTeam: true };
       var layoutMode = "brain";
@@ -1023,7 +1026,15 @@
       var pendingTimeouts = [];
 
       var clock = new THREE.Clock();
-      var vrCtrl = FG.vr ? FG.vr.attach(renderer, scene, camera, pickFromRay) : null;
+      var vrCtrl = FG.vr ? FG.vr.attach(renderer, scene, camera, pickFromRay, {
+        worldGroup: worldGroup,
+        getScale: function () { return currentScale; },
+        restoreEnv: function () {
+          scene.background = new THREE.Color(0x030611);
+          scene.fog = new THREE.FogExp2(0x030611, 0.012 * (6.2 / currentScale));
+          renderer.setClearAlpha(1);
+        },
+      }) : null;
 
       var drag = null;
       var moved = false;
@@ -1334,7 +1345,7 @@
         cortexDimCurrent += (cortexDimTarget - cortexDimCurrent) * 0.12;
         brainShell.setDimFactor(cortexDimCurrent);
 
-        if (settings.autoRotate && !drag && !searchFocusActive) {
+        if (settings.autoRotate && !drag && !searchFocusActive && !renderer.xr.isPresenting) {
           camState.yaw += settings.rotateSpeed * dt;
           updateCamera();
         }
@@ -1455,7 +1466,7 @@
           if (layoutTransitioning && maxMoveSq < 0.04) layoutTransitioning = false;
         }
 
-        if (vrCtrl) vrCtrl.update();
+        if (vrCtrl) vrCtrl.update(dt);
         renderer.render(scene, camera);
       }
 
