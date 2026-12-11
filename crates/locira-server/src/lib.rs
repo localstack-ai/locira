@@ -11,9 +11,9 @@ use locira_core::attention::dispatch_poke;
 use locira_core::config::SleepSection;
 use locira_core::sleep_llm::{fetch_provider_models, test_sleep_model};
 use locira_core::types::{
-    AttentionStatus, ItemKind, Modality, OpenSimProblemRequest, Origin, RecallDepth,
-    RecallRequest, RecordSimAttemptRequest, RememberRequest, Sensitivity, StoreTarget,
-    TelemetryEvent, VerifySimAttemptRequest,
+    AttentionKind, AttentionStatus, AutonomyLevel, ItemKind, Modality, OpenSimProblemRequest,
+    Origin, RecallDepth, RecallRequest, RecordSimAttemptRequest, RememberRequest, Sensitivity,
+    StoreTarget, TelemetryEvent, VerifySimAttemptRequest,
 };
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
@@ -78,6 +78,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/attention/scan", post(post_attention_scan))
         .route("/v1/attention/pokes/{id}/resolve", post(post_attention_resolve))
         .route("/v1/attention/dispatch", post(post_attention_dispatch))
+        .route("/v1/curiosity/status", get(get_curiosity_status))
+        .route("/v1/curiosity/discoveries", get(get_curiosity_discoveries))
+        .route("/v1/curiosity/seed", post(post_curiosity_seed))
+        .route("/v1/curiosity/discoveries/{id}/feedback", post(post_curiosity_feedback))
+        .route("/v1/self/profile", get(get_self_profile))
+        .route("/v1/self/traits/{id}", axum::routing::delete(delete_self_trait))
         .route("/v1/sim/problems", get(get_sim_problems))
         .route("/v1/sim/open", post(post_sim_open))
         .route("/v1/sim/attempt", post(post_sim_attempt))
@@ -148,12 +154,15 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
     println!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     tracing::info!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
 
-    // Background Attention Layer Ticker: scans time-bound items / stalled projects / unresolved SIM,
-    // pulses connected 3D Brain UIs, and dispatches autonomous executors if opted-in.
+    // Background Attention Layer Ticker: scans time-bound items / stalled projects / unresolved SIM / curiosity gaps,
+    // pulses connected 3D Brain UIs, and dispatches autonomous executors if opted-in (per-item autonomy).
     let ticker_state = state.clone();
     tokio::spawn(async move {
         loop {
-            let att_cfg = ticker_state.store.config.read().attention.clone();
+            let (att_cfg, cur_cfg) = {
+                let guard = ticker_state.store.config.read();
+                (guard.attention.clone(), guard.curiosity.clone())
+            };
             let sleep_s = att_cfg.tick_secs.clamp(30, 86400);
             tokio::time::sleep(std::time::Duration::from_secs(sleep_s)).await;
 
@@ -161,13 +170,27 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 continue;
             }
             let _ = ticker_state.store.scan_attention_pokes();
-            let should_auto = att_cfg.executor != "none" && att_cfg.default_autonomy != "notify";
-            if let Ok(due) = ticker_state.store.pending_attention_pokes(3, true, !should_auto) {
-                for item in due {
-                    let eff_autonomy = item
-                        .autonomy
-                        .map(|a| a.as_str().to_string())
-                        .unwrap_or_else(|| att_cfg.default_autonomy.clone());
+            let default_aut = AutonomyLevel::from_str(&att_cfg.default_autonomy);
+            if let Ok(due) = ticker_state.store.pending_attention_pokes(6, true, false) {
+                let has_urgent_non_curiosity = due.iter().any(|it| {
+                    !matches!(
+                        it.kind,
+                        AttentionKind::CuriosityGap | AttentionKind::DiscoveryShare
+                    )
+                });
+                for item in due.into_iter().take(3) {
+                    let eff_autonomy = item.autonomy.unwrap_or(default_aut);
+                    let item_should_auto = att_cfg.executor != "none"
+                        && eff_autonomy != AutonomyLevel::Notify
+                        && item.kind != AttentionKind::DiscoveryShare;
+
+                    if item.kind == AttentionKind::CuriosityGap
+                        && cur_cfg.idle_only
+                        && has_urgent_non_curiosity
+                    {
+                        continue;
+                    }
+
                     ticker_state
                         .telemetry_sink
                         .emit(TelemetryEvent::AttentionPoke {
@@ -175,14 +198,29 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                             kind: item.kind.as_str().to_string(),
                             title: item.title.clone(),
                             score: item.score,
-                            autonomy: eff_autonomy,
+                            autonomy: eff_autonomy.as_str().to_string(),
                         })
                         .await;
-                    if should_auto {
+
+                    if item.kind == AttentionKind::CuriosityGap {
+                        ticker_state
+                            .telemetry_sink
+                            .emit(TelemetryEvent::CuriositySpark {
+                                poke_id: item.id,
+                                source_item_id: item.source_item_id,
+                                title: item.title.clone(),
+                                depth: 0,
+                            })
+                            .await;
+                    }
+
+                    if item_should_auto {
                         if let Ok(true) = ticker_state.store.mark_attention_in_flight(item.id) {
                             let res = dispatch_poke(&item, &att_cfg, false).await;
                             let _ = ticker_state.store.finish_attention_dispatch(item.id, &res);
                         }
+                    } else {
+                        let _ = ticker_state.store.mark_attention_poked(item.id);
                     }
                 }
             }
@@ -347,7 +385,14 @@ async fn post_settings(
     Json(patch): Json<HashMap<String, Value>>,
 ) -> impl IntoResponse {
     match st.store.patch_settings(&patch) {
-        Ok(map) => Json(json!(map)).into_response(),
+        Ok(map) => {
+            if patch.contains_key("curiosity.self_model_enabled")
+                || patch.contains_key("curiosity.base_temperament")
+            {
+                let _ = st.store.ensure_self_temperament();
+            }
+            Json(json!(map)).into_response()
+        }
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
     }
 }
@@ -467,6 +512,7 @@ struct HttpRememberBody {
     content: String,
     title: Option<String>,
     kind: Option<String>,
+    origin: Option<String>,
     permanent: Option<bool>,
     topic: Option<String>,
     pinned: Option<bool>,
@@ -475,6 +521,7 @@ struct HttpRememberBody {
     expires_at: Option<i64>,
     sensitivity: Option<String>,
     file_anchors: Option<Vec<String>>,
+    metadata_json: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -488,6 +535,11 @@ fn build_remember_request(body: HttpRememberBody) -> RememberRequest {
         .as_deref()
         .and_then(ItemKind::from_str)
         .unwrap_or(ItemKind::Fact);
+    let origin = body
+        .origin
+        .as_deref()
+        .and_then(Origin::from_str)
+        .unwrap_or(Origin::UserExplicit);
     let title = body.title.unwrap_or_else(|| {
         body.content
             .lines()
@@ -505,7 +557,7 @@ fn build_remember_request(body: HttpRememberBody) -> RememberRequest {
     RememberRequest {
         kind,
         modality: Modality::Text,
-        origin: Origin::UserExplicit,
+        origin,
         title,
         content: body.content,
         permanent: body.permanent.unwrap_or(false),
@@ -520,7 +572,7 @@ fn build_remember_request(body: HttpRememberBody) -> RememberRequest {
         sensitivity,
         file_anchors: body.file_anchors.unwrap_or_default(),
         region_override: None,
-        metadata_json: None,
+        metadata_json: body.metadata_json.map(|v| v.to_string()),
     }
 }
 
@@ -766,6 +818,123 @@ async fn post_attention_dispatch(
         let _ = st.store.finish_attention_dispatch(item.id, &res);
     }
     Json(json!(res)).into_response()
+}
+
+async fn get_curiosity_status(State(st): State<AppState>) -> impl IntoResponse {
+    match st.store.curiosity_status() {
+        Ok(s) => Json(json!(s)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct DiscoveriesQuery {
+    limit: Option<usize>,
+    unshared_only: Option<String>,
+    topic_path: Option<String>,
+}
+
+async fn get_curiosity_discoveries(
+    State(st): State<AppState>,
+    Query(q): Query<DiscoveriesQuery>,
+) -> impl IntoResponse {
+    let lim = q.limit.unwrap_or(25).clamp(1, 200);
+    let unshared = q.unshared_only.as_deref() == Some("1")
+        || q.unshared_only.as_deref() == Some("true");
+    match st
+        .store
+        .list_discoveries(lim, unshared, q.topic_path.as_deref())
+    {
+        Ok(items) => Json(json!({ "discoveries": items })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CuriositySeedBody {
+    question: String,
+    topic_path: Option<String>,
+    depth: Option<u8>,
+    parent_item_id: Option<i64>,
+    permanent: Option<bool>,
+}
+
+async fn post_curiosity_seed(
+    State(st): State<AppState>,
+    Json(body): Json<CuriositySeedBody>,
+) -> impl IntoResponse {
+    match st.store.add_curiosity_seed(
+        &body.question,
+        body.topic_path.as_deref(),
+        body.depth.unwrap_or(0),
+        body.parent_item_id,
+        body.permanent.unwrap_or(false),
+    ) {
+        Ok((target, id, uid)) => {
+            if st.store.config.read().curiosity.enabled {
+                let _ = st.store.scan_curiosity_gaps();
+            }
+            Json(json!({ "id": id, "uid": uid, "store": target.as_str() })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct DiscoveryFeedbackBody {
+    outcome: String,
+    note: Option<String>,
+    session_id: Option<String>,
+}
+
+async fn post_curiosity_feedback(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<DiscoveryFeedbackBody>,
+) -> impl IntoResponse {
+    let sid = body.session_id.as_deref().unwrap_or("http_ui");
+    match st
+        .store
+        .record_discovery_feedback(id, &body.outcome, body.note.as_deref(), sid)
+        .await
+    {
+        Ok(res) => {
+            if let Some(t) = res.get("taste_updated") {
+                if let (Some(pred), Some(obj), Some(val)) = (
+                    t.get("predicate").and_then(|v| v.as_str()),
+                    t.get("object_val").and_then(|v| v.as_str()),
+                    t.get("valence").and_then(|v| v.as_f64()),
+                ) {
+                    st.telemetry_sink
+                        .emit(TelemetryEvent::SelfTasteUpdated {
+                            predicate: pred.to_string(),
+                            object_val: obj.to_string(),
+                            valence: val,
+                        })
+                        .await;
+                }
+            }
+            Json(res).into_response()
+        }
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn get_self_profile(State(st): State<AppState>) -> impl IntoResponse {
+    match st.store.get_self_profile() {
+        Ok(prof) => Json(json!(prof)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn delete_self_trait(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match st.store.prune_self_trait(id) {
+        Ok(pruned) => Json(json!({ "pruned": pruned, "id": id })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1271,6 +1440,7 @@ mod tests {
         assert_eq!(pokes_res.status(), StatusCode::OK);
 
         let disp_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -1282,6 +1452,102 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(disp_res.status(), StatusCode::OK);
+
+        // Curiosity & Self-Model HTTP endpoints
+        let cur_cfg_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"curiosity.enabled":true,"curiosity.proactivity":0.8}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cur_cfg_res.status(), StatusCode::OK);
+
+        let cur_status = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/curiosity/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(cur_status.status(), StatusCode::OK);
+
+        let seed_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/curiosity/seed")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"question":"Why do anchovies melt into olive oil?"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seed_res.status(), StatusCode::OK);
+
+        let rem_disc = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"Anchovy umami melt","content":"Slow warmth dissolves fillets into oil.","origin":"self_researched","permanent":true,"metadata_json":{"novelty_score":0.9,"relevance_score":0.9}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rem_disc.status(), StatusCode::OK);
+        let rem_bytes = axum::body::to_bytes(rem_disc.into_body(), 1_000_000).await.unwrap();
+        let rem_json: serde_json::Value = serde_json::from_slice(&rem_bytes).unwrap();
+        let disc_id = rem_json["id"].as_i64().unwrap();
+
+        let discs_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/curiosity/discoveries").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(discs_res.status(), StatusCode::OK);
+
+        let fb_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/curiosity/discoveries/{disc_id}/feedback"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"outcome":"loved","note":"Depth without fishiness"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fb_res.status(), StatusCode::OK);
+
+        let self_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/self/profile").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(self_res.status(), StatusCode::OK);
+        let self_bytes = axum::body::to_bytes(self_res.into_body(), 1_000_000).await.unwrap();
+        let self_json: serde_json::Value = serde_json::from_slice(&self_bytes).unwrap();
+        let like_id = self_json["likes"][0]["id"].as_i64().unwrap();
+
+        let del_res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/self/traits/{like_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::OK);
 
         let _ = std::fs::remove_dir_all(&base);
     }

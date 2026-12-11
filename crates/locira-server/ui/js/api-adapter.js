@@ -25,6 +25,7 @@
       { id: 6, uid: "demo-6", kind: "image", brain_region: "occipital", title: "System Architecture Whiteboard", text: "Diagram showing Lead Researcher + 7 Specialist Interns fan-out.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 3 * day, last_accessed: now - 900 },
       { id: 7, uid: "demo-7", kind: "audio", brain_region: "temporal", title: "Design Voice Memo", text: "Whisper transcript: focus on human-like memory and Mastery Gate.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 2 * day, last_accessed: now - 1200 },
       { id: 8, uid: "demo-8", kind: "warning", brain_region: "amygdala", title: "Quarantined: Skip CSRF check", text: "Caused regression twice; quarantined in Amygdala.", tier: "decaying", pinned: 0, ephemeral: 0, trust_score: 0.24, lesson_stage: "demoted", success_count: 1, failure_count: 3, decay: 0.75, sensitivity: "normal", ts: now - 6 * day, last_accessed: now - 6 * day },
+      { id: 9, uid: "demo-9", kind: "fact", origin: "self_researched", brain_region: "neocortex", title: "Hypothesis: White miso + lemon pan glaze", text: "Provisional self-researched pairing waiting for real-world tasting validation.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 0.65, sensitivity: "normal", ts: now - 3600, last_accessed: now - 3600 },
     ];
     var edges = [
       { src: 1, dst: 3, strength: 0.92, rel: "supports" },
@@ -32,6 +33,7 @@
       { src: 4, dst: 3, strength: 0.78, rel: "similar_to" },
       { src: 6, dst: 7, strength: 0.82, rel: "depicts" },
       { src: 8, dst: 3, strength: 0.65, rel: "contradicts" },
+      { src: 9, dst: 5, strength: 0.74, rel: "supports" },
     ];
     return {
       source: "demo",
@@ -191,6 +193,46 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    curiosityStatus: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/curiosity/status").catch(function () { return null; });
+    },
+
+    listDiscoveries: function (base) {
+      if (!base) return Promise.resolve({ discoveries: [] });
+      return getJSON(base, "/v1/curiosity/discoveries?limit=30").catch(function () { return { discoveries: [] }; });
+    },
+
+    seedCuriosity: function (base, question, topicPath) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/curiosity/seed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: question, topic_path: topicPath || null }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    discoveryFeedback: function (base, id, outcome, note) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/curiosity/discoveries/" + id + "/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ outcome: outcome, note: note || null, session_id: "brain_ui" }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    getSelfProfile: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/self/profile").catch(function () { return null; });
+    },
+
+    pruneSelfTrait: function (base, id) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/self/traits/" + id, {
+        method: "DELETE",
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
   };

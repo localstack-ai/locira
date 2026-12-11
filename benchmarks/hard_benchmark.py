@@ -3,7 +3,7 @@
 Locira v4.0 Hard Multi-Model Benchmark Harness
 ==============================================
 Evaluates No Memory vs. Naive Flat RAG vs. Locira v4.0 sequentially across live
-local OpenAI-compatible Radiance/vLLM/Switchyard models without touching user stores.
+local OpenAI-compatible Radiance/vLLM/Switchgear models without touching user stores.
 
 Suites:
   1. Needle-in-Haystack (500 distractors) + 12 Unseen Rules + Paraphrase + 4 Poisoned Habits

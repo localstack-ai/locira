@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Switchyard-ready Small-Model Learning-Curve Evaluation Harness for Locira.
+Switchgear-ready Small-Model Learning-Curve Evaluation Harness for Locira.
 
 Measures whether Locira's Dual-Brain + Mastery Gate (1/3 -> 2/3 -> 3/3) makes a
 small/weak model measurably smarter across repeated trials without changing model weights.
 
 Modes:
   --mode mock-weak : Zero-network deterministic weak-LLM simulator for CI & local smoke tests.
-  --mode live      : Any OpenAI-compatible endpoint (Switchyard, Ollama, llama.cpp, vLLM).
+  --mode live      : Any OpenAI-compatible endpoint (Switchgear, Ollama, llama.cpp, vLLM).
 """
 from __future__ import annotations
 
@@ -134,10 +134,10 @@ def grade_response(task: dict[str, Any], answer: str) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Locira Switchyard Small-Model Learning-Curve Eval")
+    parser = argparse.ArgumentParser(description="Locira Switchgear Small-Model Learning-Curve Eval")
     parser.add_argument("--mode", choices=["mock-weak", "live"], default="mock-weak")
     parser.add_argument("--api-base", default="http://127.0.0.1:8899/v1", help="OpenAI-compatible base URL")
-    parser.add_argument("--model", default="qwen4", help="Model name on Switchyard/Ollama/vLLM")
+    parser.add_argument("--model", default="qwen4", help="Model name on Switchgear/Ollama/vLLM")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""), help="Optional API key")
     parser.add_argument(
         "--bin",
@@ -159,13 +159,13 @@ def main() -> int:
         return 2
 
     tasks: list[dict[str, Any]] = json.loads(Path(args.suite).read_text())
-    tmp_root = Path(tempfile.mkdtemp(prefix="locira_switchyard_"))
+    tmp_root = Path(tempfile.mkdtemp(prefix="locira_switchgear_"))
     home_dir = str(tmp_root / "home")
     proj_dir = str(tmp_root / "proj")
     Path(proj_dir).mkdir(parents=True, exist_ok=True)
 
     try:
-        run_locira(args.bin, home_dir, proj_dir, ["init", "--name", "switchyard-eval", "--summary", "Eval suite"])
+        run_locira(args.bin, home_dir, proj_dir, ["init", "--name", "switchgear-eval", "--summary", "Eval suite"])
 
         # 1. Baseline (Model Alone, No Locira Memory)
         baseline_passes = 0
@@ -313,7 +313,7 @@ def main() -> int:
             "recall_p95_ms": round(p95, 3),
         }
 
-        print("\n=== Locira Switchyard Learning-Curve Scorecard ===")
+        print("\n=== Locira Switchgear Learning-Curve Scorecard ===")
         print(f"Mode: {summary['mode']} | Model: {summary['model']} | Tasks: {summary['tasks']}")
         print(f"Baseline (No Memory):   {baseline_passes}/{len(tasks)} ({baseline_rate*100:.1f}%)")
         for tr in trial_results:

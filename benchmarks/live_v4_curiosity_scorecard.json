@@ -1,0 +1,43 @@
+{
+  "mode": "live",
+  "tracks": [
+    {
+      "track": "1_locomo_micro",
+      "total_questions": 4,
+      "no_memory_pass_rate": 0.0,
+      "locira_v4_pass_rate": 0.75,
+      "recall_p50_ms": 1.427,
+      "passed": false
+    },
+    {
+      "track": "2_longmemeval_bitemporal",
+      "current_supersession_ok": true,
+      "historical_as_of_recovery_ok": true,
+      "passed": true
+    },
+    {
+      "track": "3_four_pillar_v2",
+      "graduated_permanent": true,
+      "quarantined_amygdala": true,
+      "zero_word_overlap_paraphrase_hit": true,
+      "poison_suppressed": true,
+      "project_alpha_leak_free": true,
+      "sleep_proposed_weights_populated": true,
+      "recall_ms": 1.244,
+      "passed": true
+    },
+    {
+      "track": "4_bounded_crsi_gates",
+      "p8_zero_fix_rejected": true,
+      "heldout_forgetting_rejected": true,
+      "valid_candidate_promoted": true,
+      "rollback_ok": true,
+      "rollback_cli_ms": 6.44,
+      "deterministic_verifier_ok": true,
+      "cpu_weight_tune_ok": true,
+      "cpu_weight_tune_cli_ms": 6.6,
+      "passed": true
+    }
+  ],
+  "overall_passed": false
+}

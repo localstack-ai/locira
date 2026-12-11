@@ -65,6 +65,29 @@ pub struct SleepExtractedFact {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SleepCuriositySeed {
+    pub question: String,
+    #[serde(default)]
+    pub topic_path: Option<String>,
+    #[serde(default)]
+    pub source_item_ids: Vec<i64>,
+    #[serde(default)]
+    pub why_interesting: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SleepSelfReflection {
+    pub predicate: String,
+    pub object_val: String,
+    #[serde(default)]
+    pub valence: f64,
+    #[serde(default)]
+    pub rationale: String,
+    #[serde(default)]
+    pub evidence_item_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SleepLlmBatchOutput {
     #[serde(default)]
     pub items: Vec<SleepItemDecision>,
@@ -74,6 +97,10 @@ pub struct SleepLlmBatchOutput {
     pub lessons: Vec<SleepExtractedLesson>,
     #[serde(default)]
     pub facts: Vec<SleepExtractedFact>,
+    #[serde(default)]
+    pub curiosity_questions: Vec<SleepCuriositySeed>,
+    #[serde(default)]
+    pub self_reflections: Vec<SleepSelfReflection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -444,7 +471,7 @@ async fn send_chat_prompt(
             });
             if json_mode && cfg.provider == "openai" {
                 body["response_format"] = json!({ "type": "json_object" });
-            } else if matches!(cfg.provider.as_str(), "switchyard" | "openai_compatible") {
+            } else if matches!(cfg.provider.as_str(), "switchgear" | "switchyard" | "openai_compatible") {
                 body["chat_template_kwargs"] = json!({ "enable_thinking": false });
             }
             let mut req = client
@@ -505,15 +532,38 @@ pub async fn consolidate_batch(
     cfg: &SleepSection,
     items: &[SleepItemInput],
 ) -> Result<SleepLlmBatchOutput> {
+    consolidate_batch_with_options(cfg, items, false, false).await
+}
+
+pub async fn consolidate_batch_with_options(
+    cfg: &SleepSection,
+    items: &[SleepItemInput],
+    dream_curiosity: bool,
+    reflect_self: bool,
+) -> Result<SleepLlmBatchOutput> {
     if items.is_empty() {
         return Ok(SleepLlmBatchOutput::default());
+    }
+    let mut sys_prompt = SLEEP_SYSTEM_PROMPT.to_string();
+    if dream_curiosity || reflect_self {
+        sys_prompt.push_str("\n\nOptional Dream & Self-Reflection Extensions:");
+        if dream_curiosity {
+            sys_prompt.push_str(
+                "\n- Include up to 2 `curiosity_questions`: [{\"question\":\"...\",\"topic_path\":\"domain/sub\",\"source_item_ids\":[123],\"why_interesting\":\"...\"}] probing underlying mechanisms or surprising cross-topic bridges.",
+            );
+        }
+        if reflect_self {
+            sys_prompt.push_str(
+                "\n- Include up to 2 `self_reflections`: [{\"predicate\":\"likes\"|\"dislikes\"|\"curious_about\",\"object_val\":\"...\",\"valence\":0.8,\"rationale\":\"...\",\"evidence_item_ids\":[123]}] grounded strictly in observed outcomes or recurring themes in this batch.",
+            );
+        }
     }
     let user_prompt = format!(
         "Consolidate these {} memories:\n{}",
         items.len(),
         serde_json::to_string_pretty(items)?
     );
-    let raw = send_chat_prompt(cfg, SLEEP_SYSTEM_PROMPT, &user_prompt, 4096, true).await?;
+    let raw = send_chat_prompt(cfg, &sys_prompt, &user_prompt, 4096, true).await?;
     let json_slice = extract_json_object(&raw)
         .ok_or_else(|| anyhow!("Sleep model output did not contain a JSON object"))?;
     let parsed: SleepLlmBatchOutput = serde_json::from_str(json_slice)
@@ -572,7 +622,7 @@ pub async fn test_sleep_model(cfg: &SleepSection) -> SleepModelTestResult {
 pub fn curated_models_for(provider: &str) -> Vec<String> {
     match provider {
         "cpu_default" => vec!["cpu_default".into()],
-        "switchyard" => vec![
+        "switchgear" | "switchyard" => vec![
             "qwen4".into(),
             "inkling2-mini".into(),
             "qwen3.8-iqr4".into(),
@@ -842,7 +892,7 @@ Let me reason about JSON: {"fake": true}
     }
 
     #[tokio::test]
-    async fn openai_switchyard_adapter_parses_batch() {
+    async fn openai_switchgear_adapter_parses_batch() {
         let inner = json!({
             "items": [{
                 "id": 10,
@@ -872,7 +922,7 @@ Let me reason about JSON: {"fake": true}
 
         let (base, handle) = spawn_mock_json_server("/v1/chat/completions", None, resp).await;
         let cfg = SleepSection {
-            provider: "switchyard".into(),
+            provider: "switchgear".into(),
             model: "qwen4".into(),
             api_base: format!("{base}/v1"),
             ..Default::default()
@@ -1017,5 +1067,31 @@ Let me reason about JSON: {"fake": true}
         assert_eq!(out.facts.len(), 1);
         assert_eq!(out.facts[0].source_item_id, Some(7));
         assert_eq!(out.facts[0].event_date.as_deref(), Some("2023-02-15"));
+    }
+
+    #[test]
+    fn sleep_llm_parses_optional_dream_curiosity_and_self_reflections() {
+        let raw = r#"{
+            "items": [],
+            "edges": [],
+            "lessons": [],
+            "curiosity_questions": [{
+                "question": "Why does white miso amplify brown butter in pan sauces?",
+                "topic_path": "cooking/flavor",
+                "source_item_ids": [12],
+                "why_interesting": "Fermented glutamates + Maillard lactones"
+            }],
+            "self_reflections": [{
+                "predicate": "likes",
+                "object_val": "acid + fermented umami balance",
+                "valence": 0.9,
+                "rationale": "Repeated kitchen wins",
+                "evidence_item_ids": [12]
+            }]
+        }"#;
+        let parsed: SleepLlmBatchOutput = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.curiosity_questions.len(), 1);
+        assert_eq!(parsed.self_reflections.len(), 1);
+        assert_eq!(parsed.self_reflections[0].predicate, "likes");
     }
 }

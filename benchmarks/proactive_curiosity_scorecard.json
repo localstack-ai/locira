@@ -1,0 +1,213 @@
+{
+  "models": [
+    {
+      "model": "Inkling-2-Mini-IQ4R",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 332.8,
+      "sleep_ms": 23411.5,
+      "sleep_report": {
+        "anchors_changed": 0,
+        "anchors_checked": 0,
+        "duplicates_merged": 0,
+        "items_pruned": 0,
+        "items_reclassified": 3,
+        "lessons_graduated": 0,
+        "links_created": 2,
+        "llm_curiosity_seeds": 3,
+        "llm_facts_extracted": 0,
+        "llm_items_processed": 5,
+        "llm_lessons_extracted": 2,
+        "llm_self_reflections": 1,
+        "proposed_weights": {
+          "archivist": 0.8999999761581421,
+          "associator": 1.0,
+          "auditor": 1.100000023841858,
+          "connector": 0.949999988079071,
+          "historian": 0.949999988079071,
+          "permanent": 1.1799999475479126,
+          "visual": 0.8500000238418579
+        },
+        "sleep_model": "Inkling-2-Mini-IQ4R",
+        "sleep_provider": "openai_compatible"
+      },
+      "dream_curiosity_seeds": 3,
+      "dream_self_reflections": 1,
+      "curiosity_poke": {
+        "id": 2,
+        "dedupe_key": "curiosity_gap:stub:permanent:5",
+        "kind": "curiosity_gap",
+        "brain_region": "neocortex",
+        "title": "Deepen mechanism: Shallow caramelization observation",
+        "body": "High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.",
+        "source_store": "permanent",
+        "source_item_id": 5,
+        "score": 0.62,
+        "status": "open",
+        "autonomy": "propose",
+        "attempt_count": 0,
+        "created_at": 1797006566,
+        "updated_at": 1797006566
+      },
+      "poke_dry_run": {
+        "poke_id": 2,
+        "executor": "opencode",
+        "autonomy": "propose",
+        "dry_run": true,
+        "launched": false,
+        "command_preview": "opencode run \"[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen \u2026\"",
+        "output_excerpt": "[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen mechanism: Shallow caramelization observation\nGap Details: High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.\nConstraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\nStudy Playbook:\n1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n5. Resolve this poke when finished: `locira_poke_resolve(id=2, status=\"done\", note=\"<concise summary>\")`."
+      },
+      "research_ms": 5714.2,
+      "research_excerpt": "White miso accelerates browning because fermentation has already proteolyzed soy into free amino acids and peptides (plus glutamate and reducing sugars), so the onion\u2019s sugars meet a nitrogen-rich Maillard substrate rath",
+      "provisional_trust": 0.65,
+      "loved_trust": 0.85,
+      "flopped_trust": 0.3,
+      "slider_modes": {
+        "0.0": "silent",
+        "0.45": "selective",
+        "0.9": "eager"
+      },
+      "recall_ms": 6.05,
+      "self_profile_after_sleep": {
+        "temperament": 3,
+        "likes": 1,
+        "dislikes": 1
+      },
+      "curiosity_status": {
+        "band": "selective",
+        "base_temperament": "curious",
+        "discoveries_count": 0,
+        "enabled": true,
+        "max_pokes_per_day": 2,
+        "open_curiosity_pokes": 2,
+        "pokes_last_24h": 2,
+        "proactivity": 0.65,
+        "queued_seeds": 4,
+        "self_model_enabled": true,
+        "share_threshold": 0.35
+      },
+      "checks": {
+        "doctor_clean_ok": true,
+        "base_temperament_ok": true,
+        "sleep_connection_ok": true,
+        "sleep_llm_ran_ok": true,
+        "curiosity_poke_ok": true,
+        "live_llm_research_ok": true,
+        "provisional_halo_ok": true,
+        "slider_modes_ok": true,
+        "validation_lock_in_and_demotion_ok": true,
+        "emergent_likes_dislikes_ok": true,
+        "self_prune_ok": true,
+        "recall_self_budget_ok": true
+      },
+      "checks_passed": 12,
+      "checks_total": 12,
+      "passed": true
+    },
+    {
+      "model": "Qwen4-35B-A3B-Unbound",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 107.7,
+      "sleep_ms": 4320.6,
+      "sleep_report": {
+        "anchors_changed": 0,
+        "anchors_checked": 0,
+        "duplicates_merged": 0,
+        "items_pruned": 0,
+        "items_reclassified": 3,
+        "lessons_graduated": 0,
+        "links_created": 2,
+        "llm_curiosity_seeds": 2,
+        "llm_facts_extracted": 1,
+        "llm_items_processed": 5,
+        "llm_lessons_extracted": 2,
+        "llm_self_reflections": 1,
+        "proposed_weights": {
+          "archivist": 0.8999999761581421,
+          "associator": 1.0,
+          "auditor": 1.100000023841858,
+          "connector": 0.949999988079071,
+          "historian": 0.949999988079071,
+          "permanent": 1.1799999475479126,
+          "visual": 0.8500000238418579
+        },
+        "sleep_model": "Qwen4-35B-A3B-Unbound",
+        "sleep_provider": "openai_compatible"
+      },
+      "dream_curiosity_seeds": 2,
+      "dream_self_reflections": 1,
+      "curiosity_poke": {
+        "id": 2,
+        "dedupe_key": "curiosity_gap:stub:permanent:5",
+        "kind": "curiosity_gap",
+        "brain_region": "neocortex",
+        "title": "Deepen mechanism: Shallow caramelization observation",
+        "body": "High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.",
+        "source_store": "permanent",
+        "source_item_id": 5,
+        "score": 0.62,
+        "status": "open",
+        "autonomy": "propose",
+        "attempt_count": 0,
+        "created_at": 1797006595,
+        "updated_at": 1797006595
+      },
+      "poke_dry_run": {
+        "poke_id": 2,
+        "executor": "opencode",
+        "autonomy": "propose",
+        "dry_run": true,
+        "launched": false,
+        "command_preview": "opencode run \"[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen \u2026\"",
+        "output_excerpt": "[LOCIRA CURIOSITY RESEARCH POKE #2 (curiosity_gap, score=0.62)]\nTopic: Deepen mechanism: Shallow caramelization observation\nGap Details: High-interest memory #5 ('Shallow caramelization observation') has sparse causal/relational context (0 edge(s)). Research how it works, key pairings/components, and common pitfalls. Context: Noticed today that adding a spoonful of white miso paste halfway through caramelizing onions makes them savory and deeply brown faster.\nConstraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\nStudy Playbook:\n1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n5. Resolve this poke when finished: `locira_poke_resolve(id=2, status=\"done\", note=\"<concise summary>\")`."
+      },
+      "research_ms": 3440.2,
+      "research_excerpt": "Miso's accelerated browning is Maillard, not caramelization: the paste delivers free glutamate, amino acids and small peptides from koji proteolysis plus koji-derived glucose and maltose, and its near-neutral-to-slightly",
+      "provisional_trust": 0.65,
+      "loved_trust": 0.85,
+      "flopped_trust": 0.3,
+      "slider_modes": {
+        "0.0": "silent",
+        "0.45": "selective",
+        "0.9": "eager"
+      },
+      "recall_ms": 6.1,
+      "self_profile_after_sleep": {
+        "temperament": 3,
+        "likes": 1,
+        "dislikes": 1
+      },
+      "curiosity_status": {
+        "band": "selective",
+        "base_temperament": "curious",
+        "discoveries_count": 0,
+        "enabled": true,
+        "max_pokes_per_day": 2,
+        "open_curiosity_pokes": 2,
+        "pokes_last_24h": 2,
+        "proactivity": 0.65,
+        "queued_seeds": 3,
+        "self_model_enabled": true,
+        "share_threshold": 0.35
+      },
+      "checks": {
+        "doctor_clean_ok": true,
+        "base_temperament_ok": true,
+        "sleep_connection_ok": true,
+        "sleep_llm_ran_ok": true,
+        "curiosity_poke_ok": true,
+        "live_llm_research_ok": true,
+        "provisional_halo_ok": true,
+        "slider_modes_ok": true,
+        "validation_lock_in_and_demotion_ok": true,
+        "emergent_likes_dislikes_ok": true,
+        "self_prune_ok": true,
+        "recall_self_budget_ok": true
+      },
+      "checks_passed": 12,
+      "checks_total": 12,
+      "passed": true
+    }
+  ],
+  "overall_passed": true
+}

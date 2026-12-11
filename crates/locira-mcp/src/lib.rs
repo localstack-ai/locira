@@ -71,7 +71,14 @@ pub fn mcp_tool_definitions() -> Value {
                         "ephemeral": { "type": "boolean" },
                         "event_time": { "type": "integer" },
                         "expires_at": { "type": "integer" },
-                        "sensitivity": { "type": "string", "enum": ["normal", "private", "secret"] }
+                        "sensitivity": { "type": "string", "enum": ["normal", "private", "secret"] },
+                        "origin": { "type": "string", "enum": ["user_explicit", "agent_inferred", "self_researched"] },
+                        "sources": { "type": "array", "items": { "type": ["string", "object"] } },
+                        "curiosity_seed": { "type": "boolean" },
+                        "curiosity_depth": { "type": "integer" },
+                        "novelty_score": { "type": "number" },
+                        "relevance_score": { "type": "number" },
+                        "cross_topic_bridge": { "type": "boolean" }
                     },
                     "required": ["kind", "title", "content"]
                 }
@@ -291,6 +298,41 @@ pub fn mcp_tool_definitions() -> Value {
                         "limit": { "type": "integer" }
                     }
                 }
+            },
+            {
+                "name": "locira_curiosity_seed",
+                "description": "Queue a question or topic for Locira's proactive curiosity research loop.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "question": { "type": "string" },
+                        "topic_path": { "type": "string" },
+                        "depth": { "type": "integer" },
+                        "parent_item_id": { "type": "integer" },
+                        "permanent": { "type": "boolean" }
+                    },
+                    "required": ["question"]
+                }
+            },
+            {
+                "name": "locira_discoveries_list",
+                "description": "List recent self-researched discoveries gathered proactively by Locira.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "limit": { "type": "integer" },
+                        "unshared_only": { "type": "boolean" },
+                        "topic_path": { "type": "string" }
+                    }
+                }
+            },
+            {
+                "name": "locira_self_profile",
+                "description": "Inspect Locira's emergent self-model: starting temperament, earned likes, dislikes, curiosities, and superseded mind-changes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
             }
         ]
     })
@@ -327,6 +369,18 @@ pub async fn handle_mcp_request(
                     "name": "Locira Open SIM Problems",
                     "description": "Self-Improvement Memory root causes, attempt histories, model provenance, and unresolved predictions.",
                     "mimeType": "application/json"
+                },
+                {
+                    "uri": "locira://curiosity/discoveries",
+                    "name": "Locira Self-Researched Discoveries",
+                    "description": "Recent proactive research discoveries with scores, citations, and provisional trust.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uri": "locira://self/profile",
+                    "name": "Locira Emergent Self Profile",
+                    "description": "Locira's starting temperament, earned likes, dislikes, curiosities, and mind-changes.",
+                    "mimeType": "application/json"
                 }
             ]
         })),
@@ -356,6 +410,32 @@ pub async fn handle_mcp_request(
                                     "uri": uri,
                                     "mimeType": "application/json",
                                     "text": serde_json::to_string_pretty(&probs)?
+                                }]
+                            }))
+                        })
+                }
+                "locira://curiosity/discoveries" => {
+                    store
+                        .list_discoveries(25, false, None)
+                        .and_then(|discs| {
+                            Ok(json!({
+                                "contents": [{
+                                    "uri": uri,
+                                    "mimeType": "application/json",
+                                    "text": serde_json::to_string_pretty(&discs)?
+                                }]
+                            }))
+                        })
+                }
+                "locira://self/profile" => {
+                    store
+                        .get_self_profile()
+                        .and_then(|prof| {
+                            Ok(json!({
+                                "contents": [{
+                                    "uri": uri,
+                                    "mimeType": "application/json",
+                                    "text": serde_json::to_string_pretty(&prof)?
                                 }]
                             }))
                         })
@@ -486,11 +566,40 @@ async fn call_tool(
                 .and_then(|v| v.as_str())
                 .and_then(Sensitivity::from_str)
                 .unwrap_or(Sensitivity::Normal);
+            let origin = args
+                .get("origin")
+                .and_then(|v| v.as_str())
+                .and_then(Origin::from_str)
+                .unwrap_or(Origin::UserExplicit);
+            let mut meta_obj = serde_json::Map::new();
+            if let Some(srcs) = args.get("sources").and_then(|v| v.as_array()) {
+                meta_obj.insert("sources".into(), Value::Array(srcs.clone()));
+            }
+            if let Some(seed) = args.get("curiosity_seed").and_then(|v| v.as_bool()) {
+                meta_obj.insert("curiosity_seed".into(), json!(seed));
+            }
+            if let Some(depth) = args.get("curiosity_depth").and_then(|v| v.as_u64()) {
+                meta_obj.insert("curiosity_depth".into(), json!(depth));
+            }
+            if let Some(nov) = args.get("novelty_score").and_then(|v| v.as_f64()) {
+                meta_obj.insert("novelty_score".into(), json!(nov));
+            }
+            if let Some(rel) = args.get("relevance_score").and_then(|v| v.as_f64()) {
+                meta_obj.insert("relevance_score".into(), json!(rel));
+            }
+            if let Some(bridge) = args.get("cross_topic_bridge").and_then(|v| v.as_bool()) {
+                meta_obj.insert("cross_topic_bridge".into(), json!(bridge));
+            }
+            let meta_json = if meta_obj.is_empty() {
+                None
+            } else {
+                Some(Value::Object(meta_obj).to_string())
+            };
             let (target, id, uid, region) = store.remember(
                 &RememberRequest {
                     kind,
                     modality: Modality::Text,
-                    origin: Origin::UserExplicit,
+                    origin,
                     title: title.clone(),
                     content,
                     permanent: args
@@ -514,7 +623,7 @@ async fn call_tool(
                     sensitivity: sens,
                     file_anchors: anchors,
                     region_override: None,
-                    metadata_json: None,
+                    metadata_json: meta_json,
                 },
                 vt.as_ref(),
                 None,
@@ -523,14 +632,34 @@ async fn call_tool(
                 .emit(TelemetryEvent::MemoryCreated {
                     item_id: id,
                     brain_region: region,
-                    title,
+                    title: title.clone(),
                 })
                 .await;
+            if origin == Origin::SelfResearched {
+                let nov = args.get("novelty_score").and_then(|v| v.as_f64()).unwrap_or(0.68);
+                let rel = args.get("relevance_score").and_then(|v| v.as_f64()).unwrap_or(0.68);
+                let br = args.get("cross_topic_bridge").and_then(|v| v.as_bool()).unwrap_or(false);
+                let dscore = locira_core::attention::score_discovery(nov, rel, br);
+                let shared = store
+                    .config
+                    .read()
+                    .curiosity
+                    .share_threshold()
+                    .is_some_and(|t| dscore >= t);
+                telemetry
+                    .emit(TelemetryEvent::DiscoveryReady {
+                        item_id: id,
+                        title,
+                        discovery_score: dscore,
+                        shared,
+                    })
+                    .await;
+            }
             if kind == ItemKind::Comet || args.get("event_time").is_some() || args.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false) {
                 let _ = store.scan_attention_pokes();
             }
             let due_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();
-            json!({ "id": id, "uid": uid, "brain_region": region.as_str(), "store": target, "attention_pokes": due_pokes })
+            json!({ "id": id, "uid": uid, "brain_region": region.as_str(), "store": target, "origin": origin.as_str(), "attention_pokes": due_pokes })
         }
         "locira_record_lesson" => {
             let title = args
@@ -878,6 +1007,33 @@ async fn call_tool(
             let runs = store.list_rsi_runs(limit)?;
             json!({ "profiles": profiles, "runs": runs })
         }
+        "locira_curiosity_seed" => {
+            let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
+            let topic_path = args.get("topic_path").and_then(|v| v.as_str());
+            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+            let parent_id = args.get("parent_item_id").and_then(|v| v.as_i64());
+            let permanent = args.get("permanent").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (target, id, uid) =
+                store.add_curiosity_seed(question, topic_path, depth, parent_id, permanent)?;
+            if store.config.read().curiosity.enabled {
+                let _ = store.scan_curiosity_gaps();
+            }
+            json!({ "id": id, "uid": uid, "store": target.as_str() })
+        }
+        "locira_discoveries_list" => {
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let unshared = args
+                .get("unshared_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let topic = args.get("topic_path").and_then(|v| v.as_str());
+            let items = store.list_discoveries(limit, unshared, topic)?;
+            serde_json::to_value(items)?
+        }
+        "locira_self_profile" => {
+            let prof = store.get_self_profile()?;
+            serde_json::to_value(prof)?
+        }
         _ => anyhow::bail!("Unknown MCP tool: {name}"),
     };
 
@@ -960,7 +1116,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 20);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);
@@ -1110,6 +1266,84 @@ mod tests {
         .unwrap();
         let res_txt = res_read.result.unwrap()["contents"][0]["text"].as_str().unwrap().to_string();
         assert!(res_txt.contains("unresolved_sim"));
+
+        // Verify Curiosity Seed + SelfResearched Remember + Discoveries + Self Profile MCP tools/resources
+        let seed_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(20)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_curiosity_seed",
+                    "arguments": { "question": "Why does cold butter emulsify pan sauces?" }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(seed_resp.error.is_none());
+
+        let rem_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(21)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "locira_remember",
+                    "arguments": {
+                        "kind": "fact",
+                        "title": "Cold butter pan sauce emulsion",
+                        "content": "Milk proteins stabilize fat droplets in reduced stock.",
+                        "origin": "self_researched",
+                        "permanent": true,
+                        "novelty_score": 0.85,
+                        "relevance_score": 0.85,
+                        "sources": ["Serious Eats"]
+                    }
+                }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(rem_resp.error.is_none());
+
+        let discs_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(22)),
+                method: "tools/call".into(),
+                params: json!({ "name": "locira_discoveries_list", "arguments": { "limit": 5 } }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let discs_txt = discs_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(discs_txt.contains("Cold butter pan sauce emulsion"));
+
+        let self_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(23)),
+                method: "resources/read".into(),
+                params: json!({ "uri": "locira://self/profile" }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let self_txt = self_resp.result.unwrap()["contents"][0]["text"].as_str().unwrap().to_string();
+        assert!(self_txt.contains("curious"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

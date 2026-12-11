@@ -18,6 +18,7 @@ pub struct LociraConfig {
     pub inference: InferenceSection,
     pub rsi: RsiSection,
     pub ambient: AmbientSection,
+    pub curiosity: CuriositySection,
     pub faces: FacesSection,
     pub value: ValueSection,
 }
@@ -125,7 +126,7 @@ pub struct SleepSection {
 impl SleepSection {
     pub const ALLOWED_PROVIDERS: [&'static str; 7] = [
         "cpu_default",
-        "switchyard",
+        "switchgear",
         "openai_compatible",
         "openai",
         "anthropic",
@@ -134,7 +135,7 @@ impl SleepSection {
     ];
 
     pub fn is_valid_provider(p: &str) -> bool {
-        Self::ALLOWED_PROVIDERS.contains(&p)
+        Self::ALLOWED_PROVIDERS.contains(&p) || p == "switchyard"
     }
 
     pub fn is_llm_enabled(&self) -> bool {
@@ -143,7 +144,7 @@ impl SleepSection {
 
     pub fn default_api_base_for(provider: &str) -> &'static str {
         match provider {
-            "switchyard" => "http://127.0.0.1:8899/v1",
+            "switchgear" | "switchyard" => "http://127.0.0.1:8899/v1",
             "openai_compatible" => "http://127.0.0.1:11434/v1",
             "openai" => "https://api.openai.com/v1",
             "anthropic" => "https://api.anthropic.com",
@@ -238,12 +239,13 @@ pub struct AttentionSection {
 
 impl AttentionSection {
     pub const ALLOWED_AUTONOMY: [&'static str; 3] = ["notify", "propose", "auto_act"];
-    pub const ALLOWED_EXECUTORS: [&'static str; 9] = [
+    pub const ALLOWED_EXECUTORS: [&'static str; 10] = [
         "none",
         "claude-code",
         "codex",
         "gemini-cli",
         "opencode",
+        "pi",
         "hermes",
         "antigravity",
         "webhook",
@@ -286,14 +288,14 @@ impl Default for InferenceSection {
 impl InferenceSection {
     pub const ALLOWED_PROVIDERS: [&'static str; 5] = [
         "cpu_builtin",
-        "switchyard",
+        "switchgear",
         "openai_compatible",
         "openai",
         "ollama",
     ];
 
     pub fn is_valid_provider(p: &str) -> bool {
-        Self::ALLOWED_PROVIDERS.contains(&p)
+        Self::ALLOWED_PROVIDERS.contains(&p) || p == "switchyard"
     }
 
     pub fn effective_api_base(&self) -> String {
@@ -302,7 +304,7 @@ impl InferenceSection {
             return trimmed.to_string();
         }
         match self.provider.as_str() {
-            "switchyard" => "http://127.0.0.1:8899/v1".into(),
+            "switchgear" | "switchyard" => "http://127.0.0.1:8899/v1".into(),
             "ollama" | "openai_compatible" => "http://127.0.0.1:11434/v1".into(),
             "openai" => "https://api.openai.com/v1".into(),
             _ => String::new(),
@@ -396,6 +398,77 @@ impl Default for AmbientSection {
                 "gemini-cli".into(),
             ],
             exclude_paths: vec!["**/secrets/**".into(), "**/.env*".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CuriositySection {
+    pub enabled: bool,
+    pub proactivity: f64,
+    pub max_pokes_per_day: u32,
+    pub max_hop_depth: u8,
+    pub score_cap: f64,
+    pub min_salience: f64,
+    pub max_edges_for_stub: usize,
+    pub idle_only: bool,
+    pub dream_in_sleep: bool,
+    pub autonomy: String,
+    pub base_temperament: String,
+    pub self_model_enabled: bool,
+    pub initial_research_trust: f64,
+}
+
+impl CuriositySection {
+    pub const ALLOWED_TEMPERAMENTS: [&'static str; 4] = [
+        "curious",
+        "craftsman",
+        "synthesizer",
+        "blank_slate",
+    ];
+
+    pub fn is_valid_temperament(t: &str) -> bool {
+        Self::ALLOWED_TEMPERAMENTS.contains(&t)
+    }
+
+    pub fn share_threshold(&self) -> Option<f64> {
+        if self.proactivity <= 0.0 {
+            None
+        } else {
+            Some((1.0 - self.proactivity).clamp(0.15, 1.0))
+        }
+    }
+
+    pub fn proactivity_band(&self) -> &'static str {
+        if self.proactivity <= 0.0 {
+            "silent"
+        } else if self.proactivity <= 0.35 {
+            "digest"
+        } else if self.proactivity <= 0.70 {
+            "selective"
+        } else {
+            "eager"
+        }
+    }
+}
+
+impl Default for CuriositySection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            proactivity: 0.45,
+            max_pokes_per_day: 2,
+            max_hop_depth: 2,
+            score_cap: 0.62,
+            min_salience: 0.45,
+            max_edges_for_stub: 1,
+            idle_only: true,
+            dream_in_sleep: true,
+            autonomy: "propose".into(),
+            base_temperament: "curious".into(),
+            self_model_enabled: true,
+            initial_research_trust: 0.65,
         }
     }
 }
@@ -587,6 +660,7 @@ impl Default for LociraConfig {
             inference: InferenceSection::default(),
             rsi: RsiSection::default(),
             ambient: AmbientSection::default(),
+            curiosity: CuriositySection::default(),
             faces: FacesSection::default(),
             value: ValueSection::default(),
         }
@@ -814,6 +888,58 @@ impl LociraConfig {
         m.insert(
             "ambient.min_salience".into(),
             serde_json::json!(self.ambient.min_salience),
+        );
+        m.insert(
+            "curiosity.enabled".into(),
+            serde_json::json!(self.curiosity.enabled),
+        );
+        m.insert(
+            "curiosity.proactivity".into(),
+            serde_json::json!(self.curiosity.proactivity),
+        );
+        m.insert(
+            "curiosity.max_pokes_per_day".into(),
+            serde_json::json!(self.curiosity.max_pokes_per_day),
+        );
+        m.insert(
+            "curiosity.max_hop_depth".into(),
+            serde_json::json!(self.curiosity.max_hop_depth),
+        );
+        m.insert(
+            "curiosity.score_cap".into(),
+            serde_json::json!(self.curiosity.score_cap),
+        );
+        m.insert(
+            "curiosity.min_salience".into(),
+            serde_json::json!(self.curiosity.min_salience),
+        );
+        m.insert(
+            "curiosity.max_edges_for_stub".into(),
+            serde_json::json!(self.curiosity.max_edges_for_stub),
+        );
+        m.insert(
+            "curiosity.idle_only".into(),
+            serde_json::json!(self.curiosity.idle_only),
+        );
+        m.insert(
+            "curiosity.dream_in_sleep".into(),
+            serde_json::json!(self.curiosity.dream_in_sleep),
+        );
+        m.insert(
+            "curiosity.autonomy".into(),
+            serde_json::json!(self.curiosity.autonomy),
+        );
+        m.insert(
+            "curiosity.base_temperament".into(),
+            serde_json::json!(self.curiosity.base_temperament),
+        );
+        m.insert(
+            "curiosity.self_model_enabled".into(),
+            serde_json::json!(self.curiosity.self_model_enabled),
+        );
+        m.insert(
+            "curiosity.initial_research_trust".into(),
+            serde_json::json!(self.curiosity.initial_research_trust),
         );
         m.insert(
             "interns.permanent".into(),
@@ -1126,6 +1252,77 @@ impl LociraConfig {
                         self.ambient.min_salience = n.clamp(0.1, 0.99);
                     }
                 }
+                "curiosity.enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.curiosity.enabled = b;
+                    }
+                }
+                "curiosity.proactivity" => {
+                    if let Some(n) = v.as_f64() {
+                        self.curiosity.proactivity = n.clamp(0.0, 1.0);
+                    }
+                }
+                "curiosity.max_pokes_per_day" => {
+                    if let Some(n) = v.as_u64() {
+                        self.curiosity.max_pokes_per_day = (n as u32).clamp(0, 50);
+                    }
+                }
+                "curiosity.max_hop_depth" => {
+                    if let Some(n) = v.as_u64() {
+                        self.curiosity.max_hop_depth = (n as u8).clamp(1, 5);
+                    }
+                }
+                "curiosity.score_cap" => {
+                    if let Some(n) = v.as_f64() {
+                        self.curiosity.score_cap = n.clamp(0.1, 1.0);
+                    }
+                }
+                "curiosity.min_salience" => {
+                    if let Some(n) = v.as_f64() {
+                        self.curiosity.min_salience = n.clamp(0.0, 1.0);
+                    }
+                }
+                "curiosity.max_edges_for_stub" => {
+                    if let Some(n) = v.as_u64() {
+                        self.curiosity.max_edges_for_stub = (n as usize).clamp(0, 10);
+                    }
+                }
+                "curiosity.idle_only" => {
+                    if let Some(b) = v.as_bool() {
+                        self.curiosity.idle_only = b;
+                    }
+                }
+                "curiosity.dream_in_sleep" => {
+                    if let Some(b) = v.as_bool() {
+                        self.curiosity.dream_in_sleep = b;
+                    }
+                }
+                "curiosity.autonomy" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if AttentionSection::is_valid_autonomy(&norm) {
+                            self.curiosity.autonomy = norm;
+                        }
+                    }
+                }
+                "curiosity.base_temperament" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if CuriositySection::is_valid_temperament(&norm) {
+                            self.curiosity.base_temperament = norm;
+                        }
+                    }
+                }
+                "curiosity.self_model_enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.curiosity.self_model_enabled = b;
+                    }
+                }
+                "curiosity.initial_research_trust" => {
+                    if let Some(n) = v.as_f64() {
+                        self.curiosity.initial_research_trust = n.clamp(0.1, 1.0);
+                    }
+                }
                 "interns.permanent" => {
                     if let Some(n) = v.as_f64() {
                         self.interns.weights.permanent = (n as f32).clamp(0.0, 3.0);
@@ -1164,5 +1361,42 @@ impl LociraConfig {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curiosity_config_slider_and_settings_roundtrip() {
+        let mut cfg = LociraConfig::default();
+        assert!(!cfg.curiosity.enabled);
+        assert_eq!(cfg.curiosity.proactivity_band(), "selective");
+        assert!((cfg.curiosity.share_threshold().unwrap() - 0.55).abs() < 1e-9);
+
+        let mut patch = HashMap::new();
+        patch.insert("curiosity.enabled".into(), serde_json::json!(true));
+        patch.insert("curiosity.proactivity".into(), serde_json::json!(0.0));
+        patch.insert("curiosity.max_pokes_per_day".into(), serde_json::json!(4));
+        patch.insert("curiosity.base_temperament".into(), serde_json::json!("synthesizer"));
+        patch.insert("curiosity.initial_research_trust".into(), serde_json::json!(0.65));
+        cfg.apply_settings_patch(&patch);
+
+        assert!(cfg.curiosity.enabled);
+        assert_eq!(cfg.curiosity.proactivity_band(), "silent");
+        assert!(cfg.curiosity.share_threshold().is_none());
+        assert_eq!(cfg.curiosity.max_pokes_per_day, 4);
+        assert_eq!(cfg.curiosity.base_temperament, "synthesizer");
+
+        patch.insert("curiosity.proactivity".into(), serde_json::json!(1.5));
+        cfg.apply_settings_patch(&patch);
+        assert_eq!(cfg.curiosity.proactivity, 1.0);
+        assert_eq!(cfg.curiosity.proactivity_band(), "eager");
+        assert!((cfg.curiosity.share_threshold().unwrap() - 0.15).abs() < 1e-9);
+
+        let map = cfg.to_settings_map();
+        assert_eq!(map["curiosity.enabled"], serde_json::json!(true));
+        assert_eq!(map["curiosity.base_temperament"], serde_json::json!("synthesizer"));
     }
 }

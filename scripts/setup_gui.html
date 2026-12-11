@@ -182,7 +182,7 @@
 
     <div class="tabs">
       <button type="button" class="tab-btn active" data-tab="tabAgents" data-tip="1. Agents & Hooks|Choose which AI coding agents use Locira memory per-project (--auto-init) and install SessionStart poke hooks.">1. Agents &amp; Hooks</button>
-      <button type="button" class="tab-btn" data-tab="tabModels" data-tip="2. Sleep & Learning Models|Pick your LLM provider (Switchyard, Ollama, OpenAI, Anthropic, Gemini, OpenRouter, or built-in CPU) and test live.">2. Sleep &amp; Learning Models</button>
+      <button type="button" class="tab-btn" data-tab="tabModels" data-tip="2. Sleep & Learning Models|Pick your LLM provider (Switchgear, Ollama, OpenAI, Anthropic, Gemini, OpenRouter, or built-in CPU) and test live.">2. Sleep &amp; Learning Models</button>
       <button type="button" class="tab-btn" data-tab="tabAttention" data-tip="3. Attention & Pokes|Configure Ferro-style urgency pokes, quiet hours, autonomy tier (notify/propose/auto_act), and which agent executes autonomous wakes.">3. Attention &amp; Autonomous Pokes</button>
       <button type="button" class="tab-btn" data-tab="tabServices" data-tip="4. Services & Health|Manage background autostart, launch 3D Living Brain UI or Learning Lab, import Ferro memories, and run locira doctor.">4. Services &amp; Health</button>
     </div>
@@ -221,7 +221,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">Sleep Consolidation &amp; Learning Model</h2>
-          <div class="sub">Configured globally in <code>~/.locira/config.toml</code>. Works offline with <code>cpu_default</code> or connects to Switchyard, Ollama, OpenAI, Anthropic, Gemini, or OpenRouter.</div>
+          <div class="sub">Configured globally in <code>~/.locira/config.toml</code>. Works offline with <code>cpu_default</code> or connects to Switchgear, Ollama, OpenAI, Anthropic, Gemini, or OpenRouter.</div>
         </div>
       </div>
 
@@ -229,7 +229,7 @@
         <div class="field">
           <label data-tip="Provider API|Select the model API format used during Sleep Consolidation and diagnostics.">Provider</label>
           <select id="mProvider">
-            <option value="switchyard">Switchyard (OpenAI-Compatible)</option>
+            <option value="switchgear">Switchgear (OpenAI-Compatible)</option>
             <option value="openai_compatible">Local / Ollama / vLLM / llama.cpp</option>
             <option value="openai">OpenAI</option>
             <option value="anthropic">Anthropic (Claude)</option>
@@ -239,7 +239,7 @@
           </select>
         </div>
         <div class="field">
-          <label data-tip="Model ID|Model name sent to the provider (e.g., qwen4 on Switchyard). Click Fetch to query available models.">Model Name</label>
+          <label data-tip="Model ID|Model name sent to the provider (e.g., qwen4 on Switchgear). Click Fetch to query available models.">Model Name</label>
           <div class="inline-row">
             <input id="mModel" type="text" list="mModelList" placeholder="qwen4" />
             <datalist id="mModelList"></datalist>
@@ -292,13 +292,14 @@
           </select>
         </div>
         <div class="field">
-          <label data-tip="Autonomous Executor|Which headless CLI or HTTP webhook Locira wakes up when autonomy is propose or auto_act. Passive MCP pokes still reach ALL 10 installed agents automatically.">Autonomous Executor Adapter</label>
+          <label data-tip="Autonomous Executor|Which headless CLI or HTTP webhook Locira wakes up when autonomy is propose or auto_act. Passive MCP pokes still reach ALL 11 installed agents automatically.">Autonomous Executor Adapter</label>
           <select id="aExecutor">
             <option value="none">none (MCP &amp; SessionStart Hooks only)</option>
             <option value="claude-code">Claude Code CLI (claude -p)</option>
             <option value="codex">Codex CLI (codex exec)</option>
             <option value="gemini-cli">Gemini CLI (gemini -p)</option>
             <option value="opencode">OpenCode CLI (opencode run)</option>
+            <option value="pi">Pi Coding Agent (pi -p)</option>
             <option value="hermes">Hermes Agent (hermes run)</option>
             <option value="antigravity">Antigravity (agy / local webhook)</option>
             <option value="webhook">HTTP Webhook (POST JSON)</option>
@@ -348,6 +349,39 @@
         </div>
       </div>
       <div id="attentionLog" class="log-box hidden"></div>
+
+      <div style="border-top:1px solid rgba(148,163,184,0.16);margin:18px 0 14px;padding-top:14px;">
+        <h3 style="margin:0 0 6px;font-size:15px;">Proactive Curiosity, Dreaming &amp; Emergent Self-Model</h3>
+        <div class="sub" style="margin-bottom:10px;">Opt-in idle learning: Locira dreams questions during Sleep, wakes up curious, and dispatches read-only research pokes to your agent.</div>
+        <div class="form-grid">
+          <div class="field">
+            <label>Proactivity Slider (<span id="cProactivityVal">0.45</span> · <span id="cProactivityBand">selective</span>)</label>
+            <input id="cProactivity" type="range" min="0" max="1" step="0.05" value="0.45" />
+          </div>
+          <div class="field">
+            <label>Max Curiosity Pokes / Day</label>
+            <input id="cMaxDay" type="number" min="0" max="50" value="2" />
+          </div>
+          <div class="field">
+            <label>Starting Temperament</label>
+            <select id="cTemperament">
+              <option value="curious">curious — First-principles explorer (Default)</option>
+              <option value="craftsman">craftsman — Practical systems &amp; verification</option>
+              <option value="synthesizer">synthesizer — Cross-domain combinations</option>
+              <option value="blank_slate">blank_slate — Pure blank slate</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:12px;">
+          <label class="check-row"><input type="checkbox" id="cEnabled" /><span>Enable Proactive Curiosity</span></label>
+          <label class="check-row"><input type="checkbox" id="cDreamInSleep" checked /><span>Dream Questions in Sleep</span></label>
+          <label class="check-row"><input type="checkbox" id="cSelfModel" checked /><span>Emergent Self-Model (Likes, Dislikes &amp; Mind-Changes)</span></label>
+        </div>
+        <div class="actions-bar">
+          <span id="cStatus" class="status-line">Ready</span>
+          <button type="button" id="btnSaveCuriosity" class="btn btn-primary">Save Curiosity Settings</button>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 4: SERVICES & HEALTH -->
@@ -419,7 +453,7 @@
       "use strict";
       var $ = function (id) { return document.getElementById(id); };
       var PRESETS = {
-        switchyard:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
+        switchgear:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
         openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" },
         openai:            { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
         anthropic:         { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest" },
@@ -542,6 +576,17 @@
         $("aCadence").value = at.cadence_hours != null ? at.cadence_hours : 20;
         $("aThreshold").value = at.threshold != null ? at.threshold : 0.35;
         $("aTickSecs").value = at.tick_secs != null ? at.tick_secs : 300;
+
+        var cur = st.curiosity || {};
+        $("cEnabled").checked = !!cur.enabled;
+        var cpv = cur.proactivity != null ? Number(cur.proactivity) : 0.45;
+        $("cProactivity").value = cpv;
+        $("cProactivityVal").textContent = cpv.toFixed(2);
+        $("cProactivityBand").textContent = cpv <= 0 ? "silent" : (cpv <= 0.35 ? "digest" : (cpv <= 0.70 ? "selective" : "eager"));
+        $("cMaxDay").value = cur.max_pokes_per_day != null ? cur.max_pokes_per_day : 2;
+        $("cTemperament").value = cur.base_temperament || "curious";
+        $("cDreamInSleep").checked = cur.dream_in_sleep !== false;
+        $("cSelfModel").checked = cur.self_model_enabled !== false;
 
         var auto = st.autostart || {};
         $("svcAutoBadge").className = "badge " + (auto.enabled ? "ok" : "warn");
@@ -726,6 +771,27 @@
             ? ("Dry-Run Preview Ready (" + res.preview.executor + " / " + res.preview.autonomy + ")")
             : ("Preview failed: " + res.error);
         }).catch(function (e) { $("aStatus").textContent = "Preview failed: " + e.message; });
+      };
+
+      $("cProactivity").oninput = function () {
+        var pv = Number($("cProactivity").value);
+        $("cProactivityVal").textContent = pv.toFixed(2);
+        $("cProactivityBand").textContent = pv <= 0 ? "silent" : (pv <= 0.35 ? "digest" : (pv <= 0.70 ? "selective" : "eager"));
+      };
+
+      $("btnSaveCuriosity").onclick = function () {
+        apiPost("/api/curiosity/save", {
+          enabled: $("cEnabled").checked,
+          proactivity: Number($("cProactivity").value),
+          max_pokes_per_day: Number($("cMaxDay").value),
+          base_temperament: $("cTemperament").value,
+          dream_in_sleep: $("cDreamInSleep").checked,
+          self_model_enabled: $("cSelfModel").checked
+        }).then(function (res) {
+          applyStatus(res.status);
+          $("cStatus").textContent = "Saved Curiosity & Self-Model settings ✓";
+          setHdr("Curiosity settings saved ✓", "ok");
+        }).catch(function (e) { $("cStatus").textContent = "Save failed: " + e.message; });
       };
 
       function runService(path, payload, label) {

@@ -4,7 +4,7 @@ Locira Interactive Web Setup & Install GUI Backend.
 
 Serves scripts/setup_gui.html and provides local APIs for:
   1. Selecting & installing Locira MCP + SessionStart hooks across 10 AI agents
-  2. Configuring Sleep & Learning Models (Switchyard, Ollama/vLLM, OpenAI, Anthropic, Gemini, OpenRouter, CPU)
+  2. Configuring Sleep & Learning Models (Switchgear, Ollama/vLLM, OpenAI, Anthropic, Gemini, OpenRouter, CPU)
   3. Configuring Ferro-inspired Attention Layer ("Pokes") & Autonomous Executor adapters + Dry-Run Test
   4. Managing Always-On Autostart, 3D Brain UI, Learning Lab, Ferro Import, and Health Doctor
 """
@@ -35,10 +35,52 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent
 SETUP_HTML = SCRIPT_DIR / "setup_gui.html"
 TESTS_DIR = REPO_DIR / "tests"
-if str(TESTS_DIR) not in sys.path:
+if TESTS_DIR.is_dir() and str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-import eval_small_model_learning as eval_mod  # noqa: E402
+try:
+    import eval_small_model_learning as eval_mod  # type: ignore  # noqa: E402
+except ImportError:
+    class _FallbackEvalMod:
+        PROVIDER_DEFAULTS = {
+            "switchgear": "http://127.0.0.1:8899/v1",
+            "openai_compatible": "http://127.0.0.1:11434/v1",
+            "openai": "https://api.openai.com/v1",
+            "anthropic": "https://api.anthropic.com",
+            "gemini": "https://generativelanguage.googleapis.com",
+            "openrouter": "https://openrouter.ai/api/v1",
+        }
+
+        @staticmethod
+        def fetch_provider_models(provider: str, api_base: str = "", api_key: str = "") -> dict[str, Any]:
+            base = (api_base or _FallbackEvalMod.PROVIDER_DEFAULTS.get(provider, "")).strip().rstrip("/")
+            if not base:
+                return {"ok": False, "models": [], "error": "No API base configured"}
+            url = f"{base}/models" if (base.endswith("/v1") or base.endswith("/v1beta")) else f"{base}/v1/models"
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                models = [m.get("id", "") for m in (data.get("data") or []) if m.get("id")]
+                return {"ok": True, "models": models, "source": "live"}
+            except Exception as exc:
+                return {"ok": False, "models": [], "error": str(exc)}
+
+        @staticmethod
+        def call_live_model(provider: str, api_base: str, model: str, api_key: str, sys_p: str, usr_p: str) -> str:
+            base = (api_base or _FallbackEvalMod.PROVIDER_DEFAULTS.get(provider, "")).strip().rstrip("/")
+            url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            payload = {"model": model, "max_tokens": 120, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}]}
+            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return str(data["choices"][0]["message"].get("content") or "")
+
+    eval_mod = _FallbackEvalMod()
 
 
 def _load_install_agents_module() -> Any:
@@ -275,6 +317,7 @@ def build_status(home: Path, locira_home: Path, bin_path: str) -> dict[str, Any]
     sleep = cfg.get("sleep", {}) if isinstance(cfg.get("sleep"), dict) else {}
     att = cfg.get("attention", {}) if isinstance(cfg.get("attention"), dict) else {}
     qh = att.get("quiet_hours", {}) if isinstance(att.get("quiet_hours"), dict) else {}
+    cur = cfg.get("curiosity", {}) if isinstance(cfg.get("curiosity"), dict) else {}
 
     s_prov = sleep.get("provider", "cpu_default")
     s_model = sleep.get("model", "cpu_default")
@@ -310,6 +353,14 @@ def build_status(home: Path, locira_home: Path, bin_path: str) -> dict[str, Any]
             "desktop_notify": att.get("desktop_notify", True),
             "quiet_start": qh.get("start_hour", 22),
             "quiet_end": qh.get("end_hour", 8),
+        },
+        "curiosity": {
+            "enabled": cur.get("enabled", False),
+            "proactivity": cur.get("proactivity", 0.45),
+            "max_pokes_per_day": cur.get("max_pokes_per_day", 2),
+            "base_temperament": cur.get("base_temperament", "curious"),
+            "self_model_enabled": cur.get("self_model_enabled", True),
+            "dream_in_sleep": cur.get("dream_in_sleep", True),
         },
         "autostart": check_autostart_enabled(home),
         "ui_runtime": read_ui_runtime(locira_home),
@@ -414,7 +465,7 @@ def create_setup_server(
                 self.send_json(200, {"ok": True, "results": results, "status": build_status(home, locira_home, bin_path)})
 
             elif path == "/api/models/fetch":
-                prov = str(body.get("provider", "switchyard"))
+                prov = str(body.get("provider", "switchgear"))
                 if prov == "cpu_default":
                     self.send_json(200, {"ok": True, "models": ["cpu_default"], "source": "local_cpu"})
                     return
@@ -522,6 +573,36 @@ def create_setup_server(
                         "attention.max_attempts": att["max_attempts"],
                         "attention.desktop_notify": att["desktop_notify"],
                         "attention.quiet_hours": att["quiet_hours"],
+                    },
+                )
+                self.send_json(200, {"ok": True, "status": build_status(home, locira_home, bin_path)})
+
+            elif path == "/api/curiosity/save":
+                cfg = load_config_toml(locira_home)
+                cur = cfg.setdefault("curiosity", {})
+                if not isinstance(cur, dict):
+                    cur = {}
+                    cfg["curiosity"] = cur
+                cur["enabled"] = bool(body.get("enabled", False))
+                cur["proactivity"] = max(0.0, min(1.0, float(body.get("proactivity", 0.45) if body.get("proactivity") is not None else 0.45)))
+                cur["max_pokes_per_day"] = max(0, min(50, int(body.get("max_pokes_per_day", 2) if body.get("max_pokes_per_day") is not None else 2)))
+                temp = str(body.get("base_temperament", "curious")).strip().lower()
+                if temp not in ("curious", "craftsman", "synthesizer", "blank_slate"):
+                    temp = "curious"
+                cur["base_temperament"] = temp
+                cur["self_model_enabled"] = bool(body.get("self_model_enabled", True))
+                cur["dream_in_sleep"] = bool(body.get("dream_in_sleep", True))
+                save_config_toml(locira_home, cfg)
+
+                forward_settings_to_ui(
+                    locira_home,
+                    {
+                        "curiosity.enabled": cur["enabled"],
+                        "curiosity.proactivity": cur["proactivity"],
+                        "curiosity.max_pokes_per_day": cur["max_pokes_per_day"],
+                        "curiosity.base_temperament": cur["base_temperament"],
+                        "curiosity.self_model_enabled": cur["self_model_enabled"],
+                        "curiosity.dream_in_sleep": cur["dream_in_sleep"],
                     },
                 )
                 self.send_json(200, {"ok": True, "status": build_status(home, locira_home, bin_path)})

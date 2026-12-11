@@ -34,6 +34,15 @@
     return x - Math.floor(x);
   }
 
+  function isProvisionalResearchItem(it) {
+    return !!(
+      it &&
+      it.origin === "self_researched" &&
+      Number(it.trust_score || 0) < 0.85 &&
+      it.lesson_stage !== "graduated"
+    );
+  }
+
   /* Compute non-crowded anatomical coordinates distributed cleanly inside each brain lobe. */
   function computeRegionPositions(items, brainScale) {
     var out = new Array(items.length);
@@ -62,9 +71,11 @@
         var u = Math.cos(theta) * radXZ;
         var w = Math.sin(theta) * radXZ;
         var v = goldenY * 0.88 + (hash01(it.id * 5 + 2) * 2 - 1) * 0.12;
-        var rScale = rk === "neocortex"
-          ? (0.70 + 0.22 * hash01(it.id * 11 + 5))
-          : (0.28 + 0.66 * Math.cbrt((k + 0.5) / Math.max(1, total) * 0.65 + hash01(it.id * 7 + 3) * 0.35));
+        var rScale = isProvisionalResearchItem(it)
+          ? (1.10 + 0.14 * hash01(it.id * 11 + 5))
+          : (rk === "neocortex"
+            ? (0.70 + 0.22 * hash01(it.id * 11 + 5))
+            : (0.28 + 0.66 * Math.cbrt((k + 0.5) / Math.max(1, total) * 0.65 + hash01(it.id * 7 + 3) * 0.35)));
 
         var side = idx % 2 === 0 ? 1 : -1;
         var x = reg.center[0] + u * reg.radii[0] * rScale;
@@ -150,7 +161,9 @@
         var gy = 1 - ((k + 0.5) / Math.max(1, total)) * 2;
         var radXZ = Math.sqrt(Math.max(0, 1 - gy * gy));
         var theta = k * phi + hash01(it.id * 7 + 3) * 0.35;
-        var shell = 0.42 + 0.58 * Math.cbrt((k + 0.5) / Math.max(1, total));
+        var shell = isProvisionalResearchItem(it)
+          ? (1.26 + 0.16 * hash01(it.id * 13 + 7))
+          : (0.42 + 0.58 * Math.cbrt((k + 0.5) / Math.max(1, total)));
         out[idx] = new THREE.Vector3(
           cPos.x + Math.cos(theta) * radXZ * clusterR * shell,
           cPos.y + gy * clusterR * 0.78 * shell,
@@ -1232,7 +1245,17 @@
         return tubeNet;
       }
 
+      var prevPosById = {};
+      var prevProvById = {};
+
       function rebuildGeometry(data) {
+        for (var pi = 0; pi < nodes.length; pi++) {
+          var pn = nodes[pi];
+          if (pn && pn.item) {
+            prevPosById[pn.item.id] = pn.pos.clone();
+            prevProvById[pn.item.id] = !!pn.isProvisionalResearch;
+          }
+        }
         clearBeams();
         clearTeamConduits();
         layoutTransitioning = false;
@@ -1312,16 +1335,26 @@
           euler.set(hash01(it.id * 31) * 6.28, hash01(it.id * 37) * 6.28, hash01(it.id * 41) * 6.28);
           var quat = new THREE.Quaternion().setFromEuler(euler);
 
+          var isProvisional = isProvisionalResearchItem(it);
+          if (isProvisional) {
+            baseCol = baseCol.clone().multiplyScalar(0.58).lerp(provisionalHaloColor, 0.28);
+            radius *= 0.86;
+          }
+          var targetPos0 = (layoutMode === "semantic" ? sp : bp);
+          var startPos = (prevPosById[it.id] && prevProvById[it.id] && !isProvisional)
+            ? prevPosById[it.id].clone()
+            : targetPos0.clone();
           var node = {
             idx: i,
             item: it,
             brainPos: bp,
             semPos: sp,
-            pos: (layoutMode === "semantic" ? sp : bp).clone(),
+            pos: startPos,
             quat: quat,
             baseColor: baseCol,
             radius: radius,
             visible: true,
+            isProvisionalResearch: isProvisional,
             scoreBreakdown: null,
           };
           nodes.push(node);
@@ -1362,6 +1395,8 @@
 
       var dummyTick = new THREE.Object3D();
       var tmpColor = new THREE.Color();
+      var provisionalHaloColor = new THREE.Color("#38bdf8");
+      var provisionalVioletColor = new THREE.Color("#a855f7");
 
       function renderLoop() {
         var dt = clock.getDelta();
@@ -1456,6 +1491,11 @@
               }
             } else if (searchFocusActive && isLit) {
               fireScale = 0.35;
+            } else if (n.isProvisionalResearch && n.visible && wantFrozen < 0.5) {
+              var pulseWave = 0.22 + 0.22 * Math.sin(elapsed * 2.6 + i * 0.7);
+              fireScale = pulseWave * 0.45;
+              dirtyHalo = true;
+              dirtyMatrix = true;
             }
 
             if (Math.abs(instAttrFire.getX(i) - fireScale) > 0.01) {
@@ -1472,14 +1512,22 @@
               instMesh.setMatrixAt(i, dummyTick.matrix);
 
               if (haloMesh) {
-                var hsc = (!n.visible || wantFrozen > 0.5) ? 0.0001 : sc * (0.95 + boost * 1.1);
+                var provHaloBoost = (n.isProvisionalResearch && !fire) ? (0.45 + fireScale * 2.6) : 0.0;
+                var hsc = (!n.visible || wantFrozen > 0.5) ? 0.0001 : sc * (0.95 + boost * 1.1 + provHaloBoost);
                 dummyTick.scale.setScalar(hsc);
                 dummyTick.updateMatrix();
                 haloMesh.setMatrixAt(i, dummyTick.matrix);
               }
             }
             if (dirtyHalo && haloMesh) {
-              tmpColor.copy(n.baseColor).lerp(fire ? fire.color : n.baseColor, Math.max(boost, fireScale));
+              if (fire) {
+                tmpColor.copy(n.baseColor).lerp(fire.color, Math.max(boost, fireScale));
+              } else if (n.isProvisionalResearch) {
+                var breath = 0.5 + 0.5 * Math.sin(elapsed * 1.8 + i * 0.9);
+                tmpColor.copy(provisionalHaloColor).lerp(provisionalVioletColor, breath * 0.65);
+              } else {
+                tmpColor.copy(n.baseColor);
+              }
               haloMesh.setColorAt(i, tmpColor);
             }
           }
@@ -1685,6 +1733,15 @@
           (ids || []).forEach(function (id) {
             lightNodeNowOrLater(id, colorHex || "#38bdf8", 0.0, scoresMap);
           });
+        },
+
+        lockInNode: function (id, accepted) {
+          if (accepted) {
+            lightNodeNowOrLater(id, "#facc15", 0.0);
+            lightNodeNowOrLater(id, "#ffffff", 0.25);
+          } else {
+            lightNodeNowOrLater(id, "#f43f5e", 0.0);
+          }
         },
 
         fireEdges: function (edgePairs, colorHex) {

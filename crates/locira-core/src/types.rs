@@ -107,6 +107,7 @@ pub enum Origin {
     AgentInferred,
     MediaIngest,
     Consolidation,
+    SelfResearched,
 }
 
 impl Origin {
@@ -116,6 +117,7 @@ impl Origin {
             Self::AgentInferred => "agent_inferred",
             Self::MediaIngest => "media_ingest",
             Self::Consolidation => "consolidation",
+            Self::SelfResearched => "self_researched",
         }
     }
 
@@ -125,6 +127,7 @@ impl Origin {
             "agent_inferred" => Some(Self::AgentInferred),
             "media_ingest" => Some(Self::MediaIngest),
             "consolidation" => Some(Self::Consolidation),
+            "self_researched" => Some(Self::SelfResearched),
             _ => None,
         }
     }
@@ -877,10 +880,72 @@ pub struct ResearchBrief {
     pub attention_pokes: Vec<AttentionItem>,
     #[serde(default)]
     pub sim_context: Vec<SimProblemRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub self_context: Vec<SelfTrait>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SelfTrait {
+    pub id: i64,
+    pub predicate: String,
+    pub object_val: String,
+    pub valence: f64,
+    pub confidence: f64,
+    pub rationale: String,
+    pub evidence_count: u32,
+    pub valid_from: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SelfProfile {
+    pub base_temperament: String,
+    pub temperament: Vec<SelfTrait>,
+    pub likes: Vec<SelfTrait>,
+    pub dislikes: Vec<SelfTrait>,
+    pub curious_about: Vec<SelfTrait>,
+    pub mind_changes: Vec<SelfTrait>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveryItem {
+    pub id: i64,
+    pub uid: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic_path: Option<String>,
+    pub brain_region: BrainRegion,
+    pub trust_score: f64,
+    pub discovery_score: f64,
+    pub shared: bool,
+    #[serde(default)]
+    pub sources: Vec<serde_json::Value>,
+    pub curiosity_depth: u8,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuriosityStatus {
+    pub enabled: bool,
+    pub proactivity: f64,
+    pub band: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_threshold: Option<f64>,
+    pub pokes_last_24h: u32,
+    pub max_pokes_per_day: u32,
+    pub open_curiosity_pokes: usize,
+    pub queued_seeds: usize,
+    pub discoveries_count: usize,
+    pub base_temperament: String,
+    pub self_model_enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -893,6 +958,8 @@ pub enum AttentionKind {
     UnresolvedSim,
     ProbationaryLesson,
     StaleAnchor,
+    CuriosityGap,
+    DiscoveryShare,
 }
 
 impl AttentionKind {
@@ -905,6 +972,8 @@ impl AttentionKind {
             Self::UnresolvedSim => "unresolved_sim",
             Self::ProbationaryLesson => "probationary_lesson",
             Self::StaleAnchor => "stale_anchor",
+            Self::CuriosityGap => "curiosity_gap",
+            Self::DiscoveryShare => "discovery_share",
         }
     }
 
@@ -916,6 +985,8 @@ impl AttentionKind {
             "unresolved_sim" => Self::UnresolvedSim,
             "probationary_lesson" => Self::ProbationaryLesson,
             "stale_anchor" => Self::StaleAnchor,
+            "curiosity_gap" => Self::CuriosityGap,
+            "discovery_share" => Self::DiscoveryShare,
             _ => Self::Reminder,
         }
     }
@@ -1294,6 +1365,23 @@ pub enum TelemetryEvent {
         new_item_id: i64,
         key: String,
     },
+    CuriositySpark {
+        poke_id: i64,
+        source_item_id: Option<i64>,
+        title: String,
+        depth: u8,
+    },
+    DiscoveryReady {
+        item_id: i64,
+        title: String,
+        discovery_score: f64,
+        shared: bool,
+    },
+    SelfTasteUpdated {
+        predicate: String,
+        object_val: String,
+        valence: f64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1427,6 +1515,10 @@ pub struct SleepReport {
     pub llm_lessons_extracted: usize,
     #[serde(default)]
     pub llm_facts_extracted: usize,
+    #[serde(default)]
+    pub llm_curiosity_seeds: usize,
+    #[serde(default)]
+    pub llm_self_reflections: usize,
     #[serde(default)]
     pub sleep_provider: String,
     #[serde(default)]

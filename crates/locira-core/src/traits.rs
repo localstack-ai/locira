@@ -1,6 +1,7 @@
 use crate::types::{
     CandidateHit, EvidenceRequest, GraphHit, HydratedItem, MasteryTransition, ProjectEntry,
-    QuantizedVec384, QuantizedVec512, Sensitivity, StoreKind, StoreTarget, TelemetryEvent,
+    QuantizedVec384, QuantizedVec512, SelfTrait, Sensitivity, StoreKind, StoreTarget,
+    TelemetryEvent,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -82,6 +83,10 @@ pub trait StorageBackend: Send + Sync {
     async fn register_cross_project_store(&self, project: &ProjectEntry) -> Result<Option<u16>>;
 
     async fn bump_access_counts(&self, keys: &[(StoreTarget, i64)]) -> Result<()>;
+
+    async fn query_self_traits(&self, _query: &str, _limit: usize) -> Result<Vec<SelfTrait>> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]

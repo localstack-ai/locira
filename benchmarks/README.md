@@ -21,3 +21,9 @@ python3 benchmarks/run_benchmarks.py --mode live \
 2. **LongMemEval-Micro (Bi-Temporal):** Knowledge supersession (`auth_v1` $\rightarrow$ `auth_v2`) verifying current recall suppresses outdated facts while `--as-of` recovers historical ground truth.
 3. **4-Pillar Small-Model Learning v2:** Zero-surface-word paraphrase retrieval, 120-distractor haystack isolation, Amygdala quarantine, and Sleep consolidation populating `proposed_weights`.
 4. **Bounded CRSI 5-Gate Proof:** Proves rejection of `P8`-style zero-fix candidates and held-out forgetting (`>1%`), deterministic `verification_check` contracts, `< 5 ms` CPU weight tuning, and instant rollback.
+
+## Preserved Data Artifacts (2026-12-11 Curiosity + Multi-Harness Verification)
+- **Live Proactive Curiosity, Sleep Dreaming & Emergent Self-Model (`Inkling-2-Mini-IQ4R` & `Qwen4-35B-A3B-Unbound`):** `PROACTIVE_CURIOSITY_RESULTS.md` / `proactive_curiosity_scorecard.json` (run via `benchmarks/proactive_curiosity_benchmark.py`)
+- **Live Hard Benchmark (`Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R`):** `LIVE_HARD_CURIOSITY_RESULTS.md` / `live_hard_curiosity_scorecard.json`
+- **Live v4 Benchmark (`Qwen4-35B-A3B-Unbound`):** `LIVE_V4_CURIOSITY_RESULTS.md` / `live_v4_curiosity_scorecard.json`
+- **Fresh 11-Harness Container Install & Discovery Verification (Hermes `v1.0.2`, OpenCode `1.19.6`, Pi `0.73.1`, Codex `0.177.1`, Claude Code `2.1.341`, Gemini CLI `0.73.0`, + 5 IDE/Desktop configs):** `HARNESS_INSTALL_RESULTS.md` / `harness_install_scorecard.json`

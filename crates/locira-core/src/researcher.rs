@@ -5,7 +5,7 @@ use crate::traits::{InferenceProvider, NoopTelemetry, StorageBackend, TelemetryS
 use crate::types::{
     BriefMediaRef, BriefMemory, BriefPlaybook, BriefTiming, CandidateHit, CompressionLevel,
     Freshness, GraphHit, HydratedItem, InternId, InternTrace, ItemKind, LessonStage, ProjectEntry,
-    RecallDepth, RecallRequest, ResearchBrief, ScoreBreakdown, StoreKind, StoreTarget,
+    RecallDepth, RecallRequest, ResearchBrief, ScoreBreakdown, SelfTrait, StoreKind, StoreTarget,
     TelemetryEvent, TokenBudgetReport,
 };
 use anyhow::Result;
@@ -796,6 +796,30 @@ impl LeadResearcher {
             let _ = self.storage.bump_access_counts(&bump_keys).await;
         }
 
+        let self_context = if self.config.curiosity.self_model_enabled && !req.small_model_safe {
+            let raw_traits = self
+                .storage
+                .query_self_traits(&req.query, 5)
+                .await
+                .unwrap_or_default();
+            let mut packed_traits: Vec<SelfTrait> = Vec::new();
+            let mut self_tokens = 0usize;
+            for tr in raw_traits {
+                let cost = estimate_tokens(&tr.predicate)
+                    + estimate_tokens(&tr.object_val)
+                    + estimate_tokens(&tr.rationale)
+                    + 6;
+                if !packed_traits.is_empty() && self_tokens + cost > 120 {
+                    break;
+                }
+                self_tokens += cost;
+                packed_traits.push(tr);
+            }
+            packed_traits
+        } else {
+            Vec::new()
+        };
+
         let pack_ms = pack_start.elapsed().as_secs_f64() * 1000.0;
         let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -840,6 +864,7 @@ impl LeadResearcher {
             intern_trace,
             attention_pokes: Vec::new(),
             sim_context: Vec::new(),
+            self_context,
             active_profile: None,
             as_of: req.as_of,
         })

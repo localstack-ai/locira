@@ -11,7 +11,7 @@ Tests closed-loop learning without changing model weights:
 Modes:
   --mode mock-weak  Deterministic weak-model simulator (instant, zero network)
   --mode mock-http  Isolated in-process 127.0.0.1:0 OpenAI HTTP server test
-  --mode live       Real model API (Switchyard, Ollama/vLLM, OpenAI, Anthropic, Gemini, OpenRouter)
+  --mode live       Real model API (Switchgear, Ollama/vLLM, OpenAI, Anthropic, Gemini, OpenRouter)
 
 UI & Reports:
   --serve           Start interactive HTML Lab web UI (default http://127.0.0.1:8788)
@@ -46,7 +46,7 @@ DEFAULT_SUITE = str(TESTS_DIR / "small_model_learning_suite.json")
 FRONTEND_HTML = TESTS_DIR / "eval_frontend.html"
 
 PROVIDER_DEFAULTS = {
-    "switchyard": "http://127.0.0.1:8899/v1",
+    "switchgear": "http://127.0.0.1:8899/v1",
     "openai_compatible": "http://127.0.0.1:11434/v1",
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
@@ -55,7 +55,7 @@ PROVIDER_DEFAULTS = {
 }
 
 CURATED_MODELS = {
-    "switchyard": ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "gpt-oss-20b"],
+    "switchgear": ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "gpt-oss-20b"],
     "openai_compatible": ["qwen4", "qwen2.5:3b", "llama3.2:3b"],
     "openai": ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano"],
     "anthropic": ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514"],
@@ -502,7 +502,7 @@ def run_evaluation(
             on_progress(pct, msg)
 
     mode = cfg.get("mode", "mock-weak")
-    provider = cfg.get("provider", "switchyard")
+    provider = cfg.get("provider", "switchgear")
     model = cfg.get("model", "qwen4")
     api_base = cfg.get("api_base") or PROVIDER_DEFAULTS.get(provider, "http://127.0.0.1:8899/v1")
     api_key = cfg.get("api_key", "")
@@ -950,9 +950,9 @@ def render_standalone_html(report: dict[str, Any] | None) -> str:
 def _safe_cfg_snapshot(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "mode": cfg.get("mode", "mock-http"),
-        "provider": cfg.get("provider", "switchyard"),
+        "provider": cfg.get("provider", "switchgear"),
         "model": cfg.get("model", "qwen4"),
-        "api_base": cfg.get("api_base", PROVIDER_DEFAULTS.get("switchyard", "http://127.0.0.1:8899/v1")),
+        "api_base": cfg.get("api_base", PROVIDER_DEFAULTS.get("switchgear", "http://127.0.0.1:8899/v1")),
         "trials": max(3, int(cfg.get("trials", 4) or 4)),
         "ui_url": cfg.get("ui_url") or "",
     }
@@ -1126,7 +1126,7 @@ def create_eval_server(
                     self.send_json(409, {"started": False, "error": "A test run is already in progress."})
             elif path == "/api/models":
                 res = fetch_provider_models(
-                    body.get("provider", "switchyard"),
+                    body.get("provider", "switchgear"),
                     body.get("api_base", ""),
                     body.get("api_key", ""),
                 )
@@ -1215,8 +1215,8 @@ def print_scorecard(report: dict[str, Any]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Locira 4-Pillar Small-Model Learning Evaluation + HTML Dashboard")
     parser.add_argument("--mode", choices=["mock-weak", "mock-http", "live"], default="mock-weak")
-    parser.add_argument("--provider", choices=list(PROVIDER_DEFAULTS.keys()), default="switchyard")
-    parser.add_argument("--api-base", default=None, help="Override provider base URL (default Switchyard http://127.0.0.1:8899/v1)")
+    parser.add_argument("--provider", choices=list(PROVIDER_DEFAULTS.keys()), default="switchgear")
+    parser.add_argument("--api-base", default=None, help="Override provider base URL (default Switchgear http://127.0.0.1:8899/v1)")
     parser.add_argument("--model", default="qwen4", help="Model ID for live mode (default qwen4)")
     parser.add_argument("--api-key", default="", help="Optional API key or env:VAR_NAME")
     parser.add_argument("--bin", default=DEFAULT_BIN, help="Path to locira binary")

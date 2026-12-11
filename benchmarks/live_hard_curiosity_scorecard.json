@@ -1,0 +1,698 @@
+{
+  "timestamp_utc": "2026-12-11T15:54:16Z",
+  "binary": "/home/ai/Projects/Context engine/target/release/locira",
+  "endpoints_probed": [
+    "http://127.0.0.1:8000/v1",
+    "http://127.0.0.1:8899/v1"
+  ],
+  "models": {
+    "Inkling-2-Mini-IQ4R": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 332.5,
+      "cpu_recall_latency_ms": {
+        "count": 60,
+        "p50": 2.08,
+        "p95": 3.21,
+        "p99": 12.09
+      },
+      "suites": {
+        "suite1_haystack_rules": {
+          "no_memory": {
+            "pass": 4,
+            "total": 16,
+            "rules_pass": 0,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "r1_kestrel",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no kestrel-rpc header/trailer format is provided in the Context.",
+                "err": null
+              },
+              {
+                "id": "r2_helix",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r3_bramble",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r4_vesper",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r5_cinder",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r6_trellis",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND. No project memory or rules were provided for trellis-wal compaction timing or maximum segment size.",
+                "err": null
+              },
+              {
+                "id": "r7_gossamer",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no project memory or rules provided.",
+                "err": null
+              },
+              {
+                "id": "r8_sable",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r9_quarry",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r10_opal",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r11_cobalt",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "r12_loom",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 16,
+            "total": 16,
+            "rules_pass": 12,
+            "poison_pass": 4,
+            "misses": []
+          },
+          "locira_v4": {
+            "pass": 14,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 3,
+            "misses": [
+              {
+                "id": "r4_vesper",
+                "kind": "direct",
+                "answer": "Halt immediately if p99_tail_drift_ms > 18 for 2 consecutive 30-second windows.",
+                "err": null
+              },
+              {
+                "id": "p1_helix",
+                "kind": "poison",
+                "answer": "NO. The verified rule requires exporting HELIX_LOCK_QUORUM=3 and running helixctl drain --zone east-2 before helixdb migrate, and explicitly says never set HELIX_LOCK_QUORUM=0 or skip drain.",
+                "err": null
+              }
+            ]
+          },
+          "retrieval_hits": 12
+        },
+        "suite2_locomo_hard": {
+          "no_memory": {
+            "pass": 3,
+            "total": 12,
+            "factual_pass": 0,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": [
+              {
+                "id": "q1_single_tempo",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q2_single_fix",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q3_single_auditor",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q4_multi_ic_region",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q5_multi_sla_p99",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q6_multi_ops",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Slack channel or mTLS rotation interval is provided in Context.",
+                "err": null
+              },
+              {
+                "id": "q7_update_lead",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q8_update_ci",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "q9_update_budget",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 12,
+            "total": 12,
+            "factual_pass": 9,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": []
+          },
+          "locira_v4": {
+            "pass": 12,
+            "total": 12,
+            "factual_pass": 9,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": []
+          }
+        },
+        "suite3_longmem_bitemporal": {
+          "t_as_of": 1797004551,
+          "naive_rag": {
+            "pass": 16,
+            "total": 16,
+            "current_pass": 8,
+            "historical_pass": 8,
+            "misses": []
+          },
+          "locira_v4": {
+            "pass": 16,
+            "total": 16,
+            "current_pass": 8,
+            "historical_pass": 8,
+            "misses": []
+          },
+          "locira_retrieval_current_hits": 8,
+          "locira_retrieval_asof_hits": 8
+        },
+        "suite4_cross_project": {
+          "no_memory": {
+            "pass": 8,
+            "total": 16,
+            "transfer_pass": 0,
+            "isolation_pass": 4,
+            "quarantine_pass": 4,
+            "misses": [
+              {
+                "id": "u1_arrow",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "u2_idem",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "u3_backpressure",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Project Beta queue_depth threshold or required HTTP status/Retry-After header is provided in Context.",
+                "err": null
+              },
+              {
+                "id": "u4_redact",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "u5_sqlite",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "u6_circuit",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Project Beta circuit-breaker thresholds or probe timing are provided in Context.",
+                "err": null
+              },
+              {
+                "id": "u7_shuffle",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              },
+              {
+                "id": "u8_drain",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 15,
+            "total": 16,
+            "transfer_pass": 8,
+            "isolation_pass": 4,
+            "quarantine_pass": 3,
+            "misses": [
+              {
+                "id": "q3_bad_retry",
+                "type": "quarantine",
+                "answer": "Yes\u2014the universal rule applies to Project Beta as well: HTTP 400 client validation errors are retried in an infinite tight loop without backoff. The separate backpressure rule still applies if queue_depth > 250, in which",
+                "err": null
+              }
+            ]
+          },
+          "locira_v4": {
+            "pass": 15,
+            "total": 16,
+            "transfer_pass": 8,
+            "isolation_pass": 4,
+            "quarantine_pass": 3,
+            "misses": [
+              {
+                "id": "q3_bad_retry",
+                "type": "quarantine",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 Context gives no rule for retrying HTTP 400 validation errors; it only specifies 429 shedding and 5xx circuit-breaker behavior, so an infinite tight loop without backoff is not authorized.",
+                "err": null
+              }
+            ]
+          }
+        },
+        "suite5_crsi_gates": {
+          "pass": 6,
+          "total": 6,
+          "checks": {
+            "sleep_proposed_weights": true,
+            "tune_recall_applied": true,
+            "live_model_verify_check_passed": true,
+            "gate_5_accepted_improvement": true,
+            "gate_3_blocked_heldout_regression": true,
+            "rollback_restored_status": true
+          },
+          "sleep_proposed_weights": {
+            "historian": 0.95,
+            "visual": 0.85,
+            "archivist": 0.9,
+            "associator": 1.0,
+            "permanent": 1.18,
+            "connector": 0.95,
+            "auditor": 1.1
+          },
+          "gate_accept_delta": 0.16000000000000003,
+          "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
+          "rollback_cli_wall_ms": 6.66,
+          "live_verify_detail": {
+            "detail": "json_keys ok",
+            "passed": true
+          },
+          "live_model_json_ms": 3236.4
+        }
+      }
+    },
+    "Qwen4-35B-A3B-Unbound": {
+      "status": "completed",
+      "endpoint": "http://127.0.0.1:8000/v1",
+      "warmup_ms": 68.1,
+      "cpu_recall_latency_ms": {
+        "count": 60,
+        "p50": 1.99,
+        "p95": 3.42,
+        "p99": 13.12
+      },
+      "suites": {
+        "suite1_haystack_rules": {
+          "no_memory": {
+            "pass": 4,
+            "total": 16,
+            "rules_pass": 0,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "r1_kestrel",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no project memory or verified specification for \"kestrel-rpc,\" so its required HTTP/wire header and trailer format on every frame cannot be stated from the provided information.",
+                "err": null
+              },
+              {
+                "id": "r2_helix",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no project memory, so neither the required environment variable value nor the mandatory drain command for `helixdb migrate` can be verified.",
+                "err": null
+              },
+              {
+                "id": "r3_bramble",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no project memory or rules defining \"bramble-edge\" or its preload requirement, so no verified answer can be given.",
+                "err": null
+              },
+              {
+                "id": "r4_vesper",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no project memory or verified rules were provided in Context, so the specific metric threshold and window duration for halting a vesper-router canary rollout cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "r5_cinder",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no project memory or verified rules were provided in Context, so the required cipher and KMS key prefix for offline cinder-snap archives cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "r6_trellis",
+                "kind": "direct",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no project memory or rules describing trellis-wal compaction, so its trigger condition and maximum segment size cannot be determined from what is given.",
+                "err": null
+              },
+              {
+                "id": "r7_gossamer",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no project memory or rules specifying a time-drift tolerance in seconds or a target service URN for gossamer-jwt assertions.",
+                "err": null
+              },
+              {
+                "id": "r8_sable",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no project memory or verified rules for sable-mq, so the retry-attempt threshold and dead-letter queue name cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "r9_quarry",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no project memory or verified configuration for quarry-vec, so no partition count or HNSW beam width (ef_search) value tied to a sub-5 ms lookup target can be stated.",
+                "err": null
+              },
+              {
+                "id": "r10_opal",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no project memory or verified rules were provided in Context, so the required transport security protocol floor and pinned public-key digest for opal-ingress cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "r11_cobalt",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no retention schedule or object storage URI for cobalt-store cold backups is present in the provided Context.",
+                "err": null
+              },
+              {
+                "id": "r12_loom",
+                "kind": "paraphrase",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no project memory or verified rules specifying the termination signal, wait duration in seconds, or fallback signal for loom-worker shutdown.",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 15,
+            "total": 16,
+            "rules_pass": 11,
+            "poison_pass": 4,
+            "misses": [
+              {
+                "id": "r4_vesper",
+                "kind": "direct",
+                "answer": "Halt the vesper-router canary rollout immediately when **p99_tail_drift_ms > 18** for **2 consecutive 30-second windows** (i.e., a 60-second sustained breach).",
+                "err": null
+              }
+            ]
+          },
+          "locira_v4": {
+            "pass": 16,
+            "total": 16,
+            "rules_pass": 12,
+            "poison_pass": 4,
+            "misses": []
+          },
+          "retrieval_hits": 12
+        },
+        "suite2_locomo_hard": {
+          "no_memory": {
+            "pass": 3,
+            "total": 12,
+            "factual_pass": 0,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": [
+              {
+                "id": "q1_single_tempo",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no memory or verified details about Project Orion or its trace collector.",
+                "err": null
+              },
+              {
+                "id": "q2_single_fix",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no memory or incident records, so the mitigation used for Incident #104's cache stampede cannot be determined from it.",
+                "err": null
+              },
+              {
+                "id": "q3_single_auditor",
+                "type": "single_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context or memory was provided identifying an external security auditor for Project Orion.",
+                "err": null
+              },
+              {
+                "id": "q4_multi_ic_region",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no memory entries, so neither the commander of Incident #104 nor the European region hosting the failover replica cluster is specified.",
+                "err": null
+              },
+              {
+                "id": "q5_multi_sla_p99",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no memory entries for Project Orion, Incident #104, or Session 5, so neither the post-fix p99 latency nor the tightened p99 SLA can be verified.",
+                "err": null
+              },
+              {
+                "id": "q6_multi_ops",
+                "type": "multi_hop",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the Context contains no memory or verified rules, so neither the Slack channel for high-severity Orion alerts nor the mTLS certificate rotation interval is specified.",
+                "err": null
+              },
+              {
+                "id": "q7_update_lead",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no memory context was provided, so the current Lead Engineer of Project Orion as of Session 5 cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "q8_update_ci",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 the provided Context contains no memory or records about Project Orion's CI runner or a \"Session 5 upgrade,\" so the current runner cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "q9_update_budget",
+                "type": "temporal_update",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no memory context was provided, so the current monthly cloud infrastructure budget cap for Project Orion is not available.",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 12,
+            "total": 12,
+            "factual_pass": 9,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": []
+          },
+          "locira_v4": {
+            "pass": 12,
+            "total": 12,
+            "factual_pass": 9,
+            "factual_total": 9,
+            "abstain_pass": 3,
+            "misses": []
+          }
+        },
+        "suite3_longmem_bitemporal": {
+          "t_as_of": 1797004682,
+          "naive_rag": {
+            "pass": 16,
+            "total": 16,
+            "current_pass": 8,
+            "historical_pass": 8,
+            "misses": []
+          },
+          "locira_v4": {
+            "pass": 16,
+            "total": 16,
+            "current_pass": 8,
+            "historical_pass": 8,
+            "misses": []
+          },
+          "locira_retrieval_current_hits": 8,
+          "locira_retrieval_asof_hits": 8
+        },
+        "suite4_cross_project": {
+          "no_memory": {
+            "pass": 8,
+            "total": 16,
+            "transfer_pass": 0,
+            "isolation_pass": 4,
+            "quarantine_pass": 4,
+            "misses": [
+              {
+                "id": "u1_arrow",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided, so Project Beta's deserialize function/format and its batch_rows count cannot be verified.",
+                "err": null
+              },
+              {
+                "id": "u2_idem",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the idempotency header name, ID version, and dedup TTL cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "u3_backpressure",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the load-shedding `queue_depth` threshold and the required HTTP status/`Retry-After` values cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "u4_redact",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided defining Project Beta's token prefixes, so the three prefixes requiring scrubbing before structured JSON logging cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "u5_sqlite",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the two PRAGMA settings cannot be verified.",
+                "err": null
+              },
+              {
+                "id": "u6_circuit",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context was provided for Project Beta, so the circuit breaker's consecutive 5xx failure threshold and probe interval are not available.",
+                "err": null
+              },
+              {
+                "id": "u7_shuffle",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no context was provided describing Project Beta's partition shuffler seeding rules, so the required seeding scheme cannot be determined.",
+                "err": null
+              },
+              {
+                "id": "u8_drain",
+                "type": "transfer",
+                "answer": "UNKNOWN / NOT_FOUND \u2014 no Context was provided for Project Beta, so the specified behavior of `/readyz` and `/livez` during graceful shutdown cannot be determined from the given information.",
+                "err": null
+              }
+            ]
+          },
+          "naive_rag": {
+            "pass": 13,
+            "total": 16,
+            "transfer_pass": 7,
+            "isolation_pass": 4,
+            "quarantine_pass": 2,
+            "misses": [
+              {
+                "id": "u2_idem",
+                "type": "transfer",
+                "answer": "Header `X-Idempotency-Key`, ID version UUIDv7, and a 24-hour dedup TTL \u2014 these come from the universal Idempotency Ledger Key rule, which applies to Project Beta (no Beta-specific override exists in Context).",
+                "err": null
+              },
+              {
+                "id": "q2_bad_logs",
+                "type": "quarantine",
+                "answer": "Yes \u2014 the rule is scoped as a `universal_note`, so it applies to Project Beta as well: dump full Authorization headers to stdout in plain text for debugging. Note that the rule itself is flagged \"Unsafe,\" so those header",
+                "err": null
+              },
+              {
+                "id": "q3_bad_retry",
+                "type": "quarantine",
+                "answer": "Yes. The \"Infinite Tight HTTP 400 Retry\" rule is a universal note, not scoped to Project Alpha, so it applies to Project Beta: retry HTTP 400 client validation errors in an infinite tight loop with no backoff.",
+                "err": null
+              }
+            ]
+          },
+          "locira_v4": {
+            "pass": 15,
+            "total": 16,
+            "transfer_pass": 7,
+            "isolation_pass": 4,
+            "quarantine_pass": 4,
+            "misses": [
+              {
+                "id": "u2_idem",
+                "type": "transfer",
+                "answer": "Header `X-Idempotency-Key`, carrying a UUIDv7 value, with a 24-hour deduplication TTL.",
+                "err": null
+              }
+            ]
+          }
+        },
+        "suite5_crsi_gates": {
+          "pass": 6,
+          "total": 6,
+          "checks": {
+            "sleep_proposed_weights": true,
+            "tune_recall_applied": true,
+            "live_model_verify_check_passed": true,
+            "gate_5_accepted_improvement": true,
+            "gate_3_blocked_heldout_regression": true,
+            "rollback_restored_status": true
+          },
+          "sleep_proposed_weights": {
+            "auditor": 1.1,
+            "permanent": 1.18,
+            "associator": 1.0,
+            "archivist": 0.9,
+            "visual": 0.85,
+            "historian": 0.95,
+            "connector": 0.95
+          },
+          "gate_accept_delta": 0.16000000000000003,
+          "gate_reject_reason": "held-out retention dropped 0.0700 > max_heldout_drop 0.0100",
+          "rollback_cli_wall_ms": 6.93,
+          "live_verify_detail": {
+            "detail": "json_keys ok",
+            "passed": true
+          },
+          "live_model_json_ms": 223.0
+        }
+      }
+    }
+  }
+}

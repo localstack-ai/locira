@@ -231,7 +231,7 @@
     <section id="controlsSection" class="glass controls-panel">
       <div class="controls-grid">
         <div class="field">
-          <label data-tip="Evaluation Mode|mock-weak = instant deterministic simulator; mock-http = local ephemeral OpenAI HTTP server test; live = connects to your real model API (Switchyard, OpenAI, Anthropic, Gemini, etc.).">Mode</label>
+          <label data-tip="Evaluation Mode|mock-weak = instant deterministic simulator; mock-http = local ephemeral OpenAI HTTP server test; live = connects to your real model API (Switchgear, OpenAI, Anthropic, Gemini, etc.).">Mode</label>
           <select id="cfgMode">
             <option value="mock-http">Mock HTTP Server (Full Pipeline Test)</option>
             <option value="mock-weak">Mock Weak Simulator (Instant)</option>
@@ -241,7 +241,7 @@
         <div class="field live-only">
           <label data-tip="Model API Provider|Selects the API wire format and default endpoint URL for live model evaluation.">Provider API</label>
           <select id="cfgProvider">
-            <option value="switchyard">Switchyard (OpenAI-Compatible)</option>
+            <option value="switchgear">Switchgear (OpenAI-Compatible)</option>
             <option value="openai_compatible">Local / Ollama / vLLM / llama.cpp</option>
             <option value="openai">OpenAI</option>
             <option value="anthropic">Anthropic (Claude)</option>
@@ -250,7 +250,7 @@
           </select>
         </div>
         <div class="field live-only">
-          <label data-tip="Model Name|Model ID sent in API requests (e.g., qwen4 on Switchyard). Click Fetch to query available models.">Model Name</label>
+          <label data-tip="Model Name|Model ID sent in API requests (e.g., qwen4 on Switchgear). Click Fetch to query available models.">Model Name</label>
           <div class="field-inline">
             <input id="cfgModel" type="text" list="modelChoices" value="qwen4" placeholder="qwen4" />
             <datalist id="modelChoices"></datalist>
@@ -258,11 +258,11 @@
           </div>
         </div>
         <div class="field live-only">
-          <label data-tip="API Base URL|Base endpoint for your model API (e.g., http://127.0.0.1:8899/v1 for Switchyard).">API Base URL</label>
+          <label data-tip="API Base URL|Base endpoint for your model API (e.g., http://127.0.0.1:8899/v1 for Switchgear).">API Base URL</label>
           <input id="cfgApiBase" type="text" value="http://127.0.0.1:8899/v1" />
         </div>
         <div class="field live-only">
-          <label data-tip="API Key|Optional for Switchyard/local servers; required for OpenAI/Anthropic/Gemini. Supports env:VAR_NAME.">API Key (optional / env:VAR)</label>
+          <label data-tip="API Key|Optional for Switchgear/local servers; required for OpenAI/Anthropic/Gemini. Supports env:VAR_NAME.">API Key (optional / env:VAR)</label>
           <input id="cfgApiKey" type="password" placeholder="Optional or env:OPENAI_API_KEY" autocomplete="off" />
         </div>
         <div class="field">
@@ -390,7 +390,7 @@
       "use strict";
       var $ = function (id) { return document.getElementById(id); };
       var PRESETS = {
-        switchyard:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
+        switchgear:        { base: "http://127.0.0.1:8899/v1", model: "qwen4" },
         openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" },
         openai:            { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
         anthropic:         { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest" },
@@ -642,7 +642,7 @@
       syncModeFields();
 
       $("cfgProvider").onchange = function () {
-        var p = PRESETS[$("cfgProvider").value] || PRESETS.switchyard;
+        var p = PRESETS[$("cfgProvider").value] || PRESETS.switchgear;
         $("cfgApiBase").value = p.base;
         $("cfgModel").value = p.model;
       };

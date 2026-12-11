@@ -213,6 +213,50 @@ enum Commands {
         #[arg(default_value = "HEAD")]
         base_ref: String,
     },
+    /// Manage opt-in Proactive Curiosity, proactivity slider, research seeds, and discoveries
+    Curiosity {
+        #[command(subcommand)]
+        action: CuriosityCmd,
+    },
+    /// Inspect and curate Locira's emergent self-model (temperament, likes, dislikes, mind-changes)
+    #[command(name = "self")]
+    SelfModel {
+        #[command(subcommand)]
+        action: SelfCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CuriosityCmd {
+    Status,
+    Enable,
+    Disable,
+    Proactivity {
+        value: f64,
+    },
+    Seed {
+        question: String,
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        depth: u8,
+        #[arg(long)]
+        permanent: bool,
+    },
+    Scan,
+    Discoveries {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        unshared: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SelfCmd {
+    Show,
+    Prune { id: i64 },
+    Temperament { preset: String },
 }
 
 #[derive(Subcommand)]
@@ -1769,6 +1813,181 @@ async fn main() -> Result<()> {
                 println!("- **Updated / superseded:** {}", updated.len());
                 for u in updated.iter().take(10) {
                     println!("  - `{}` — {}", u["kind"].as_str().unwrap_or("fact"), u["title"].as_str().unwrap_or(""));
+                }
+            }
+        }
+        Commands::Curiosity { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                CuriosityCmd::Status => {
+                    let st = store.curiosity_status()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&st)?);
+                    } else {
+                        println!(
+                            "Curiosity: {} | proactivity={:.2} ({}) | pokes_24h={}/{} | open={} | seeds={} | discoveries={} | temperament={} (self_model={})",
+                            if st.enabled { "ENABLED" } else { "disabled" },
+                            st.proactivity,
+                            st.band,
+                            st.pokes_last_24h,
+                            st.max_pokes_per_day,
+                            st.open_curiosity_pokes,
+                            st.queued_seeds,
+                            st.discoveries_count,
+                            st.base_temperament,
+                            st.self_model_enabled,
+                        );
+                    }
+                }
+                CuriosityCmd::Enable => {
+                    let mut patch = std::collections::HashMap::new();
+                    patch.insert("curiosity.enabled".into(), json!(true));
+                    let map = store.patch_settings(&patch)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&map)?);
+                    } else {
+                        println!("Proactive Curiosity enabled.");
+                    }
+                }
+                CuriosityCmd::Disable => {
+                    let mut patch = std::collections::HashMap::new();
+                    patch.insert("curiosity.enabled".into(), json!(false));
+                    let map = store.patch_settings(&patch)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&map)?);
+                    } else {
+                        println!("Proactive Curiosity disabled.");
+                    }
+                }
+                CuriosityCmd::Proactivity { value } => {
+                    let clamped = value.clamp(0.0, 1.0);
+                    let mut patch = std::collections::HashMap::new();
+                    patch.insert("curiosity.proactivity".into(), json!(clamped));
+                    let _ = store.patch_settings(&patch)?;
+                    let st = store.curiosity_status()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&st)?);
+                    } else {
+                        println!("Proactivity set to {:.2} (band: {}).", st.proactivity, st.band);
+                    }
+                }
+                CuriosityCmd::Seed {
+                    question,
+                    topic,
+                    depth,
+                    permanent,
+                } => {
+                    let (target, id, uid) = store.add_curiosity_seed(
+                        &question,
+                        topic.as_deref(),
+                        depth,
+                        None,
+                        permanent,
+                    )?;
+                    let scanned = if store.config.read().curiosity.enabled {
+                        store.scan_curiosity_gaps().unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    if cli.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "id": id, "uid": uid, "store": target.as_str(), "scanned": scanned
+                            }))?
+                        );
+                    } else {
+                        println!("Seeded curiosity question #{id} ({}) [scanned={scanned}].", target.as_str());
+                    }
+                }
+                CuriosityCmd::Scan => {
+                    let added = store.scan_curiosity_gaps()?;
+                    let pokes: Vec<_> = store
+                        .list_attention_pokes(Some("open"), 50)?
+                        .into_iter()
+                        .filter(|p| p.kind == locira_core::types::AttentionKind::CuriosityGap)
+                        .collect();
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "added": added, "open_curiosity_pokes": pokes }))?);
+                    } else {
+                        println!("Curiosity scan: added={added}, open={}", pokes.len());
+                        for p in pokes {
+                            println!("  #{} [score={:.2}] {}", p.id, p.score, p.title);
+                        }
+                    }
+                }
+                CuriosityCmd::Discoveries { limit, unshared } => {
+                    let items = store.list_discoveries(limit, unshared, None)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&items)?);
+                    } else if items.is_empty() {
+                        println!("No self-researched discoveries yet.");
+                    } else {
+                        for d in items {
+                            println!(
+                                "#{} [score={:.2} | trust={:.2} | {}] {}",
+                                d.id,
+                                d.discovery_score,
+                                d.trust_score,
+                                if d.shared { "shared" } else { "quiet" },
+                                d.title
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Commands::SelfModel { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                SelfCmd::Show => {
+                    let prof = store.get_self_profile()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&prof)?);
+                    } else {
+                        println!("Base Temperament: {}", prof.base_temperament);
+                        for (label, list) in [
+                            ("Temperament", &prof.temperament),
+                            ("Likes", &prof.likes),
+                            ("Dislikes", &prof.dislikes),
+                            ("Curious About", &prof.curious_about),
+                            ("Mind Changes", &prof.mind_changes),
+                        ] {
+                            if !list.is_empty() {
+                                println!("  {label}:");
+                                for t in list {
+                                    println!("    #{} [{:.2}] {} — {}", t.id, t.valence, t.object_val, t.rationale);
+                                }
+                            }
+                        }
+                    }
+                }
+                SelfCmd::Prune { id } => {
+                    let ok = store.prune_self_trait(id)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "pruned": ok, "id": id }))?);
+                    } else if ok {
+                        println!("Pruned self trait #{id}.");
+                    } else {
+                        println!("Self trait #{id} not found or already pruned.");
+                    }
+                }
+                SelfCmd::Temperament { preset } => {
+                    let norm = preset.trim().to_ascii_lowercase();
+                    if !locira_core::config::CuriositySection::is_valid_temperament(&norm) {
+                        anyhow::bail!("Invalid temperament '{preset}'. Allowed: curious, craftsman, synthesizer, blank_slate");
+                    }
+                    let mut patch = std::collections::HashMap::new();
+                    patch.insert("curiosity.base_temperament".into(), json!(norm));
+                    let _ = store.patch_settings(&patch)?;
+                    let seeded = store.ensure_self_temperament()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "base_temperament": norm, "seeded": seeded }))?);
+                    } else {
+                        println!("Base temperament set to '{norm}' (seeded={seeded}).");
+                    }
                 }
             }
         }

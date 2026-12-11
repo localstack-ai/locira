@@ -6,7 +6,7 @@
 
   var SETTINGS_KEY = "locira-brain-settings";
   var SLEEP_PRESETS = {
-    switchyard: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
+    switchgear: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
     openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen4", models: ["qwen4", "qwen2.5:7b", "llama3.2:3b"] },
     openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", models: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano"] },
     anthropic: { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest", models: ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"] },
@@ -276,6 +276,26 @@
       if ($("firingStatus")) {
         $("firingStatus").textContent = "Attention Poke: " + (ev.title || "").slice(0, 42);
       }
+    } else if (ev.type === "curiosity_spark") {
+      if (state.data && Array.isArray(state.data.items) && state.brain.fireNodes) {
+        var neoIds = state.data.items
+          .filter(function (it) { return it.brain_region === "neocortex" || it.id === ev.source_item_id; })
+          .slice(0, 8)
+          .map(function (it) { return it.id; });
+        if (neoIds.length) state.brain.fireNodes(neoIds, "#38bdf8");
+      }
+      if ($("firingStatus")) {
+        $("firingStatus").textContent = "Curiosity Spark: " + (ev.title || "").slice(0, 40);
+      }
+    } else if (ev.type === "discovery_ready") {
+      if ($("firingStatus")) {
+        $("firingStatus").textContent = "Discovery: " + (ev.title || "").slice(0, 42);
+      }
+      loadBrain(state.filters.priv);
+    } else if (ev.type === "self_taste_updated") {
+      if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "self") {
+        renderOpsDrawer();
+      }
     } else if (ev.type === "consolidation_migrate" || ev.type === "memory_created" || ev.type === "memory_quarantined") {
       loadBrain(state.filters.priv);
     }
@@ -332,11 +352,24 @@
       if (s["mastery.min_trust"] != null) $("setMinTrust").value = s["mastery.min_trust"];
       if (s["mastery.quarantine_threshold"] != null) $("setQuarThresh").value = s["mastery.quarantine_threshold"];
       if (s["recall.default_token_budget"] != null) $("setTokenBudget").value = s["recall.default_token_budget"];
+      if ($("setCuriosityEnabled") && s["curiosity.enabled"] != null) $("setCuriosityEnabled").checked = !!s["curiosity.enabled"];
+      if ($("setCuriosityProactivity") && s["curiosity.proactivity"] != null) {
+        var pv = Number(s["curiosity.proactivity"]);
+        $("setCuriosityProactivity").value = pv;
+        if ($("valCuriosityProactivity")) $("valCuriosityProactivity").textContent = pv.toFixed(2);
+        if ($("valCuriosityBand")) {
+          $("valCuriosityBand").textContent = pv <= 0 ? "silent" : (pv <= 0.35 ? "digest" : (pv <= 0.70 ? "selective" : "eager"));
+        }
+      }
+      if ($("setCuriosityMaxDay") && s["curiosity.max_pokes_per_day"] != null) $("setCuriosityMaxDay").value = s["curiosity.max_pokes_per_day"];
+      if ($("setCuriosityTemperament") && s["curiosity.base_temperament"] != null) $("setCuriosityTemperament").value = s["curiosity.base_temperament"];
+      if ($("setSelfModelEnabled") && s["curiosity.self_model_enabled"] != null) $("setSelfModelEnabled").checked = !!s["curiosity.self_model_enabled"];
 
       var prov = s["sleep.provider"] || "cpu_default";
+      if (prov === "switchyard") prov = "switchgear";
       if ($("setSleepProvider")) $("setSleepProvider").value = prov;
       updateSleepProviderVisibility(prov);
-      var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchyard;
+      var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchgear;
       setSleepDatalist(preset.models);
       if ($("setSleepModel") && s["sleep.model"] != null) $("setSleepModel").value = s["sleep.model"];
       if ($("setSleepApiBase")) $("setSleepApiBase").value = s["sleep.api_base"] != null ? s["sleep.api_base"] : preset.base;
@@ -348,7 +381,7 @@
             ? ("Key saved \u2713 (" + s["sleep.api_key_hint"] + ")")
             : "Key saved \u2713";
         } else {
-          $("sleepKeyHint").textContent = (prov === "switchyard" || prov === "openai_compatible")
+          $("sleepKeyHint").textContent = (prov === "switchgear" || prov === "openai_compatible")
             ? "Optional for local endpoints (or set env:VAR)."
             : "Required for cloud APIs (enter key or env:OPENAI_API_KEY / etc).";
         }
@@ -592,6 +625,29 @@
       $(pair[0]).onchange = function (e) { var p = {}; p[pair[1]] = Number(e.target.value); patchStore(p); };
     });
 
+    if ($("setCuriosityEnabled")) {
+      $("setCuriosityEnabled").onchange = function (e) { patchStore({ "curiosity.enabled": !!e.target.checked }); };
+    }
+    if ($("setCuriosityProactivity")) {
+      $("setCuriosityProactivity").oninput = function (e) {
+        var pv = Number(e.target.value);
+        if ($("valCuriosityProactivity")) $("valCuriosityProactivity").textContent = pv.toFixed(2);
+        if ($("valCuriosityBand")) {
+          $("valCuriosityBand").textContent = pv <= 0 ? "silent" : (pv <= 0.35 ? "digest" : (pv <= 0.70 ? "selective" : "eager"));
+        }
+      };
+      $("setCuriosityProactivity").onchange = function (e) { patchStore({ "curiosity.proactivity": Number(e.target.value) }); };
+    }
+    if ($("setCuriosityMaxDay")) {
+      $("setCuriosityMaxDay").onchange = function (e) { patchStore({ "curiosity.max_pokes_per_day": Number(e.target.value) }); };
+    }
+    if ($("setCuriosityTemperament")) {
+      $("setCuriosityTemperament").onchange = function (e) { patchStore({ "curiosity.base_temperament": e.target.value }); };
+    }
+    if ($("setSelfModelEnabled")) {
+      $("setSelfModelEnabled").onchange = function (e) { patchStore({ "curiosity.self_model_enabled": !!e.target.checked }); };
+    }
+
     function buildSleepPatch() {
       var prov = $("setSleepProvider") ? $("setSleepProvider").value : "cpu_default";
       var modelVal = $("setSleepModel") ? $("setSleepModel").value.trim() : "";
@@ -622,7 +678,7 @@
     if ($("setSleepProvider")) {
       $("setSleepProvider").onchange = function (e) {
         var prov = e.target.value;
-        var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchyard;
+        var preset = SLEEP_PRESETS[prov] || SLEEP_PRESETS.switchgear;
         updateSleepProviderVisibility(prov);
         setSleepDatalist(preset.models);
 
@@ -777,7 +833,13 @@
 
     function setOpsTabActive(tab) {
       state.opsTab = tab;
-      [["tabOpsPokes", "pokes"], ["tabOpsSim", "sim"], ["tabOpsRsi", "rsi"]].forEach(function (pair) {
+      [
+        ["tabOpsPokes", "pokes"],
+        ["tabOpsDiscoveries", "discoveries"],
+        ["tabOpsSelf", "self"],
+        ["tabOpsSim", "sim"],
+        ["tabOpsRsi", "rsi"],
+      ].forEach(function (pair) {
         var el = $(pair[0]);
         if (el) el.classList.toggle("btn-accent", pair[1] === tab);
       });
@@ -829,6 +891,119 @@
             card.appendChild(acts);
             body.appendChild(card);
           });
+        });
+      } else if (state.opsTab === "discoveries") {
+        Promise.all([FG.api.curiosityStatus(base), FG.api.listDiscoveries(base)]).then(function (parts) {
+          var cst = parts[0] || {};
+          var discs = (parts[1] && parts[1].discoveries) || [];
+          if (st) {
+            st.textContent = (cst.enabled ? "Curiosity ON" : "Curiosity OFF") +
+              " · band=" + (cst.band || "selective") +
+              " · " + (cst.pokes_last_24h || 0) + "/" + (cst.max_pokes_per_day || 2) + " pokes/24h · " +
+              discs.length + " discovery(ies)";
+          }
+          body.innerHTML = "";
+          var seedBar = mkEl("div", "ops-card");
+          seedBar.appendChild(mkEl("div", "ops-card-title", "Seed Curiosity Question"));
+          var row = document.createElement("div");
+          row.style.cssText = "display:flex;gap:6px;margin-top:6px;";
+          var inp = document.createElement("input");
+          inp.type = "text";
+          inp.placeholder = "e.g. Why do miso and brown butter pair so well?";
+          inp.style.cssText = "flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.7);color:#e2e8f0;font-size:12px;";
+          var bSeed = mkEl("button", "btn btn-sm btn-accent", "Seed");
+          bSeed.onclick = function () {
+            var q = inp.value.trim();
+            if (!q) return;
+            FG.api.seedCuriosity(base, q).then(function () {
+              inp.value = "";
+              renderOpsDrawer();
+            });
+          };
+          row.appendChild(inp); row.appendChild(bSeed);
+          seedBar.appendChild(row);
+          body.appendChild(seedBar);
+
+          if (!discs.length) {
+            body.appendChild(mkEl("div", "ops-card-meta", "No self-researched discoveries yet. Enable Proactive Curiosity or seed a question above."));
+            return;
+          }
+          discs.forEach(function (d) {
+            var card = mkEl("div", "ops-card");
+            card.appendChild(mkEl("div", "ops-card-title", "#" + d.id + " · " + d.title));
+            card.appendChild(mkEl("div", "ops-card-meta",
+              "score=" + Number(d.discovery_score || 0).toFixed(2) +
+              " · trust=" + Number(d.trust_score || 0).toFixed(2) +
+              (d.shared ? " · shared" : " · quiet") +
+              (d.topic_path ? (" · " + d.topic_path) : "")));
+            card.appendChild(mkEl("div", "", d.content));
+            var acts = mkEl("div", "ops-card-actions");
+            var bLove = mkEl("button", "btn btn-sm btn-accent", "Loved");
+            bLove.onclick = function () {
+              FG.api.discoveryFeedback(base, d.id, "loved").then(function () {
+                loadBrain(state.filters.priv).then(function () {
+                  if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, true);
+                  if ($("firingStatus")) $("firingStatus").textContent = "Discovery locked into constellation ✓";
+                });
+                renderOpsDrawer();
+              });
+            };
+            var bFlop = mkEl("button", "btn btn-sm", "Flopped");
+            bFlop.onclick = function () {
+              FG.api.discoveryFeedback(base, d.id, "flopped").then(function () {
+                loadBrain(state.filters.priv).then(function () {
+                  if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, false);
+                  if ($("firingStatus")) $("firingStatus").textContent = "Discovery quarantined to Amygdala";
+                });
+                renderOpsDrawer();
+              });
+            };
+            acts.appendChild(bLove); acts.appendChild(bFlop);
+            card.appendChild(acts);
+            body.appendChild(card);
+          });
+        });
+      } else if (state.opsTab === "self") {
+        FG.api.getSelfProfile(base).then(function (prof) {
+          if (!prof) { if (st) st.textContent = "Unable to load self profile."; return; }
+          if (st) {
+            st.textContent = "Temperament: " + (prof.base_temperament || "curious") +
+              " · " + (prof.likes || []).length + " likes · " +
+              (prof.dislikes || []).length + " dislikes · " +
+              (prof.mind_changes || []).length + " mind-changes";
+          }
+          body.innerHTML = "";
+          function renderGroup(title, list, badge) {
+            if (!list || !list.length) return;
+            var hdr = mkEl("div", "ops-card-meta", title);
+            hdr.style.margin = "8px 0 4px";
+            body.appendChild(hdr);
+            list.forEach(function (tr) {
+              var card = mkEl("div", "ops-card");
+              card.appendChild(mkEl("div", "ops-card-title", "[" + (badge || tr.predicate) + "] " + tr.object_val));
+              card.appendChild(mkEl("div", "ops-card-meta",
+                "valence=" + Number(tr.valence || 0).toFixed(2) +
+                " · conf=" + Number(tr.confidence || 0).toFixed(2) +
+                " · evidence=" + (tr.evidence_count || 1)));
+              if (tr.rationale) card.appendChild(mkEl("div", "", tr.rationale));
+              var acts = mkEl("div", "ops-card-actions");
+              var bPrune = mkEl("button", "btn btn-sm", "✕ Prune");
+              bPrune.onclick = function () {
+                FG.api.pruneSelfTrait(base, tr.id).then(renderOpsDrawer);
+              };
+              acts.appendChild(bPrune);
+              card.appendChild(acts);
+              body.appendChild(card);
+            });
+          }
+          renderGroup("STARTING TEMPERAMENT", prof.temperament, "temperament");
+          renderGroup("EARNED LIKES", prof.likes, "likes");
+          renderGroup("EARNED DISLIKES (AMYGDALA)", prof.dislikes, "dislikes");
+          renderGroup("CURRENTLY CURIOUS ABOUT", prof.curious_about, "curious");
+          renderGroup("CHANGED MY MIND (SUPERSEDED)", prof.mind_changes, "evolved");
+          if (!(prof.temperament || []).length && !(prof.likes || []).length && !(prof.dislikes || []).length && !(prof.curious_about || []).length) {
+            body.appendChild(mkEl("div", "ops-card-meta", "Self-model is currently blank. Enable Emergent Self-Model in Tuner or record discovery feedback."));
+          }
         });
       } else if (state.opsTab === "sim") {
         FG.api.listSim(base).then(function (res) {
@@ -899,6 +1074,8 @@
     }
     if ($("btnCloseOps")) $("btnCloseOps").onclick = function () { $("opsDrawer").classList.add("hidden"); };
     if ($("tabOpsPokes")) $("tabOpsPokes").onclick = function () { setOpsTabActive("pokes"); };
+    if ($("tabOpsDiscoveries")) $("tabOpsDiscoveries").onclick = function () { setOpsTabActive("discoveries"); };
+    if ($("tabOpsSelf")) $("tabOpsSelf").onclick = function () { setOpsTabActive("self"); };
     if ($("tabOpsSim")) $("tabOpsSim").onclick = function () { setOpsTabActive("sim"); };
     if ($("tabOpsRsi")) $("tabOpsRsi").onclick = function () { setOpsTabActive("rsi"); };
     if ($("chkDemoMode")) {

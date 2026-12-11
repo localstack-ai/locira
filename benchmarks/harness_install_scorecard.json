@@ -1,0 +1,309 @@
+{
+  "container_os": "ubuntu:26.04",
+  "locira_doctor": {
+    "attention": {
+      "default_autonomy": "notify",
+      "due_pokes_count": 0,
+      "enabled": true,
+      "executor": "none"
+    },
+    "config_path": "/home/tester/.locira/config.toml",
+    "inference": {
+      "embed_model": "BAAI/bge-small-en-v1.5",
+      "models_ready": 0,
+      "provider": "cpu_builtin"
+    },
+    "locira_home": "/home/tester/.locira",
+    "ok": true,
+    "project_root": null,
+    "rsi": {
+      "enabled": true,
+      "recent_runs": 0
+    },
+    "sim": {
+      "open_problems_count": 0
+    },
+    "sleep": {
+      "api_base": "http://127.0.0.1:8899/v1",
+      "api_key_set": false,
+      "model": "cpu_default",
+      "provider": "cpu_default"
+    },
+    "stats": {
+      "by_region": {
+        "pfc": 3
+      },
+      "by_tier": {
+        "hot": 3
+      },
+      "chunks": 3,
+      "items": 3,
+      "links": 2,
+      "topics": 1
+    },
+    "ui_runtime": null,
+    "version": "0.1.0"
+  },
+  "cli_installs": {
+    "opencode": {
+      "installed": true,
+      "package": "opencode-ai",
+      "bin_path": "/home/tester/.local/bin/opencode",
+      "version": "1.19.6",
+      "error": ""
+    },
+    "pi": {
+      "installed": true,
+      "package": "@mariozechner/pi-coding-agent",
+      "bin_path": "/home/tester/.local/bin/pi",
+      "version": "0.73.1",
+      "error": ""
+    },
+    "codex": {
+      "installed": true,
+      "package": "@openai/codex",
+      "bin_path": "/home/tester/.local/bin/codex",
+      "version": "codex-cli 0.177.1",
+      "error": ""
+    },
+    "claude-code": {
+      "installed": true,
+      "package": "@anthropic-ai/claude-code",
+      "bin_path": "/home/tester/.local/bin/claude",
+      "version": "2.1.341 (Claude Code)",
+      "error": ""
+    },
+    "gemini-cli": {
+      "installed": true,
+      "package": "@google/gemini-cli",
+      "bin_path": "/home/tester/.local/bin/gemini",
+      "version": "0.73.0",
+      "error": ""
+    }
+  },
+  "cli_discovery": {
+    "opencode": {
+      "attempted": true,
+      "cmd": [
+        "opencode",
+        "mcp",
+        "list"
+      ],
+      "returncode": 0,
+      "locira_mentioned": true,
+      "output_snippet": "\u250c  MCP Servers\n\u2502\n\u25cf  \u2717 dummy-existing \u001b[90mfailed\n\u2502      MCP error -32000: Connection closed\n\u2502      \u001b[90m/bin/echo ok\n\u2502\n\u25cf  \u2713 locira \u001b[90mconnected\n\u2502      \u001b[90m/home/tester/.local/bin/locira mcp --auto-init\n\u2502\n\u2514  2 server(s)\n\n\n\u001b[0m"
+    },
+    "codex": {
+      "attempted": true,
+      "cmd": [
+        "codex",
+        "mcp",
+        "list"
+      ],
+      "returncode": 0,
+      "locira_mentioned": true,
+      "output_snippet": "Name            Command                         Args             Env  Cwd  Status   Auth       \ndummy-existing  /bin/echo                       ok               -    -    enabled  Unsupported\nlocira          /home/tester/.local/bin/locira  mcp --auto-init  -    -    enabled  Unsupported"
+    },
+    "claude-code": {
+      "attempted": true,
+      "cmd": [
+        "claude",
+        "mcp",
+        "list"
+      ],
+      "returncode": 0,
+      "locira_mentioned": true,
+      "output_snippet": "Checking MCP server health\u2026\n\ndummy-existing: /bin/echo ok - - Not checked (folder not trusted; run `claude` here)\nlocira: /home/tester/.local/bin/locira mcp --auto-init - - Not checked (folder not trusted; run `claude` here)"
+    },
+    "gemini-cli": {
+      "attempted": true,
+      "cmd": [
+        "gemini",
+        "mcp",
+        "list"
+      ],
+      "returncode": 0,
+      "locira_mentioned": true,
+      "output_snippet": "Warning: MCP servers are configured but disabled because this folder is untrusted.\nUser-level servers are also suppressed in untrusted folders to prevent accidental side-effects.\n\nConfigured MCP servers:\n\n\u25cb dummy-existing: /bin/echo ok (stdio) - Disabled\n\u25cb locira: /home/tester/.local/bin/locira mcp --auto-init (stdio) - Disabled"
+    },
+    "pi": {
+      "attempted": true,
+      "cmd": [
+        "pi",
+        "--help"
+      ],
+      "returncode": 0,
+      "locira_mentioned": false,
+      "note": "Pi binary uses extensions (pi-mcp-adapter) reading ~/.pi/agent/mcp.json; verified ~/.pi/agent/mcp.json schema cleanly.",
+      "output_snippet": "pi - AI coding assistant with read, bash, edit, write tools\n\nUsage:\n  pi [options] [@files...] [messages...]\n\nCommands:\n  pi install <source> [-l]     Install extension source and add to settings\n  pi remove <source> [-l]      Remove extension source from settings\n  pi uninstall <source> [-l]   Alias for remove\n  pi update [source|self|pi]   Update pi and installed extensions\n  pi list                      List installed extensions from settings\n  pi config                    Open TUI to enable/disable package resources\n  pi <command> --help          Show help for install/remove/uninstall/upda"
+    }
+  },
+  "executor_bins": {
+    "claude-code": true,
+    "codex": true,
+    "gemini-cli": true,
+    "opencode": true,
+    "pi": true,
+    "hermes": false,
+    "antigravity": false
+  },
+  "executor_previews": {
+    "claude-code": "claude -p \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "codex": "codex exec -C /tmp/locira_att_dryrun_pi127e3b/sample_project \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "gemini-cli": "gemini -p \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "opencode": "opencode run \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "pi": "pi -p \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "hermes": "hermes run \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\"",
+    "antigravity": "agy chat \"[LOCIRA ATTENTION POKE #1 (deadline, score=0.79)]\nTitle: Sample Deadline Tomor\u2026\""
+  },
+  "harnesses": {
+    "claude-code": {
+      "name": "Claude Code",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.claude.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": true,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "claude-desktop": {
+      "name": "Claude Desktop",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.config/Claude/claude_desktop_config.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "cursor": {
+      "name": "Cursor",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.cursor/mcp.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "windsurf": {
+      "name": "Windsurf",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.codeium/windsurf/mcp_config.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "codex": {
+      "name": "Codex CLI",
+      "format": "toml_mcp_servers",
+      "config_path": "/home/tester/.codex/config.toml",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "gemini-cli": {
+      "name": "Gemini CLI",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.gemini/settings.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": true,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "antigravity": {
+      "name": "Antigravity (AGY)",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.gemini/antigravity/mcp_config.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "format": "json_opencode",
+      "config_path": "/home/tester/.config/opencode/opencode.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "pi": {
+      "name": "Pi Coding Agent",
+      "format": "json_mcpServers",
+      "config_path": "/home/tester/.pi/agent/mcp.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "vscode": {
+      "name": "VS Code",
+      "format": "json_vscode",
+      "config_path": "/home/tester/.config/Code/User/mcp.json",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    },
+    "hermes": {
+      "name": "Hermes Agent",
+      "format": "yaml_hermes",
+      "config_path": "/home/tester/.hermes/config.yaml",
+      "installed": true,
+      "dummy_preserved": true,
+      "backup_count": 1,
+      "hook_installed": null,
+      "detected": true,
+      "clean_uninstall": true,
+      "dummy_preserved_after_uninstall": true
+    }
+  },
+  "hermes_fresh_install_e2e": {
+    "hermes_version": "Hermes Agent v1.0.2 (2026.9.24)",
+    "python_version": "3.14.9",
+    "openai_sdk_version": "2.54.0",
+    "provider_discovery": "LociraMemoryProvider",
+    "provider_tools_verified": [
+      "memory_remember",
+      "memory_curiosity_seed",
+      "memory_self_profile",
+      "prefetch"
+    ],
+    "cli_curiosity_and_self_verified": true,
+    "mcp_tools_count": 20,
+    "mcp_resources_count": 4,
+    "passed": true
+  }
+}

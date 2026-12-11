@@ -1,5 +1,5 @@
 use crate::config::AttentionSection;
-use crate::types::{AttentionDispatchResult, AttentionItem, AutonomyLevel};
+use crate::types::{AttentionDispatchResult, AttentionItem, AttentionKind, AutonomyLevel};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, TimeZone, Timelike};
 use regex::Regex;
 use serde_json::json;
@@ -205,6 +205,28 @@ pub fn score_poke(u: f64, imp: f64, rec: f64) -> f64 {
     (0.55 * u + 0.28 * imp + 0.17 * rec).clamp(0.0, 1.0)
 }
 
+pub fn score_curiosity_gap(
+    salience: f64,
+    edge_count: usize,
+    recency: f64,
+    is_seed: bool,
+    score_cap: f64,
+) -> f64 {
+    let thinness = 1.0 / (1.0 + edge_count as f64);
+    let seed_bonus = if is_seed { 0.15 } else { 0.0 };
+    let raw = 0.40 * salience.clamp(0.0, 1.0)
+        + 0.30 * thinness
+        + 0.20 * recency.clamp(0.0, 1.0)
+        + seed_bonus;
+    raw.min(score_cap.clamp(0.05, 1.0)).clamp(0.0, 1.0)
+}
+
+pub fn score_discovery(novelty: f64, relevance: f64, cross_topic_bridge: bool) -> f64 {
+    let bridge_bonus = if cross_topic_bridge { 0.15 } else { 0.0 };
+    (0.45 * novelty.clamp(0.0, 1.0) + 0.45 * relevance.clamp(0.0, 1.0) + bridge_bonus)
+        .clamp(0.0, 1.0)
+}
+
 pub fn in_quiet_hours(hour: u8, start_hour: u8, end_hour: u8) -> bool {
     if start_hour == end_hour {
         return false;
@@ -225,6 +247,38 @@ pub fn local_hour(now_ts: i64) -> u8 {
 }
 
 pub fn build_poke_prompt(item: &AttentionItem, autonomy: AutonomyLevel) -> String {
+    if item.kind == AttentionKind::CuriosityGap {
+        return format!(
+            "[LOCIRA CURIOSITY RESEARCH POKE #{id} (curiosity_gap, score={score:.2})]\n\
+Topic: {title}\n\
+Gap Details: {body}\n\
+Constraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\n\
+Study Playbook:\n\
+1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n\
+2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n\
+3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n\
+4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n\
+5. Resolve this poke when finished: `locira_poke_resolve(id={id}, status=\"done\", note=\"<concise summary>\")`.",
+            id = item.id,
+            score = item.score,
+            title = item.title,
+            body = item.body,
+        );
+    }
+
+    if item.kind == AttentionKind::DiscoveryShare {
+        return format!(
+            "[LOCIRA DISCOVERY SHARE #{id} (discovery_share, score={score:.2})]\n\
+Discovery: {title}\n\
+Details: {body}\n\
+Instruction: Share this newly researched insight concisely with the user in 2-3 collaborative sentences, framing it as an experimental idea/hypothesis tied to their interests rather than an absolute rule. When surfaced, resolve with `locira_poke_resolve(id={id}, status=\"done\")`.",
+            id = item.id,
+            score = item.score,
+            title = item.title,
+            body = item.body,
+        );
+    }
+
     let mode_line = match autonomy {
         AutonomyLevel::Notify => {
             "Surface this alert concisely to the user and do not modify files automatically."
@@ -275,6 +329,7 @@ pub fn executor_command_preview(
         }
         "gemini-cli" => Some(("gemini".into(), vec!["-p".into(), prompt.to_string()])),
         "opencode" => Some(("opencode".into(), vec!["run".into(), prompt.to_string()])),
+        "pi" => Some(("pi".into(), vec!["-p".into(), prompt.to_string()])),
         "hermes" => Some(("hermes".into(), vec!["run".into(), prompt.to_string()])),
         "antigravity" => {
             let url = webhook_url.trim();
@@ -590,6 +645,7 @@ mod tests {
             "codex",
             "gemini-cli",
             "opencode",
+            "pi",
             "hermes",
             "antigravity",
         ] {
@@ -611,5 +667,25 @@ mod tests {
         assert!(!res.launched);
         assert!(res.command_preview.starts_with("claude -p"));
         assert!(res.output_excerpt.unwrap().contains("READ-ONLY INVESTIGATION MODE"));
+    }
+
+    #[test]
+    fn curiosity_prompt_and_scoring_behave_as_specified() {
+        let mut item = sample_item();
+        item.kind = AttentionKind::CuriosityGap;
+        item.title = "Deepen mechanism: Pan sauces".into();
+        let prompt = build_poke_prompt(&item, AutonomyLevel::Propose);
+        assert!(prompt.contains("LOCIRA CURIOSITY RESEARCH POKE"));
+        assert!(prompt.contains("STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES"));
+        assert!(prompt.contains("self_researched"));
+
+        let mut share = sample_item();
+        share.kind = AttentionKind::DiscoveryShare;
+        let share_prompt = build_poke_prompt(&share, AutonomyLevel::Notify);
+        assert!(share_prompt.contains("LOCIRA DISCOVERY SHARE"));
+
+        let capped = score_curiosity_gap(1.0, 0, 1.0, true, 0.62);
+        assert!((capped - 0.62).abs() < 1e-9);
+        assert!((score_discovery(0.8, 0.8, true) - 0.87).abs() < 1e-9);
     }
 }

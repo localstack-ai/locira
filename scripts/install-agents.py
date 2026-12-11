@@ -33,6 +33,7 @@ HEADLESS_EXECUTOR_BINS = {
     "codex": "codex",
     "gemini-cli": "gemini",
     "opencode": "opencode",
+    "pi": "pi",
     "hermes": "hermes",
     "antigravity": "agy",
 }
@@ -103,6 +104,13 @@ def agent_catalog(home: Path) -> list[dict[str, Any]]:
             "format": "json_opencode",
             "config": home / ".config" / "opencode" / "opencode.json",
             "detect": [home / ".config" / "opencode", shutil.which("opencode") is not None],
+        },
+        {
+            "id": "pi",
+            "name": "Pi Coding Agent",
+            "format": "json_mcpServers",
+            "config": home / ".pi" / "agent" / "mcp.json",
+            "detect": [home / ".pi", home / ".pi" / "agent", shutil.which("pi") is not None],
         },
         {
             "id": "vscode",
@@ -314,15 +322,21 @@ def update_toml(raw: str, bin_path: str, install: bool) -> str:
 
 
 def update_yaml_hermes(raw: str, bin_path: str, install: bool) -> str:
-    # Remove prior managed block cleanly
+    # Remove prior managed MCP block cleanly without consuming next-line indentation
     cleaned = re.sub(
-        rf"(?ms)^[ \t]*{re.escape(MANAGED_START)}.*?^[ \t]*{re.escape(MANAGED_END)}\s*\n?",
+        rf"(?ms)^[ \t]*{re.escape(MANAGED_START)}.*?^[ \t]*{re.escape(MANAGED_END)}[ \t]*\n?",
         "",
         raw,
     )
     # Remove any unmanaged `  locira:` child block under mcp_servers
     cleaned = re.sub(
-        r"(?ms)^  locira:\s*\n(?:^    .*$\n?)*",
+        r"(?ms)^  locira:[ \t]*\n(?:^    .*$\n?)*",
+        "",
+        cleaned,
+    )
+    # Remove prior locira-managed memory.provider line
+    cleaned = re.sub(
+        r"(?m)^[ \t]+provider:[ \t]*\"?locira\"?[ \t]*# locira-managed-memory-provider[ \t]*\n?",
         "",
         cleaned,
     )
@@ -342,27 +356,71 @@ def update_yaml_hermes(raw: str, bin_path: str, install: bool) -> str:
     )
 
     # Case 1: `mcp_servers: {}` on a single line
-    if re.search(r"^mcp_servers:\s*\{\s*\}\s*$", cleaned, flags=re.MULTILINE):
-        return re.sub(
-            r"^mcp_servers:\s*\{\s*\}\s*$",
+    if re.search(r"^mcp_servers:[ \t]*\{[ \t]*\}[ \t]*$", cleaned, flags=re.MULTILINE):
+        out = re.sub(
+            r"^mcp_servers:[ \t]*\{[ \t]*\}[ \t]*$",
             "mcp_servers:\n" + block.rstrip("\n"),
             cleaned,
             count=1,
             flags=re.MULTILINE,
         ) + "\n"
+    else:
+        # Case 2: Existing `mcp_servers:` section header
+        m = re.search(r"^mcp_servers:[ \t]*(?:#.*)?$", cleaned, flags=re.MULTILINE)
+        if m:
+            insert_pos = m.end()
+            prefix = cleaned[:insert_pos].rstrip("\r\n") + "\n"
+            suffix = cleaned[insert_pos:].lstrip("\r\n")
+            out = prefix + block + suffix
+        else:
+            # Case 3: No mcp_servers key yet
+            base = cleaned.rstrip()
+            header = "mcp_servers:\n" + block
+            out = (base + "\n\n" + header) if base else header
 
-    # Case 2: Existing `mcp_servers:` section header
-    m = re.search(r"^mcp_servers:\s*(?:#.*)?$", cleaned, flags=re.MULTILINE)
-    if m:
-        insert_pos = m.end()
-        prefix = cleaned[:insert_pos].rstrip("\n") + "\n"
-        suffix = cleaned[insert_pos:].lstrip("\n")
-        return prefix + block + suffix
+    # Ensure Hermes memory.provider = "locira"
+    mem_hdr = re.search(r"^memory:[ \t]*(?:#.*)?$", out, flags=re.MULTILINE)
+    if mem_hdr:
+        sec_start = mem_hdr.end()
+        next_top = re.search(r"^[A-Za-z0-9_.-]+:", out[sec_start:], flags=re.MULTILINE)
+        sec_end = sec_start + next_top.start() if next_top else len(out)
+        sec_body = out[sec_start:sec_end]
+        prov_match = re.search(r"^[ \t]+provider:[ \t]*.*$", sec_body, flags=re.MULTILINE)
+        if prov_match:
+            new_sec = (
+                sec_body[: prov_match.start()]
+                + '  provider: "locira"  # locira-managed-memory-provider'
+                + sec_body[prov_match.end() :]
+            )
+            out = out[:sec_start] + new_sec + out[sec_end:]
+        else:
+            prefix = out[:sec_start].rstrip("\r\n") + "\n"
+            suffix = out[sec_start:].lstrip("\r\n")
+            out = prefix + '  provider: "locira"  # locira-managed-memory-provider\n' + suffix
+    else:
+        base = out.rstrip()
+        mem_block = 'memory:\n  provider: "locira"  # locira-managed-memory-provider\n'
+        out = (base + "\n\n" + mem_block) if base else mem_block
 
-    # Case 3: No mcp_servers key yet
-    base = cleaned.rstrip()
-    header = "mcp_servers:\n" + block
-    return (base + "\n\n" + header) if base else header
+    return out
+
+
+def sync_hermes_memory_plugin(home: Path, uninstall: bool, dry_run: bool) -> str | None:
+    src = REPO_DIR / "plugins" / "hermes" / "locira" / "__init__.py"
+    dst_dir = home / ".hermes" / "plugins" / "locira"
+    dst = dst_dir / "__init__.py"
+    if uninstall:
+        if dst_dir.exists():
+            if not dry_run:
+                shutil.rmtree(dst_dir, ignore_errors=True)
+            return f"plugin removed ({dst_dir})"
+        return None
+    if not src.exists():
+        return None
+    if not dry_run:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    return f"plugin synced ({dst})"
 
 
 def apply_agent(agent: dict[str, Any], bin_path: str, uninstall: bool, dry_run: bool) -> tuple[str, str]:
@@ -408,10 +466,12 @@ def apply_agent(agent: dict[str, Any], bin_path: str, uninstall: bool, dry_run: 
         action_lbl = "removed" if uninstall else "installed"
     elif fmt == "yaml_hermes":
         if uninstall and not path.exists():
-            return ("skipped", "config absent")
+            plug_note = sync_hermes_memory_plugin(path.parent.parent, uninstall=True, dry_run=dry_run)
+            return ("skipped", plug_note or "config absent")
         raw = path.read_text(encoding="utf-8") if path.exists() else ""
         new_content = update_yaml_hermes(raw, bin_path, install=not uninstall)
-        if new_content == raw:
+        plug_note = sync_hermes_memory_plugin(path.parent.parent, uninstall=uninstall, dry_run=dry_run)
+        if new_content == raw and not plug_note:
             return ("skipped", "already clean" if uninstall else "already up-to-date")
         action_lbl = "removed" if uninstall else "installed"
     else:
@@ -420,9 +480,14 @@ def apply_agent(agent: dict[str, Any], bin_path: str, uninstall: bool, dry_run: 
     if dry_run:
         return (f"dry-run:{action_lbl}", str(path))
 
-    bak = backup_file(path)
-    write_atomic(path, new_content)
-    msg = str(path) + (f" (backup: {bak.name})" if bak else "")
+    if new_content != (path.read_text(encoding="utf-8") if path.exists() else ""):
+        bak = backup_file(path)
+        write_atomic(path, new_content)
+        msg = str(path) + (f" (backup: {bak.name})" if bak else "")
+    else:
+        msg = str(path)
+    if fmt == "yaml_hermes" and locals().get("plug_note"):
+        msg = f"{msg}; {plug_note}"
     return (action_lbl, msg)
 
 
@@ -476,7 +541,7 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="List supported agents and detection/install status")
     parser.add_argument("--agents", default=None, help="Comma-separated list of agent IDs (e.g. claude-code,cursor,codex)")
     parser.add_argument("--detected", action="store_true", help="Automatically target all detected agents on this machine")
-    parser.add_argument("--all", action="store_true", help="Target all 10 supported agents")
+    parser.add_argument("--all", action="store_true", help="Target all 11 supported agents")
     parser.add_argument("--uninstall", action="store_true", help="Remove Locira MCP entries cleanly")
     parser.add_argument("--hooks", action="store_true", help="Also install/remove SessionStart Attention Poke hooks where supported")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without writing files")

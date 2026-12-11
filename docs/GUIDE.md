@@ -136,8 +136,8 @@ API keys support `env:VAR_NAME` indirection and are never echoed in plaintext by
 
 ### Connecting via MCP (`locira mcp --auto-init`) & Agent Auto-Installer
 
-Use `scripts/install-agents.sh` (or `--list` / `--detected` / `--all` / `--agents ...`) to install Locira as the MCP memory provider across up to 10 standard AI tools:
-- `claude-code` (`~/.claude.json`), `claude-desktop` (`~/.config/Claude/claude_desktop_config.json`), `cursor` (`~/.cursor/mcp.json`), `windsurf` (`~/.codeium/windsurf/mcp_config.json`), `codex` (`~/.codex/config.toml`), `gemini-cli` (`~/.gemini/settings.json`), `antigravity` (`~/.gemini/antigravity/mcp_config.json`), `opencode` (`~/.config/opencode/opencode.json`), `vscode` (`~/.config/Code/User/mcp.json`), `hermes` (`~/.hermes/config.yaml`).
+Use `scripts/install-agents.sh` (or `--list` / `--detected` / `--all` / `--agents ...`) to install Locira as the MCP memory provider across up to 11 standard AI tools:
+- `claude-code` (`~/.claude.json`), `claude-desktop` (`~/.config/Claude/claude_desktop_config.json`), `cursor` (`~/.cursor/mcp.json`), `windsurf` (`~/.codeium/windsurf/mcp_config.json`), `codex` (`~/.codex/config.toml`), `gemini-cli` (`~/.gemini/settings.json`), `antigravity` (`~/.gemini/antigravity/mcp_config.json`), `opencode` (`~/.config/opencode/opencode.json`), `pi` (`~/.pi/agent/mcp.json`), `vscode` (`~/.config/Code/User/mcp.json`), `hermes` (`~/.hermes/config.yaml`).
 
 When launched with `--auto-init`:
 - If `.locira/` already exists in the current directory (or parent), it opens that project brain + `~/.locira/permanent/`.

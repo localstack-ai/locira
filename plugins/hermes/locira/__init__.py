@@ -53,8 +53,8 @@ _TRIVIAL_RE = re.compile(
 
 SYSTEM_PROMPT_BLOCK = """\
 You have Locira cognitive long-term memory active (Dual-Brain: Permanent Brain + active Project Brain, including imported Ferro memories).
-- Recalled Locira context (graduated playbooks, facts, warnings, active pokes, and SIM history) may be injected before a turn.
-- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, and `memory_rsi_status`.
+- Recalled Locira context (graduated playbooks, facts, warnings, active pokes, SIM history, and emergent self taste) may be injected before a turn.
+- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, and `memory_self_profile`.
 - Lessons only graduate to Permanent Basal Ganglia after repeated verified success across distinct sessions; bad advice quarantines to Amygdala."""
 
 
@@ -160,6 +160,12 @@ def _format_brief(brief: dict[str, Any]) -> tuple[str, int]:
         prob = sim.get("problem") or {}
         lines.append(
             f"- [SIM {prob.get('code', '')} {prob.get('status', '')}] {prob.get('root_cause', '')}"
+        )
+
+    for tr in (brief.get("self_context") or [])[:3]:
+        lines.append(
+            f"- [SELF {tr.get('predicate', 'taste')}] {tr.get('object_val', '')}: "
+            f"{str(tr.get('rationale') or '')[:180]}"
         )
 
     return "\n".join(lines).strip(), count
@@ -432,6 +438,29 @@ class LociraMemoryProvider:
                     "required": [],
                 },
             },
+            {
+                "name": "memory_curiosity_seed",
+                "description": "Queue a question or topic for Locira's proactive curiosity research loop.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "question": {"type": "string"},
+                        "topic_path": {"type": "string"},
+                    },
+                    "required": ["question"],
+                },
+            },
+            {
+                "name": "memory_self_profile",
+                "description": "Inspect Locira's emergent self-model (temperament, likes, dislikes, mind-changes).",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                    "required": [],
+                },
+            },
         ]
 
     def handle_tool_call(self, name: str, args: dict[str, Any], **kwargs: Any) -> str:
@@ -514,6 +543,17 @@ class LociraMemoryProvider:
 
             if name == "memory_rsi_status":
                 res = self._run_cli(["rsi", "status"], timeout=5.0)
+                return json.dumps(res or {"ok": False}, ensure_ascii=False)
+
+            if name == "memory_curiosity_seed":
+                cmd = ["curiosity", "seed", str(args.get("question") or "")]
+                if args.get("topic_path"):
+                    cmd.extend(["--topic", str(args["topic_path"])])
+                res = self._run_cli(cmd, timeout=5.0)
+                return json.dumps(res or {"ok": False}, ensure_ascii=False)
+
+            if name == "memory_self_profile":
+                res = self._run_cli(["self", "show"], timeout=5.0)
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
             return json.dumps({"error": f"Unknown Locira memory tool: {name}"})
