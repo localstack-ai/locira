@@ -1,7 +1,7 @@
 use crate::types::{
     CandidateHit, EvidenceRequest, GraphHit, HydratedItem, MasteryTransition, ProjectEntry,
-    QuantizedVec384, QuantizedVec512, SelfTrait, Sensitivity, StoreKind, StoreTarget,
-    TelemetryEvent,
+    QuantizedVec384, QuantizedVec512, RecallTraceRecord, SelfTrait, Sensitivity, StoreKind,
+    StoreTarget, TelemetryEvent,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -86,6 +86,10 @@ pub trait StorageBackend: Send + Sync {
 
     async fn query_self_traits(&self, _query: &str, _limit: usize) -> Result<Vec<SelfTrait>> {
         Ok(Vec::new())
+    }
+
+    async fn record_recall_trace(&self, _trace: &RecallTraceRecord) -> Result<()> {
+        Ok(())
     }
 }
 

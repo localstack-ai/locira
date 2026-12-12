@@ -73,6 +73,103 @@ impl SqliteDb {
         let mut conn = self.writer.lock();
         f(&mut conn)
     }
+
+    /// Create a consistent single-file SQLite snapshot by truncating WAL and running `VACUUM INTO`.
+    pub fn snapshot_to(&self, dest_path: &Path) -> Result<()> {
+        if let Some(parent) = dest_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if dest_path.exists() {
+            let _ = std::fs::remove_file(dest_path);
+        }
+        let conn = self.writer.lock();
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let dest_str = dest_path.to_string_lossy();
+        match conn.execute("VACUUM INTO ?1", rusqlite::params![dest_str.as_ref()]) {
+            Ok(_) => Ok(()),
+            Err(first_err) => {
+                // Some SQLite builds require a quoted string literal for VACUUM INTO.
+                let escaped = dest_str.replace('\'', "''");
+                conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))
+                    .map_err(|_| first_err)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Atomically hot-swap the live SQLite database from a verified snapshot while holding all pool locks.
+    pub fn replace_from_snapshot(
+        &self,
+        src_db_path: &Path,
+        role: &str,
+        project_uid: Option<&str>,
+    ) -> Result<()> {
+        {
+            let check = Connection::open_with_flags(
+                src_db_path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            let status: String =
+                check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            if !status.eq_ignore_ascii_case("ok") {
+                anyhow::bail!("snapshot SQLite integrity_check failed: {status}");
+            }
+        }
+
+        let mut writer_guard = self.writer.lock();
+        let mut reader_guards: Vec<_> = self.readers.iter().map(|r| r.lock()).collect();
+
+        // Release OS file descriptors on the existing database file before swapping.
+        *writer_guard = Connection::open_in_memory()?;
+        for rg in &mut reader_guards {
+            **rg = Connection::open_in_memory()?;
+        }
+
+        let wal_path = PathBuf::from(format!("{}-wal", self.path.display()));
+        let shm_path = PathBuf::from(format!("{}-shm", self.path.display()));
+        for sidecar in [&wal_path, &shm_path] {
+            if let Err(e) = std::fs::remove_file(sidecar) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e.into());
+                }
+            }
+        }
+
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp_path = self.path.with_extension("db.restore.tmp");
+        std::fs::copy(src_db_path, &tmp_path)?;
+        std::fs::rename(&tmp_path, &self.path)?;
+
+        let new_writer = Connection::open(&self.path)?;
+        apply_pragmas(&new_writer, false)?;
+        new_writer.execute_batch(SCHEMA_SQL)?;
+        ensure_v4_migrations(&new_writer)?;
+        new_writer.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1'), ('role', ?1)",
+            rusqlite::params![role],
+        )?;
+        if let Some(uid) = project_uid {
+            new_writer.execute(
+                "INSERT OR IGNORE INTO meta(key, value) VALUES ('project_uid', ?1)",
+                rusqlite::params![uid],
+            )?;
+        }
+        new_writer.pragma_update(None, "user_version", 1_i64)?;
+        *writer_guard = new_writer;
+
+        for rg in &mut reader_guards {
+            let ro = Connection::open_with_flags(
+                &self.path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            apply_pragmas(&ro, true)?;
+            **rg = ro;
+        }
+
+        Ok(())
+    }
 }
 
 fn apply_pragmas(conn: &Connection, read_only: bool) -> Result<()> {

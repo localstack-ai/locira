@@ -5,8 +5,8 @@ use crate::traits::{InferenceProvider, NoopTelemetry, StorageBackend, TelemetryS
 use crate::types::{
     BriefMediaRef, BriefMemory, BriefPlaybook, BriefTiming, CandidateHit, CompressionLevel,
     Freshness, GraphHit, HydratedItem, InternId, InternTrace, ItemKind, LessonStage, ProjectEntry,
-    RecallDepth, RecallRequest, ResearchBrief, ScoreBreakdown, SelfTrait, StoreKind, StoreTarget,
-    TelemetryEvent, TokenBudgetReport,
+    RecallDepth, RecallRequest, RecallTraceInternHit, RecallTraceRecord, ResearchBrief,
+    ScoreBreakdown, SelfTrait, StoreKind, StoreTarget, TelemetryEvent, TokenBudgetReport,
 };
 use anyhow::Result;
 use chrono::Utc;
@@ -41,6 +41,10 @@ impl LeadResearcher {
         self
     }
 
+    pub fn inference(&self) -> Arc<dyn InferenceProvider> {
+        self.infer.clone()
+    }
+
     pub async fn recall(&self, req: &RecallRequest) -> Result<ResearchBrief> {
         let total_start = Instant::now();
         let brief_id = Uuid::now_v7().to_string();
@@ -59,15 +63,17 @@ impl LeadResearcher {
         );
         let router_ms = router_start.elapsed().as_secs_f64() * 1000.0;
 
+        let source_str = req
+            .source_label
+            .clone()
+            .unwrap_or_else(|| "engine".to_string());
+
         self.telemetry
             .emit(TelemetryEvent::RecallStart {
                 recall_id: brief_id.clone(),
                 query: req.query.clone(),
                 intent: plan.intent.as_str().to_string(),
-                source: req
-                    .source_label
-                    .clone()
-                    .unwrap_or_else(|| "engine".to_string()),
+                source: source_str.clone(),
             })
             .await;
 
@@ -267,6 +273,7 @@ impl LeadResearcher {
         ];
 
         let mut intern_trace = Vec::with_capacity(7);
+        let mut trace_intern_hits = Vec::with_capacity(7);
         for (intern, list) in all_lists {
             let weight = IntentRouter::weight_for(&plan.weights, intern);
             intern_trace.push(InternTrace {
@@ -275,19 +282,27 @@ impl LeadResearcher {
                 weight,
             });
             if !list.is_empty() {
+                let node_ids: Vec<i64> = list.iter().take(12).map(|h| h.item_id).collect();
+                let t_offset_ms = interns_wall_ms.round() as u64;
+                trace_intern_hits.push(RecallTraceInternHit {
+                    intern: intern.as_str().to_string(),
+                    color: intern.color_hex().to_string(),
+                    node_ids: node_ids.clone(),
+                    t_offset_ms,
+                });
                 self.telemetry
                     .emit(TelemetryEvent::InternHit {
                         recall_id: brief_id.clone(),
                         intern: intern.as_str().to_string(),
                         color: intern.color_hex().to_string(),
-                        node_ids: list.iter().take(12).map(|h| h.item_id).collect(),
-                        t_offset_ms: interns_wall_ms.round() as u64,
+                        node_ids,
+                        t_offset_ms,
                     })
                     .await;
             }
         }
 
-        if !perm_edges.is_empty() || !proj_edges.is_empty() {
+        let trace_edges: Vec<(i64, i64)> = if !perm_edges.is_empty() || !proj_edges.is_empty() {
             let edge_pairs: Vec<(i64, i64)> = perm_edges
                 .iter()
                 .chain(proj_edges.iter())
@@ -297,10 +312,13 @@ impl LeadResearcher {
             self.telemetry
                 .emit(TelemetryEvent::SpreadingEdge {
                     recall_id: brief_id.clone(),
-                    edges: edge_pairs,
+                    edges: edge_pairs.clone(),
                 })
                 .await;
-        }
+            edge_pairs
+        } else {
+            Vec::new()
+        };
 
         let channel_survivors: HashSet<(StoreKind, i64)> = arch_hits
             .iter()
@@ -330,7 +348,7 @@ impl LeadResearcher {
             self.telemetry
                 .emit(TelemetryEvent::Convergence {
                     recall_id: brief_id.clone(),
-                    node_ids: conv_nodes,
+                    node_ids: conv_nodes.clone(),
                     intern_count: 2,
                 })
                 .await;
@@ -836,6 +854,7 @@ impl LeadResearcher {
         let pack_ms = pack_start.elapsed().as_secs_f64() * 1000.0;
         let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
 
+        let trace_scores = score_map.clone();
         self.telemetry
             .emit(TelemetryEvent::RerankDone {
                 recall_id: brief_id.clone(),
@@ -850,6 +869,22 @@ impl LeadResearcher {
                 item_count: selected_ids.len(),
             })
             .await;
+
+        let trace_rec = RecallTraceRecord {
+            recall_id: brief_id.clone(),
+            query: req.query.clone(),
+            intent: plan.intent.as_str().to_string(),
+            source: source_str,
+            created_at: now_ts,
+            total_ms,
+            item_count: selected_ids.len(),
+            intern_hits: trace_intern_hits,
+            spreading_edges: trace_edges,
+            convergence_ids: conv_nodes,
+            selected_ids: selected_ids.clone(),
+            scores: trace_scores,
+        };
+        let _ = self.storage.record_recall_trace(&trace_rec).await;
 
         Ok(ResearchBrief {
             brief_id,

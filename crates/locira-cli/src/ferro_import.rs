@@ -361,10 +361,10 @@ pub async fn import_from_ferro(
                                         id_dst,
                                         rel,
                                         edge.strength.clamp(0.05, 1.0),
-                                        if edge.rel.is_some() {
-                                            "curated"
-                                        } else {
+                                        if rel == EdgeRel::SimilarTo {
                                             "similarity"
+                                        } else {
+                                            "curated"
                                         },
                                     )
                                     .is_ok()

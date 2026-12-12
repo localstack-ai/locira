@@ -11,6 +11,7 @@ locira-core = { path = "../locira-core" }
 locira-mcp = { path = "../locira-mcp" }
 locira-store-sqlite = { path = "../locira-store-sqlite" }
 mime_guess.workspace = true
+parking_lot.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true

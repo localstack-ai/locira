@@ -1,9 +1,14 @@
+pub mod backup;
 pub mod dual_brain;
 pub mod jsonl;
 pub mod pack;
 pub mod pool;
 pub mod schema;
 
+pub use backup::{
+    create_brain_backup, restore_brain_backup, BrainBackupManifest, BrainBackupResult,
+    BrainRestoreReport,
+};
 pub use dual_brain::{
     DualBrainStore, ReindexReport, ViewerEdgeDto, ViewerItemDto, ViewerRegionDto, ViewerStatsDto,
     ViewerTopicDto,

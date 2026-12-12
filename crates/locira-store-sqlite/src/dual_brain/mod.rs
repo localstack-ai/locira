@@ -28,10 +28,11 @@ use locira_core::types::{
     DiscoveryItem, EdgeRel, EvidenceRequest, FailureClass, FileAnchor, Freshness, GraphHit,
     HarnessProfile, HydratedItem, InternId, ItemKind, LessonRecord, LessonScope, LessonStage,
     MasteryTransition, MediaAsset, Modality, OpenSimProblemRequest, Origin, Outcome, ProjectEntry,
-    QuantizedVec384, QuantizedVec512, RecordLessonRequest, RecordSimAttemptRequest,
-    RememberRequest, RsiGateDecision, RsiGateInput, RsiPruneRecommendation, RsiRunRecord,
-    SelfProfile, SelfTrait, Sensitivity, SimAttempt, SimMergeReport, SimProblem, SimProblemRecord,
-    SimProblemStatus, SleepReport, StoreKind, StoreTarget, VerifySimAttemptRequest,
+    QuantizedVec384, QuantizedVec512, RecallTraceRecord, RecordLessonRequest,
+    RecordSimAttemptRequest, RememberRequest, RsiGateDecision, RsiGateInput,
+    RsiPruneRecommendation, RsiRunRecord, SelfProfile, SelfTrait, Sensitivity, SimAttempt,
+    SimMergeReport, SimProblem, SimProblemRecord, SimProblemStatus, SleepReport, StoreKind,
+    StoreTarget, VerifySimAttemptRequest,
 };
 use locira_core::vector::{
     bytes_to_i8_vec, cosine_i8, hamming_similarity_bits, i8_slice_to_bytes, quantize_i8_to_bits,
@@ -263,7 +264,13 @@ impl DualBrainStore {
         }
 
         let cfg_path = dot.join("config.toml");
-        let mut cfg = LociraConfig::load_or_default(&cfg_path)?;
+        let mut cfg = if cfg_path.exists() {
+            LociraConfig::load_or_default(&cfg_path)?
+        } else {
+            let mut inherited = LociraConfig::load_or_default(&locira_home.join("config.toml"))?;
+            inherited.project.uid.clear();
+            inherited
+        };
         if cfg.project.uid.is_empty() {
             cfg.project.uid = Uuid::now_v7().to_string();
         }
@@ -1275,6 +1282,167 @@ impl DualBrainStore {
         Ok(out)
     }
 
+    fn sync_similarity_edges_in_db(
+        db: &SqliteDb,
+        link_threshold: f64,
+        near_dup: Option<f64>,
+        now: i64,
+    ) -> Result<(usize, usize, usize, Vec<i64>, Vec<(i64, i64)>)> {
+        let mut links_created = 0usize;
+        let mut links_pruned = 0usize;
+        let mut duplicates_merged = 0usize;
+        let mut top_nodes = Vec::new();
+        let mut sample_edges = Vec::new();
+
+        // 1. Re-evaluate ALL existing similarity edges: prune deleted/quarantined/below-threshold, refresh live weights.
+        let existing_rows: Vec<(i64, f64, Option<Vec<u8>>, Option<Vec<u8>>, i64)> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT e.id, e.weight, v1.embedding, v2.embedding,
+                        CASE
+                          WHEN i1.id IS NULL OR i1.deleted_at IS NOT NULL OR i1.quarantined != 0
+                            OR i2.id IS NULL OR i2.deleted_at IS NOT NULL OR i2.quarantined != 0
+                          THEN 1 ELSE 0
+                        END AS invalid_pair
+                 FROM edges e
+                 LEFT JOIN vec_text v1 ON v1.item_id = e.src_id
+                 LEFT JOIN vec_text v2 ON v2.item_id = e.dst_id
+                 LEFT JOIN items i1 ON i1.id = e.src_id
+                 LEFT JOIN items i2 ON i2.id = e.dst_id
+                 WHERE e.rel = 'similar_to'",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                ))
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+
+        let mut delete_edge_ids: Vec<i64> = Vec::new();
+        let mut update_weights: Vec<(i64, f64)> = Vec::new();
+        for (edge_id, old_weight, b1_opt, b2_opt, invalid_pair) in existing_rows {
+            if invalid_pair != 0 {
+                delete_edge_ids.push(edge_id);
+                continue;
+            }
+            if let (Some(b1), Some(b2)) = (b1_opt, b2_opt) {
+                let live_sim = cosine_i8(&bytes_to_i8_vec(&b1), &bytes_to_i8_vec(&b2)) as f64;
+                if live_sim < link_threshold {
+                    delete_edge_ids.push(edge_id);
+                } else if (live_sim - old_weight).abs() > 1e-4 {
+                    update_weights.push((edge_id, live_sim));
+                }
+            } else if old_weight < link_threshold {
+                delete_edge_ids.push(edge_id);
+            }
+        }
+
+        // 2. Scan active embedded vectors to discover new similarity links (& near-duplicates during Sleep).
+        let vecs: Vec<(i64, Vec<i8>, f64, i64)> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT v.item_id, v.embedding, i.trust_score, i.created_at
+                 FROM vec_text v
+                 JOIN items i ON i.id = v.item_id
+                 WHERE i.deleted_at IS NULL AND i.quarantined = 0
+                 ORDER BY i.pinned DESC, i.last_accessed DESC
+                 LIMIT 500",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                let blob: Vec<u8> = r.get(1)?;
+                let trust: f64 = r.get(2)?;
+                let created: i64 = r.get(3)?;
+                Ok((id, bytes_to_i8_vec(&blob), trust, created))
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+
+        for &(id, _, _, _) in vecs.iter().take(40) {
+            top_nodes.push(id);
+        }
+
+        let mut new_edges = Vec::new();
+        let mut dup_losers: HashSet<i64> = HashSet::new();
+        for i in 0..vecs.len() {
+            for j in (i + 1)..vecs.len() {
+                let sim = cosine_i8(&vecs[i].1, &vecs[j].1) as f64;
+                if near_dup.is_some_and(|nd| sim >= nd) {
+                    let loser = if vecs[i].2 >= vecs[j].2 { vecs[j].0 } else { vecs[i].0 };
+                    dup_losers.insert(loser);
+                }
+                if sim >= link_threshold {
+                    new_edges.push((vecs[i].0, vecs[j].0, sim));
+                }
+            }
+        }
+
+        if !delete_edge_ids.is_empty()
+            || !update_weights.is_empty()
+            || !new_edges.is_empty()
+            || !dup_losers.is_empty()
+        {
+            db.write(|conn| {
+                let tx = conn.transaction()?;
+                for eid in &delete_edge_ids {
+                    links_pruned += tx.execute("DELETE FROM edges WHERE id = ?1", params![eid])?;
+                }
+                for (eid, w) in &update_weights {
+                    tx.execute(
+                        "UPDATE edges SET weight = ?1 WHERE id = ?2",
+                        params![w, eid],
+                    )?;
+                }
+                for (a, b, sim) in &new_edges {
+                    let inserted = tx.execute(
+                        "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                         VALUES (?1, ?2, 'similar_to', ?3, 'similarity', ?4)",
+                        params![a, b, sim, now],
+                    )?;
+                    links_created += inserted;
+                    if sample_edges.len() < 48 {
+                        sample_edges.push((*a, *b));
+                    }
+                }
+                for loser_id in &dup_losers {
+                    let changed = tx.execute(
+                        "UPDATE items SET decay_score = MAX(decay_score, 0.55), tier = 'decaying', updated_at = ?1
+                         WHERE id = ?2 AND pinned = 0 AND tier != 'decaying'",
+                        params![now, loser_id],
+                    )?;
+                    duplicates_merged += changed;
+                }
+                tx.commit()?;
+                Ok(())
+            })?;
+        }
+
+        Ok((links_created, links_pruned, duplicates_merged, top_nodes, sample_edges))
+    }
+
+    pub fn sync_similarity_edges(&self) -> Result<(usize, usize)> {
+        let cfg = self.config.read().clone();
+        let now = Utc::now().timestamp();
+        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
+            vec![StoreTarget::Project, StoreTarget::Permanent]
+        } else {
+            vec![StoreTarget::Permanent]
+        };
+        let mut total_created = 0usize;
+        let mut total_pruned = 0usize;
+        for target in targets {
+            let db = self.target_db(target)?;
+            let (created, pruned, _, _, _) =
+                Self::sync_similarity_edges_in_db(&db, cfg.media.link_threshold, None, now)?;
+            total_created += created;
+            total_pruned += pruned;
+        }
+        Ok((total_created, total_pruned))
+    }
+
     pub fn run_sleep_consolidation(&self) -> Result<SleepReport> {
         let (rep, _, _) = self.run_sleep_consolidation_with_trace()?;
         Ok(rep)
@@ -1288,6 +1456,7 @@ impl DualBrainStore {
         let mut report = SleepReport {
             duplicates_merged: 0,
             links_created: 0,
+            links_pruned: 0,
             lessons_graduated: 0,
             items_reclassified: 0,
             anchors_checked: 0,
@@ -1315,69 +1484,22 @@ impl DualBrainStore {
         for target in targets {
             let db = self.target_db(target)?;
 
-            // 1. Near-duplicate detection + Auto-linking on vector items
-            let vecs: Vec<(i64, Vec<i8>, f64, i64)> = db.read(|conn| {
-                let mut stmt = conn.prepare(
-                    "SELECT v.item_id, v.embedding, i.trust_score, i.created_at
-                     FROM vec_text v
-                     JOIN items i ON i.id = v.item_id
-                     WHERE i.deleted_at IS NULL AND i.quarantined = 0
-                     ORDER BY i.pinned DESC, i.last_accessed DESC
-                     LIMIT 500",
+            // 1. Re-evaluate & prune existing similarity links + add new links + detect near-duplicates
+            let (created, pruned, merged, mut top_nodes, mut sample_edges) =
+                Self::sync_similarity_edges_in_db(
+                    &db,
+                    cfg.media.link_threshold,
+                    Some(cfg.media.near_dup),
+                    now,
                 )?;
-                let rows = stmt.query_map([], |r| {
-                    let id: i64 = r.get(0)?;
-                    let blob: Vec<u8> = r.get(1)?;
-                    let trust: f64 = r.get(2)?;
-                    let created: i64 = r.get(3)?;
-                    Ok((id, bytes_to_i8_vec(&blob), trust, created))
-                })?;
-                Ok(rows.filter_map(|r| r.ok()).collect())
-            })?;
-
-            for &(id, _, _, _) in vecs.iter().take(40) {
-                replay_nodes.push(id);
-            }
-
-            let mut new_edges = Vec::new();
-            let mut dup_losers: HashSet<i64> = HashSet::new();
-            for i in 0..vecs.len() {
-                for j in (i + 1)..vecs.len() {
-                    let sim = cosine_i8(&vecs[i].1, &vecs[j].1) as f64;
-                    if sim >= cfg.media.near_dup {
-                        let loser = if vecs[i].2 >= vecs[j].2 { vecs[j].0 } else { vecs[i].0 };
-                        dup_losers.insert(loser);
-                        new_edges.push((vecs[i].0, vecs[j].0, sim));
-                    } else if sim >= cfg.media.link_threshold {
-                        new_edges.push((vecs[i].0, vecs[j].0, sim));
-                    }
+            report.links_created += created;
+            report.links_pruned += pruned;
+            report.duplicates_merged += merged;
+            replay_nodes.append(&mut top_nodes);
+            for pair in sample_edges.drain(..) {
+                if replay_edges.len() < 48 {
+                    replay_edges.push(pair);
                 }
-            }
-            if !new_edges.is_empty() || !dup_losers.is_empty() {
-                db.write(|conn| {
-                    let tx = conn.transaction()?;
-                    for (a, b, sim) in &new_edges {
-                        let inserted = tx.execute(
-                            "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
-                             VALUES (?1, ?2, 'similar_to', ?3, 'similarity', ?4)",
-                            params![a, b, sim, now],
-                        )?;
-                        report.links_created += inserted;
-                        if replay_edges.len() < 48 {
-                            replay_edges.push((*a, *b));
-                        }
-                    }
-                    for loser_id in &dup_losers {
-                        let changed = tx.execute(
-                            "UPDATE items SET decay_score = MAX(decay_score, 0.55), tier = 'decaying', updated_at = ?1
-                             WHERE id = ?2 AND pinned = 0 AND tier != 'decaying'",
-                            params![now, loser_id],
-                        )?;
-                        report.duplicates_merged += changed;
-                    }
-                    tx.commit()?;
-                    Ok(())
-                })?;
             }
 
             // 1b. Refresh cognitive salience across active items
@@ -2944,36 +3066,125 @@ impl DualBrainStore {
         Ok(None)
     }
 
+    pub fn record_recall_trace_sync(&self, trace: &RecallTraceRecord) -> Result<()> {
+        let trace_json = serde_json::to_string(trace)?;
+        self.permanent_db.write(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO recall_traces
+                 (recall_id, query, intent, source, total_ms, item_count, trace_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    trace.recall_id,
+                    trace.query,
+                    trace.intent,
+                    trace.source,
+                    trace.total_ms,
+                    trace.item_count as i64,
+                    trace_json,
+                    trace.created_at,
+                ],
+            )?;
+            conn.execute(
+                "DELETE FROM recall_traces
+                 WHERE id NOT IN (SELECT id FROM recall_traces ORDER BY id DESC LIMIT 200)",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_recall_traces(&self, limit: usize) -> Result<Vec<RecallTraceRecord>> {
+        let cap = limit.clamp(1, 200) as i64;
+        self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT trace_json FROM recall_traces ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![cap], |r| r.get::<_, String>(0))?;
+            let mut out = Vec::new();
+            for row in rows {
+                if let Ok(raw) = row {
+                    if let Ok(parsed) = serde_json::from_str::<RecallTraceRecord>(&raw) {
+                        out.push(parsed);
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn get_recall_trace(&self, recall_id: &str) -> Result<Option<RecallTraceRecord>> {
+        self.permanent_db.read(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT trace_json FROM recall_traces WHERE recall_id = ?1",
+                    params![recall_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(raw.and_then(|s| serde_json::from_str::<RecallTraceRecord>(&s).ok()))
+        })
+    }
+
     pub fn get_settings_map(&self) -> HashMap<String, Value> {
         self.config.read().to_settings_map()
     }
 
     pub fn patch_settings(&self, patch: &HashMap<String, Value>) -> Result<HashMap<String, Value>> {
-        let touches_sleep = patch.keys().any(|k| k.starts_with("sleep."));
-        let touches_attention = patch.keys().any(|k| k.starts_with("attention."));
-        let touches_curiosity = patch.keys().any(|k| k.starts_with("curiosity."));
         let map = {
             let mut cfg = self.config.write();
             cfg.apply_settings_patch(patch);
+            let global_path = self.locira_home.join("config.toml");
             if let Some(ref pd) = self.project_dir {
                 cfg.save_atomic(&pd.join("config.toml"))?;
-                if touches_sleep || touches_attention || touches_curiosity {
-                    let global_path = self.locira_home.join("config.toml");
-                    let mut g_cfg = LociraConfig::load_or_default(&global_path)?;
-                    if touches_sleep {
-                        g_cfg.sleep = cfg.sleep.clone();
-                    }
-                    if touches_attention {
-                        g_cfg.attention = cfg.attention.clone();
-                    }
-                    if touches_curiosity {
-                        g_cfg.curiosity = cfg.curiosity.clone();
-                    }
-                    g_cfg.save_atomic(&global_path)?;
-                }
+                let mut g_cfg = LociraConfig::load_or_default(&global_path)?;
+                g_cfg.apply_settings_patch(patch);
+                g_cfg.save_atomic(&global_path)?;
             } else {
-                cfg.save_atomic(&self.locira_home.join("config.toml"))?;
+                cfg.save_atomic(&global_path)?;
             }
+            cfg.to_settings_map()
+        };
+        Ok(map)
+    }
+
+    /// Persist all non-identity sections of the active configuration as the new global default
+    /// (`~/.locira/config.toml`) and sync to the active project if one is open.
+    pub fn save_current_as_global_default(&self) -> Result<HashMap<String, Value>> {
+        let map = {
+            let cfg = self.config.read();
+            let global_path = self.locira_home.join("config.toml");
+            let existing_global = LociraConfig::load_or_default(&global_path)?;
+            let mut next_global = cfg.clone();
+            next_global.project.uid = existing_global.project.uid;
+            next_global.project.name = existing_global.project.name;
+            next_global.save_atomic(&global_path)?;
+            if let Some(ref pd) = self.project_dir {
+                cfg.save_atomic(&pd.join("config.toml"))?;
+            }
+            cfg.to_settings_map()
+        };
+        Ok(map)
+    }
+
+    /// Reset all settings (preserving active project identity) back to Locira factory defaults
+    /// in both the active project and `~/.locira/config.toml`.
+    pub fn reset_settings_to_factory_defaults(&self) -> Result<HashMap<String, Value>> {
+        let map = {
+            let mut cfg = self.config.write();
+            let uid = cfg.project.uid.clone();
+            let name = cfg.project.name.clone();
+            *cfg = LociraConfig::default();
+            cfg.project.uid = uid;
+            cfg.project.name = name;
+            if let Some(ref pd) = self.project_dir {
+                cfg.save_atomic(&pd.join("config.toml"))?;
+            }
+            let global_path = self.locira_home.join("config.toml");
+            let existing_global = LociraConfig::load_or_default(&global_path)?;
+            let mut fresh_global = LociraConfig::default();
+            fresh_global.project.uid = existing_global.project.uid;
+            fresh_global.project.name = existing_global.project.name;
+            fresh_global.save_atomic(&global_path)?;
             cfg.to_settings_map()
         };
         Ok(map)
@@ -5063,6 +5274,38 @@ impl StorageBackend for DualBrainStore {
             .map(|(_, tr)| tr)
             .collect())
     }
+
+    async fn record_recall_trace(&self, trace: &RecallTraceRecord) -> Result<()> {
+        let db = self.permanent_db.clone();
+        let trace_owned = trace.clone();
+        let trace_json = serde_json::to_string(&trace_owned)?;
+        tokio::task::spawn_blocking(move || {
+            db.write(|conn| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO recall_traces
+                     (recall_id, query, intent, source, total_ms, item_count, trace_json, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        trace_owned.recall_id,
+                        trace_owned.query,
+                        trace_owned.intent,
+                        trace_owned.source,
+                        trace_owned.total_ms,
+                        trace_owned.item_count as i64,
+                        trace_json,
+                        trace_owned.created_at,
+                    ],
+                )?;
+                conn.execute(
+                    "DELETE FROM recall_traces
+                     WHERE id NOT IN (SELECT id FROM recall_traces ORDER BY id DESC LIMIT 200)",
+                    [],
+                )?;
+                Ok(())
+            })
+        })
+        .await?
+    }
 }
 
 fn hydrate_from_db(
@@ -6833,6 +7076,410 @@ mod tests {
         let prof = store.get_self_profile().unwrap();
         assert_eq!(prof.likes.len(), 1);
         assert_eq!(prof.likes[0].evidence_count, 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manual_curiosity_scan_bypasses_disabled_flag_while_auto_stays_off() {
+        let base = std::env::temp_dir().join(format!("locira_curiosity_manual_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let store = DualBrainStore::init_project(&lh, &proj, "curiosity-manual", None).unwrap();
+
+        let _ = store
+            .add_curiosity_seed(
+                "Why do brown butter solids accelerate Maillard browning?",
+                Some("cooking/chemistry"),
+                0,
+                None,
+                false,
+            )
+            .unwrap();
+
+        assert_eq!(store.scan_curiosity_gaps().unwrap(), 0);
+        let manual_ids = store.scan_curiosity_gaps_manual(true).unwrap();
+        assert!(!manual_ids.is_empty(), "expected manual scan to return at least 1 poke id");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn link_threshold_sync_adds_updates_and_prunes_only_similarity_edges() {
+        let base = std::env::temp_dir().join(format!("locira_link_sync_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let store = DualBrainStore::init_project(&lh, &proj, "link-sync", None).unwrap();
+
+        let mut vec1 = vec![0_i8; 384];
+        vec1[0] = 100;
+        let mut vec2 = vec![0_i8; 384];
+        vec2[0] = 70;
+        vec2[1] = 71; // cosine ~= 0.702
+
+        let mk_req = |title: &str| RememberRequest {
+            kind: ItemKind::Fact,
+            modality: Modality::Text,
+            origin: Origin::UserExplicit,
+            title: title.into(),
+            content: format!("{title} detailed note"),
+            permanent: false,
+            topic_path: Some("test/links".into()),
+            project_uid: None,
+            agent_id: None,
+            branch: None,
+            pinned: false,
+            ephemeral: false,
+            event_time: None,
+            expires_at: None,
+            sensitivity: Sensitivity::Normal,
+            file_anchors: Vec::new(),
+            region_override: None,
+            metadata_json: None,
+        };
+        let (t1, id1, _, _) = store
+            .remember(&mk_req("Node A"), Some(&QuantizedVec384(vec1)), None)
+            .unwrap();
+        let (_, id2, _, _) = store
+            .remember(&mk_req("Node B"), Some(&QuantizedVec384(vec2)), None)
+            .unwrap();
+
+        // Add a non-similarity semantic edge with weight 0.40 — must never be pruned
+        store
+            .link_items(t1, id1, id2, EdgeRel::Supports, 0.40, "sleep_llm")
+            .unwrap();
+        // Add an imported 'similar_to' edge tagged 'curated' (reversed direction so UNIQUE doesn't collide) — must be pruned when raised
+        store
+            .link_items(t1, id2, id1, EdgeRel::SimilarTo, 0.70, "curated")
+            .unwrap();
+
+        // Lower threshold -> creates similarity link
+        let mut patch = HashMap::new();
+        patch.insert("media.link_threshold".into(), serde_json::json!(0.65));
+        store.patch_settings(&patch).unwrap();
+        let (added, pruned) = store.sync_similarity_edges().unwrap();
+        assert!(added >= 1, "expected >= 1 similarity edge created, got {added}");
+        assert_eq!(pruned, 0);
+
+        // Raise threshold above ~0.702 -> prunes ALL 'similar_to' links (both 'similarity' and legacy 'curated'), preserves 'supports'
+        let mut patch_hi = HashMap::new();
+        patch_hi.insert("media.link_threshold".into(), serde_json::json!(0.85));
+        patch_hi.insert("media.near_dup".into(), serde_json::json!(0.60));
+        store.patch_settings(&patch_hi).unwrap();
+        let (added2, pruned2) = store.sync_similarity_edges().unwrap();
+        assert_eq!(added2, 0);
+        assert!(pruned2 >= 2, "expected both similar_to edges pruned when threshold raised, got {pruned2}");
+
+        // Even after Sleep with near_dup=0.60 < link_threshold=0.85, similar_to edges must NOT be re-created below link_threshold
+        let rep = store.run_sleep_consolidation().unwrap();
+        assert!(rep.duplicates_merged >= 1);
+
+        let db = store.target_db(t1).unwrap();
+        let (sim_cnt, llm_cnt): (i64, i64) = db
+            .read(|conn| {
+                let s: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM edges WHERE rel = 'similar_to'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let l: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM edges WHERE origin = 'sleep_llm' AND rel = 'supports'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                Ok((s, l))
+            })
+            .unwrap();
+        assert_eq!(sim_cnt, 0);
+        assert_eq!(llm_cnt, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manual_curiosity_scan_falls_back_on_well_linked_old_low_salience_memories() {
+        let base = std::env::temp_dir().join(format!("locira_curiosity_fallback_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let store = DualBrainStore::init_project(&lh, &proj, "curiosity-fb", None).unwrap();
+
+        let mk_req = |title: &str, reg: BrainRegion| RememberRequest {
+            kind: ItemKind::Fact,
+            modality: Modality::Text,
+            origin: Origin::UserExplicit,
+            title: title.into(),
+            content: format!("{title} detailed technical architecture notes"),
+            permanent: false,
+            topic_path: None,
+            project_uid: None,
+            agent_id: None,
+            branch: None,
+            pinned: false,
+            ephemeral: false,
+            event_time: None,
+            expires_at: None,
+            sensitivity: Sensitivity::Normal,
+            file_anchors: Vec::new(),
+            region_override: Some(reg),
+            metadata_json: None,
+        };
+        let (t1, id1, _, _) = store
+            .remember(&mk_req("Memory Alpha", BrainRegion::Neocortex), None, None)
+            .unwrap();
+        let (_, id2, _, _) = store
+            .remember(&mk_req("Memory Beta", BrainRegion::Hippocampus), None, None)
+            .unwrap();
+        let (_, id3, _, _) = store
+            .remember(&mk_req("Memory Gamma", BrainRegion::Temporal), None, None)
+            .unwrap();
+
+        // Connect all with shallow 'similar_to' edges (> max_edges_for_stub=1) and backdate + lower salience
+        store.link_items(t1, id1, id2, EdgeRel::SimilarTo, 0.80, "similarity").unwrap();
+        store.link_items(t1, id1, id3, EdgeRel::SimilarTo, 0.79, "similarity").unwrap();
+        store.link_items(t1, id2, id3, EdgeRel::SimilarTo, 0.79, "similarity").unwrap();
+        let old_ts = Utc::now().timestamp() - 60 * 86400;
+        let db = store.target_db(t1).unwrap();
+        db.write(|conn| {
+            conn.execute(
+                "UPDATE items SET salience_score = 0.15, created_at = ?1, last_accessed = ?1",
+                params![old_ts],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(store.scan_curiosity_gaps().unwrap(), 0);
+        let manual_ids = store.scan_curiosity_gaps_manual(true).unwrap();
+        assert!(!manual_ids.is_empty(), "expected Signal 5 manual fallback to produce a curiosity poke");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn settings_persist_as_global_default_and_inherit_on_new_project_and_reset() {
+        let base = std::env::temp_dir().join(format!("locira_global_defaults_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let p1 = base.join("proj1");
+        let p2 = base.join("proj2");
+        std::fs::create_dir_all(&p1).unwrap();
+        std::fs::create_dir_all(&p2).unwrap();
+
+        let store1 = DualBrainStore::init_project(&lh, &p1, "proj-one", None).unwrap();
+        let mut patch = HashMap::new();
+        patch.insert("recall.default_token_budget".into(), serde_json::json!(2400));
+        patch.insert("media.link_threshold".into(), serde_json::json!(0.83));
+        patch.insert("attention.quiet_start".into(), serde_json::json!(23));
+        patch.insert("projects.stall_days".into(), serde_json::json!(14.0));
+        store1.patch_settings(&patch).unwrap();
+
+        let global_cfg = LociraConfig::load_or_default(&lh.join("config.toml")).unwrap();
+        assert_eq!(global_cfg.recall.default_token_budget, 2400);
+        assert!((global_cfg.media.link_threshold - 0.83).abs() < 1e-6);
+        assert_eq!(global_cfg.attention.quiet_hours.start_hour, 23);
+        assert!((global_cfg.project.stall_days - 14.0).abs() < 1e-6);
+
+        let store2 = DualBrainStore::init_project(&lh, &p2, "proj-two", None).unwrap();
+        let m2 = store2.get_settings_map();
+        assert_eq!(m2["recall.default_token_budget"], serde_json::json!(2400));
+        assert!((m2["media.link_threshold"].as_f64().unwrap() - 0.83).abs() < 1e-6);
+        assert_eq!(m2["attention.quiet_start"], serde_json::json!(23));
+
+        // Reset restores factory defaults in both active project and global config.toml
+        let reset_map = store2.reset_settings_to_factory_defaults().unwrap();
+        assert_eq!(reset_map["recall.default_token_budget"], serde_json::json!(1500));
+        let reset_global = LociraConfig::load_or_default(&lh.join("config.toml")).unwrap();
+        assert_eq!(reset_global.recall.default_token_budget, 1500);
+        assert_eq!(reset_global.attention.quiet_hours.start_hour, 22);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn active_attention_list_keeps_in_flight_first_and_startup_recovers_stale() {
+        let base = std::env::temp_dir().join(format!("locira_att_recover_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&lh, &proj, "att-rec", None).unwrap();
+        let id1 = store
+            .upsert_attention_item(
+                "reminder:one",
+                AttentionKind::Reminder,
+                BrainRegion::Pfc,
+                "First active task",
+                "Working in Hermes",
+                None,
+                None,
+                None,
+                None,
+                None,
+                0.70,
+                false,
+            )
+            .unwrap();
+        let id2 = store
+            .upsert_attention_item(
+                "reminder:two",
+                AttentionKind::Reminder,
+                BrainRegion::Pfc,
+                "Higher score open task",
+                "Waiting in queue",
+                None,
+                None,
+                None,
+                None,
+                None,
+                0.95,
+                false,
+            )
+            .unwrap();
+
+        assert!(store.mark_attention_in_flight(id1).unwrap());
+        let active = store.list_attention_pokes(Some("active"), 50).unwrap();
+        assert_eq!(active.len(), 2);
+        assert_eq!(active[0].id, id1);
+        assert_eq!(active[0].status, AttentionStatus::InFlight);
+        assert_eq!(active[1].id, id2);
+
+        let recovered = store.recover_stale_in_flight_pokes().unwrap();
+        assert_eq!(recovered, 1);
+        let after = store.list_attention_pokes(Some("open"), 50).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].id, id2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scan_attention_pokes_ignores_self_feeding_poke_turns() {
+        let base = std::env::temp_dir().join(format!("locira_att_loop_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&lh, &proj, "att-loop", None).unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::AgentInferred,
+                    title: "Turn local-abc: [LOCIRA ATTENTION POKE #99 (deadline, score=0.85)]".into(),
+                    content: "Reminder: due tomorrow [LOCIRA ATTENTION POKE #99]".into(),
+                    topic_path: None,
+                    permanent: true,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: Some(Utc::now().timestamp() + 3600),
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Comet,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Pay utilities before Friday".into(),
+                    content: "Reminder due tomorrow".into(),
+                    topic_path: None,
+                    permanent: true,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: true,
+                    ephemeral: true,
+                    event_time: Some(Utc::now().timestamp() + 3600),
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Warning,
+                    modality: Modality::Text,
+                    origin: Origin::Consolidation,
+                    title: "Hardware".into(),
+                    content: "Workstation specs: 59 GB RAM host connected to compute node.".into(),
+                    topic_path: None,
+                    permanent: true,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: Some(Utc::now().timestamp() - 30 * 86_400),
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "mychart-health-snapshot-2026-11-29.md".into(),
+                    content: "Historical lab snapshot captured 2026-11-29.".into(),
+                    topic_path: None,
+                    permanent: true,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let _ = store.scan_attention_pokes().unwrap();
+        let pokes = store.list_attention_pokes(Some("all"), 50).unwrap();
+        assert!(!pokes
+            .iter()
+            .any(|p| p.title.contains("[LOCIRA ATTENTION POKE #99")));
+        assert!(!pokes.iter().any(|p| p.title == "Hardware"));
+        assert!(!pokes
+            .iter()
+            .any(|p| p.title == "mychart-health-snapshot-2026-11-29.md"));
+        assert!(pokes
+            .iter()
+            .any(|p| p.title.contains("Pay utilities before Friday")));
 
         let _ = std::fs::remove_dir_all(&base);
     }

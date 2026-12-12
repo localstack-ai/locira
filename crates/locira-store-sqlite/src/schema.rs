@@ -349,4 +349,17 @@ CREATE TABLE IF NOT EXISTS ambient_cursors (
     byte_offset INTEGER NOT NULL DEFAULT 0,
     updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS recall_traces (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    recall_id      TEXT NOT NULL UNIQUE,
+    query          TEXT NOT NULL,
+    intent         TEXT NOT NULL,
+    source         TEXT NOT NULL DEFAULT 'unknown',
+    total_ms       REAL NOT NULL DEFAULT 0.0,
+    item_count     INTEGER NOT NULL DEFAULT 0,
+    trace_json     TEXT NOT NULL,
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recall_traces_created ON recall_traces(created_at DESC, id DESC);
 "#;

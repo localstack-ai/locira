@@ -571,6 +571,83 @@ pub async fn consolidate_batch_with_options(
     Ok(parsed)
 }
 
+fn default_curiosity_novelty() -> f64 {
+    0.72
+}
+
+fn default_curiosity_relevance() -> f64 {
+    0.74
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuriosityResearchOutput {
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub topic_path: Option<String>,
+    #[serde(default = "default_curiosity_novelty")]
+    pub novelty_score: f64,
+    #[serde(default = "default_curiosity_relevance")]
+    pub relevance_score: f64,
+    #[serde(default)]
+    pub cross_topic_bridge: bool,
+    #[serde(default)]
+    pub follow_up_question: Option<String>,
+}
+
+const CURIOSITY_RESEARCH_SYSTEM_PROMPT: &str = r#"You are Locira's Curiosity Synthesizer.
+Given a knowledge gap or curiosity question and supporting memory snippets, synthesize a concise, grounded, provisional discovery insight.
+Return ONLY a single valid JSON object matching this schema:
+{
+  "title": "Short descriptive discovery title",
+  "content": "Concise synthesis answering the gap based on the provided context. Clearly mark hypotheses vs established facts; never invent private data.",
+  "topic_path": "optional/domain/subtopic",
+  "novelty_score": 0.0,
+  "relevance_score": 0.0,
+  "cross_topic_bridge": true,
+  "follow_up_question": "optional crisp next question or null"
+}"#;
+
+pub fn parse_curiosity_research_json(raw: &str) -> Result<CuriosityResearchOutput> {
+    let json_slice = extract_json_object(raw)
+        .ok_or_else(|| anyhow!("Curiosity LLM output did not contain a JSON object"))?;
+    let mut parsed: CuriosityResearchOutput = serde_json::from_str(json_slice)
+        .with_context(|| format!("Failed to parse curiosity JSON payload: {json_slice}"))?;
+    parsed.title = parsed.title.trim().to_string();
+    parsed.content = parsed.content.trim().to_string();
+    if parsed.title.is_empty() || parsed.content.is_empty() {
+        return Err(anyhow!("Curiosity LLM returned empty title or content"));
+    }
+    parsed.novelty_score = parsed.novelty_score.clamp(0.0, 1.0);
+    parsed.relevance_score = parsed.relevance_score.clamp(0.0, 1.0);
+    parsed.topic_path = parsed
+        .topic_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    parsed.follow_up_question = parsed
+        .follow_up_question
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(parsed)
+}
+
+pub async fn research_curiosity_gap(
+    cfg: &SleepSection,
+    gap_title: &str,
+    gap_body: &str,
+    context_snippets: &[(i64, String, String)],
+) -> Result<CuriosityResearchOutput> {
+    let mut user_prompt = format!("Curiosity Gap: {gap_title}\nPrompt: {gap_body}\n");
+    if !context_snippets.is_empty() {
+        user_prompt.push_str("\nRelated Memory Snippets:\n");
+        for (id, title, excerpt) in context_snippets {
+            user_prompt.push_str(&format!("- [#{id}] {title}: {excerpt}\n"));
+        }
+    }
+    let raw = send_chat_prompt(cfg, CURIOSITY_RESEARCH_SYSTEM_PROMPT, &user_prompt, 900, true).await?;
+    parse_curiosity_research_json(&raw)
+}
+
 pub async fn test_sleep_model(cfg: &SleepSection) -> SleepModelTestResult {
     let t0 = Instant::now();
     let endpoint = endpoint_preview(cfg);
@@ -1093,5 +1170,20 @@ Let me reason about JSON: {"fake": true}
         assert_eq!(parsed.curiosity_questions.len(), 1);
         assert_eq!(parsed.self_reflections.len(), 1);
         assert_eq!(parsed.self_reflections[0].predicate, "likes");
+    }
+
+    #[test]
+    fn curiosity_research_parser_extracts_valid_output() {
+        let raw = "<think>reasoning</think>\n```json\n{\"title\":\"Miso-Lemon Umami Synergy\",\"content\":\"Glutamates amplify volatile citrus esters while acid cuts lipid saturation.\",\"topic_path\":\"cooking/sauces\",\"novelty_score\":1.4,\"relevance_score\":0.88,\"cross_topic_bridge\":true,\"follow_up_question\":\"What ratio balances unsalted butter?\"}\n```";
+        let out = parse_curiosity_research_json(raw).unwrap();
+        assert_eq!(out.title, "Miso-Lemon Umami Synergy");
+        assert!((out.novelty_score - 1.0).abs() < 1e-9);
+        assert!((out.relevance_score - 0.88).abs() < 1e-9);
+        assert!(out.cross_topic_bridge);
+        assert_eq!(out.topic_path.as_deref(), Some("cooking/sauces"));
+        assert_eq!(
+            out.follow_up_question.as_deref(),
+            Some("What ratio balances unsalted butter?")
+        );
     }
 }

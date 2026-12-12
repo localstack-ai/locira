@@ -3,6 +3,7 @@ use crate::types::{AttentionDispatchResult, AttentionItem, AttentionKind, Autono
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, TimeZone, Timelike};
 use regex::Regex;
 use serde_json::json;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -45,6 +46,20 @@ pub fn is_birthday(text: &str) -> bool {
 
 pub fn is_explicit_reminder(text: &str) -> bool {
     reminder_re().is_match(text)
+}
+
+fn deadline_cue_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(deadline|due|due by|due date|appointment|scheduled for|auto-renewal|expires|expiring|overdue)\b",
+        )
+        .unwrap()
+    })
+}
+
+pub fn has_deadline_cue(text: &str) -> bool {
+    deadline_cue_re().is_match(text)
 }
 
 pub fn is_time_bound(text: &str) -> bool {
@@ -296,7 +311,7 @@ Instruction: Share this newly researched insight concisely with the user in 2-3 
         .map(|p| format!("\nProject Directory: {p}"))
         .unwrap_or_default();
     format!(
-        "[LOCIRA ATTENTION POKE #{id} ({kind}, score={score:.2})]\nTitle: {title}\nDetails: {body}{proj}\nInstruction: {mode}\nWhen done or deferred, resolve this poke with `locira_poke_resolve(id={id}, status=\"done\" | \"snoozed\")` (or `locira poke resolve {id} --done`).",
+        "[LOCIRA ATTENTION POKE #{id} ({kind}, score={score:.2})]\nTitle: {title}\nDetails: {body}{proj}\nInstruction: {mode}\nIf you delegate sub-tasks to other bots and are still waiting for their replies when your turn ends, snooze this poke with `locira_poke_resolve(id={id}, status=\"snoozed\", snooze_hours=1, note=\"Waiting on delegated bots\")` so Locira checks back automatically.\nWhen done, resolve this poke with `locira_poke_resolve(id={id}, status=\"done\", note=\"<concise summary>\")` (or `locira poke resolve {id} --done`).",
         id = item.id,
         kind = item.kind.as_str(),
         score = item.score,
@@ -348,6 +363,17 @@ pub fn executor_command_preview(
                 Some(("agy".into(), vec!["chat".into(), prompt.to_string()]))
             }
         }
+        "openclaw" => {
+            let url = webhook_url.trim();
+            if !url.is_empty() {
+                Some(("POST".into(), vec![url.to_string()]))
+            } else {
+                Some((
+                    "openclaw".into(),
+                    vec!["agent".into(), "--message".into(), prompt.to_string()],
+                ))
+            }
+        }
         "webhook" => {
             let url = webhook_url.trim();
             if url.is_empty() {
@@ -382,6 +408,299 @@ fn format_preview(program: &str, args: &[String]) -> String {
     parts.join(" ")
 }
 
+pub fn resolve_program_path(prog: &str) -> (String, bool) {
+    let trimmed = prog.trim();
+    if trimmed.is_empty() {
+        return (String::new(), false);
+    }
+    if trimmed.contains('/') {
+        let p = Path::new(trimmed);
+        return (trimmed.to_string(), p.is_file());
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default();
+    let home = crate::brains::user_home_dir();
+    let mut extras = vec![
+        home.join(".local/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".local/share/pnpm"),
+        home.join(".bun/bin"),
+        home.join(".cargo/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+    ];
+    if let Ok(rd) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut nvm_bins: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path().join("bin"))
+            .filter(|p| p.is_dir())
+            .collect();
+        nvm_bins.sort();
+        nvm_bins.reverse();
+        extras.extend(nvm_bins);
+    }
+    for extra in extras {
+        if !dirs.contains(&extra) {
+            dirs.push(extra);
+        }
+    }
+    for dir in dirs {
+        let cand = dir.join(trimmed);
+        if cand.is_file() {
+            return (cand.to_string_lossy().into_owned(), true);
+        }
+    }
+    (trimmed.to_string(), false)
+}
+
+pub fn build_hermes_desktop_title(item: &AttentionItem) -> String {
+    let cleaned: String = item
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(38)
+        .collect();
+    if item.attempt_count > 0 {
+        format!(
+            "Locira #{} (Run {}): {}",
+            item.id,
+            item.attempt_count + 1,
+            cleaned
+        )
+    } else {
+        format!("Locira #{}: {}", item.id, cleaned)
+    }
+}
+
+pub fn build_executor_command(
+    cfg: &AttentionSection,
+    prompt: &str,
+    project_root: Option<&str>,
+) -> Option<(String, Vec<String>)> {
+    build_executor_command_with_title(cfg, prompt, project_root, None)
+}
+
+pub fn build_executor_command_with_title(
+    cfg: &AttentionSection,
+    prompt: &str,
+    project_root: Option<&str>,
+    session_title: Option<&str>,
+) -> Option<(String, Vec<String>)> {
+    let norm = cfg.executor.trim().to_ascii_lowercase();
+    let bin_override = cfg.executor_bin.trim();
+    let model = cfg.executor_model.trim();
+    let extra_args: Vec<String> = cfg
+        .executor_args
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let bin_or = |default_bin: &str| -> String {
+        if bin_override.is_empty() {
+            default_bin.to_string()
+        } else {
+            bin_override.to_string()
+        }
+    };
+
+    match norm.as_str() {
+        "none" | "" => None,
+        "hermes" => {
+            let mut args = Vec::new();
+            let prof = cfg.hermes_profile.trim();
+            if !prof.is_empty() && !prof.eq_ignore_ascii_case("default") {
+                args.push("-p".into());
+                args.push(prof.to_string());
+            }
+            args.push("chat".into());
+            if cfg.hermes_desktop {
+                let use_bot_chat = cfg.hermes_session_mode.trim().eq_ignore_ascii_case("bot_chat");
+                if use_bot_chat {
+                    let home_dir = crate::brains::user_home_dir().to_string_lossy().into_owned();
+                    args.push("--in".into());
+                    args.push(home_dir);
+                    args.push("--source".into());
+                    args.push("desktop".into());
+                    args.push("-c".into());
+                    args.push("Bot Chat".into());
+                    args.push("--create-if-missing".into());
+                } else {
+                    args.push("--source".into());
+                    args.push("desktop".into());
+                    if let Some(title) = session_title.map(str::trim).filter(|s| !s.is_empty()) {
+                        args.push("-c".into());
+                        args.push(title.to_string());
+                        args.push("--create-if-missing".into());
+                    }
+                }
+            }
+            args.push("-Q".into());
+            args.push("--oneshot".into());
+            if !model.is_empty() {
+                args.push("-m".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push("-q".into());
+            args.push(prompt.to_string());
+            Some((bin_or("hermes"), args))
+        }
+        "claude-code" => {
+            let mut args = Vec::new();
+            if !model.is_empty() {
+                args.push("--model".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push("-p".into());
+            args.push(prompt.to_string());
+            Some((bin_or("claude"), args))
+        }
+        "codex" => {
+            let mut args = vec!["exec".to_string()];
+            if let Some(root) = project_root.filter(|r| !r.trim().is_empty()) {
+                args.push("-C".into());
+                args.push(root.to_string());
+            }
+            if !model.is_empty() {
+                args.push("-m".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push(prompt.to_string());
+            Some((bin_or("codex"), args))
+        }
+        "gemini-cli" => {
+            let mut args = Vec::new();
+            if !model.is_empty() {
+                args.push("-m".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push("-p".into());
+            args.push(prompt.to_string());
+            Some((bin_or("gemini"), args))
+        }
+        "opencode" => {
+            let mut args = vec!["run".to_string()];
+            if !model.is_empty() {
+                args.push("-m".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push(prompt.to_string());
+            Some((bin_or("opencode"), args))
+        }
+        "pi" => {
+            let mut args = Vec::new();
+            if !model.is_empty() {
+                args.push("--model".into());
+                args.push(model.to_string());
+            }
+            args.extend(extra_args);
+            args.push("-p".into());
+            args.push(prompt.to_string());
+            Some((bin_or("pi"), args))
+        }
+        "antigravity" => {
+            let url = cfg.webhook_url.trim();
+            if !url.is_empty() {
+                Some(("POST".into(), vec![url.to_string()]))
+            } else {
+                let mut args = vec!["chat".to_string()];
+                args.extend(extra_args);
+                args.push(prompt.to_string());
+                Some((bin_or("agy"), args))
+            }
+        }
+        "openclaw" => {
+            let url = cfg.webhook_url.trim();
+            if !url.is_empty() {
+                Some(("POST".into(), vec![url.to_string()]))
+            } else {
+                let mut args = vec!["agent".to_string()];
+                if !model.is_empty() {
+                    args.push("--model".into());
+                    args.push(model.to_string());
+                }
+                args.extend(extra_args);
+                args.push("--message".into());
+                args.push(prompt.to_string());
+                Some((bin_or("openclaw"), args))
+            }
+        }
+        "webhook" => {
+            let url = cfg.webhook_url.trim();
+            if url.is_empty() {
+                None
+            } else {
+                Some(("POST".into(), vec![url.to_string()]))
+            }
+        }
+        "custom" => {
+            let cmd = cfg.executor_cmd.trim();
+            if cmd.is_empty() {
+                None
+            } else {
+                Some(("sh".into(), vec!["-lc".into(), cmd.to_string()]))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn send_desktop_notification_sync(
+    notify_cmd: &str,
+    title: &str,
+    body: &str,
+) -> Result<String, String> {
+    let custom = notify_cmd.trim();
+    if !custom.is_empty() {
+        let out = if custom.contains(char::is_whitespace) {
+            std::process::Command::new("sh")
+                .args(["-lc", custom])
+                .env("LOCIRA_ALERT_TITLE", title)
+                .env("LOCIRA_ALERT_BODY", body)
+                .output()
+        } else {
+            let (prog, _) = resolve_program_path(custom);
+            std::process::Command::new(&prog)
+                .args([title, body])
+                .env("LOCIRA_ALERT_TITLE", title)
+                .env("LOCIRA_ALERT_BODY", body)
+                .output()
+        };
+        return match out {
+            Ok(o) if o.status.success() => Ok(format!("Sent via custom notify_cmd ({custom})")),
+            Ok(o) => Err(format!(
+                "notify_cmd '{custom}' exited {}: {}",
+                o.status,
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => Err(format!("Failed to launch notify_cmd '{custom}': {e}")),
+        };
+    }
+
+    let (notify_prog, exists) = resolve_program_path("notify-send");
+    if !exists {
+        return Err("notify-send binary not found on PATH".into());
+    }
+    match std::process::Command::new(&notify_prog)
+        .args([title, body])
+        .output()
+    {
+        Ok(o) if o.status.success() => Ok("Sent via notify-send".into()),
+        Ok(o) => Err(format!(
+            "notify-send exited {}: {}",
+            o.status,
+            String::from_utf8_lossy(&o.stderr).trim()
+        )),
+        Err(e) => Err(format!("Failed to launch notify-send: {e}")),
+    }
+}
+
 /// Dispatch an attention poke through the configured autonomous channel (or return dry-run preview).
 pub async fn dispatch_poke(
     item: &AttentionItem,
@@ -397,10 +716,9 @@ pub async fn dispatch_poke(
     if !dry_run && cfg.desktop_notify {
         let title = format!("Locira Alert ({})", item.kind.as_str());
         let body = item.title.clone();
+        let notify_cmd = cfg.notify_cmd.clone();
         tokio::task::spawn_blocking(move || {
-            let _ = std::process::Command::new("notify-send")
-                .args([&title, &body])
-                .output();
+            let _ = send_desktop_notification_sync(&notify_cmd, &title, &body);
         });
     }
 
@@ -422,13 +740,10 @@ pub async fn dispatch_poke(
         };
     }
 
-    let Some((prog, args)) = executor_command_preview(
-        &executor,
-        &cfg.executor_cmd,
-        &cfg.webhook_url,
-        &prompt,
-        item.project_root.as_deref(),
-    ) else {
+    let desktop_title = build_hermes_desktop_title(item);
+    let Some((prog, args)) =
+        build_executor_command_with_title(cfg, &prompt, item.project_root.as_deref(), Some(&desktop_title))
+    else {
         return AttentionDispatchResult {
             poke_id: item.id,
             executor,
@@ -441,6 +756,7 @@ pub async fn dispatch_poke(
         };
     };
 
+    let hermes_prof = cfg.hermes_profile.trim().to_string();
     let preview = format_preview(&prog, &args);
     if dry_run {
         return AttentionDispatchResult {
@@ -530,33 +846,94 @@ pub async fn dispatch_poke(
     let item_title = item.title.clone();
     let autonomy_str = autonomy.as_str().to_string();
     let cwd = item.project_root.clone();
-    let prog_run = prog.clone();
+    let (resolved_prog, _) = resolve_program_path(&prog);
     let args_run = args.clone();
     let prompt_env = prompt.clone();
+    let exec_name = executor.clone();
+    let hermes_prof_env = hermes_prof.clone();
+    let timeout_secs = cfg.dispatch_timeout_secs.clamp(60, 7200);
+    let exec_prog_err = prog.clone();
 
     let exec_res = tokio::task::spawn_blocking(move || {
-        let mut cmd = std::process::Command::new(&prog_run);
+        use std::io::Read;
+        let mut cmd = std::process::Command::new(&resolved_prog);
         cmd.args(&args_run)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .env("LOCIRA_POKE_ID", &item_id_str)
             .env("LOCIRA_POKE_TITLE", &item_title)
             .env("LOCIRA_POKE_PROMPT", &prompt_env)
             .env("LOCIRA_POKE_JSON", &item_json)
             .env("LOCIRA_POKE_AUTONOMY", &autonomy_str);
+        if exec_name == "hermes"
+            && !hermes_prof_env.is_empty()
+            && !hermes_prof_env.eq_ignore_ascii_case("default")
+        {
+            cmd.env("HERMES_PROFILE", &hermes_prof_env);
+        }
         if let Some(dir) = cwd.filter(|d| !d.trim().is_empty() && std::path::Path::new(d).is_dir()) {
             cmd.current_dir(dir);
         }
-        cmd.output()
+
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to execute '{exec_prog_err}': {e}"))?;
+        let out_pipe = child.stdout.take();
+        let err_pipe = child.stderr.take();
+        let out_reader = std::thread::spawn(move || -> Vec<u8> {
+            let mut buf = Vec::new();
+            if let Some(mut r) = out_pipe {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_reader = std::thread::spawn(move || -> Vec<u8> {
+            let mut buf = Vec::new();
+            if let Some(mut r) = err_pipe {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        });
+
+        let started = std::time::Instant::now();
+        let deadline = Duration::from_secs(timeout_secs);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Ok(st),
+                Ok(None) => {
+                    if started.elapsed() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(format!(
+                            "Timed out after {timeout_secs}s waiting for agent process to exit — if Hermes delegated work to other bots, check Hermes Desktop or increase Agent Wait Timeout in Settings."
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    break Err(format!("Failed while waiting for '{exec_prog_err}': {e}"));
+                }
+            }
+        }?;
+
+        let stdout = out_reader.join().unwrap_or_default();
+        let stderr = err_reader.join().unwrap_or_default();
+        Ok::<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String>((status, stdout, stderr))
     })
     .await;
 
     match exec_res {
-        Ok(Ok(out)) => {
-            let stdout_s = String::from_utf8_lossy(&out.stdout);
-            let stderr_s = String::from_utf8_lossy(&out.stderr);
-            let combined = format!("{}{}", stdout_s.trim(), if stderr_s.trim().is_empty() { "" } else { " | " });
+        Ok(Ok((status, stdout, stderr))) => {
+            let stdout_s = String::from_utf8_lossy(&stdout);
+            let stderr_s = String::from_utf8_lossy(&stderr);
+            let combined = format!(
+                "{}{}",
+                stdout_s.trim(),
+                if stderr_s.trim().is_empty() { "" } else { " | " }
+            );
             let combined_full = format!("{combined}{}", stderr_s.trim());
             let excerpt = combined_full.chars().take(280).collect::<String>();
-            if out.status.success() {
+            if status.success() {
                 AttentionDispatchResult {
                     poke_id: item.id,
                     executor,
@@ -575,12 +952,16 @@ pub async fn dispatch_poke(
                     dry_run: false,
                     launched: false,
                     command_preview: preview,
-                    output_excerpt: Some(excerpt),
-                    error: Some(format!("Exited with status {}", out.status)),
+                    output_excerpt: Some(excerpt.clone()),
+                    error: Some(if excerpt.is_empty() {
+                        format!("Exited with status {status}")
+                    } else {
+                        format!("Exited with status {status}: {excerpt}")
+                    }),
                 }
             }
         }
-        Ok(Err(e)) => AttentionDispatchResult {
+        Ok(Err(err_msg)) => AttentionDispatchResult {
             poke_id: item.id,
             executor,
             autonomy,
@@ -588,7 +969,7 @@ pub async fn dispatch_poke(
             launched: false,
             command_preview: preview,
             output_excerpt: None,
-            error: Some(format!("Failed to execute '{prog}': {e}")),
+            error: Some(err_msg),
         },
         Err(e) => AttentionDispatchResult {
             poke_id: item.id,
@@ -600,6 +981,416 @@ pub async fn dispatch_poke(
             output_excerpt: None,
             error: Some(e.to_string()),
         },
+    }
+}
+
+pub async fn test_attention_channel(cfg: &AttentionSection, mode: &str) -> serde_json::Value {
+    let norm_mode = mode.trim().to_ascii_lowercase();
+    let test_item = AttentionItem {
+        id: 0,
+        dedupe_key: "locira:test_ping".into(),
+        kind: AttentionKind::Reminder,
+        brain_region: crate::types::BrainRegion::Pfc,
+        title: "Locira Test Ping".into(),
+        body: "Connectivity test from Locira Control Center. Reply with OK.".into(),
+        project_uid: None,
+        project_root: None,
+        source_store: None,
+        source_item_id: None,
+        due_at: None,
+        score: 1.0,
+        status: crate::types::AttentionStatus::Open,
+        autonomy: Some(AutonomyLevel::Propose),
+        last_poked_at: None,
+        snoozed_until: None,
+        attempt_count: 0,
+        last_dispatch_result: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+
+    if norm_mode == "notify" {
+        let notify_cmd = cfg.notify_cmd.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            send_desktop_notification_sync(
+                &notify_cmd,
+                "Locira Test Notification",
+                "3D Living Brain notifications are active ✓",
+            )
+        })
+        .await;
+        return match res {
+            Ok(Ok(msg)) => json!({
+                "ok": true,
+                "mode": "notify",
+                "desktop_notify_enabled": cfg.desktop_notify,
+                "notify_cmd": cfg.notify_cmd,
+                "message": format!("{msg} (plus 3D PFC pulse)")
+            }),
+            Ok(Err(err)) => json!({
+                "ok": false,
+                "mode": "notify",
+                "desktop_notify_enabled": cfg.desktop_notify,
+                "notify_cmd": cfg.notify_cmd,
+                "error": err
+            }),
+            Err(e) => json!({
+                "ok": false,
+                "mode": "notify",
+                "error": e.to_string()
+            }),
+        };
+    }
+
+    if norm_mode == "live" {
+        let exec_norm = cfg.executor.trim().to_ascii_lowercase();
+        if exec_norm == "none" || exec_norm.is_empty() {
+            return json!({
+                "ok": false,
+                "mode": "live",
+                "error": "Select an Executor (for example Hermes Agent, OpenClaw, Claude Code, HTTP Webhook, or Custom) before running Live Test."
+            });
+        }
+        let mut live_item = test_item.clone();
+        live_item.title = format!("Live Test {}", Local::now().format("%H:%M:%S"));
+        let res = dispatch_poke(&live_item, cfg, false).await;
+        return json!({
+            "ok": res.launched && res.error.is_none(),
+            "mode": "live",
+            "hermes_desktop": cfg.hermes_desktop,
+            "hermes_session_mode": cfg.hermes_session_mode,
+            "dispatch_result": res,
+        });
+    }
+
+    // Default: dry_run preview + binary existence check
+    let res = dispatch_poke(&test_item, cfg, true).await;
+    let prompt_preview = build_poke_prompt(&test_item, AutonomyLevel::Propose);
+    let preview_title = build_hermes_desktop_title(&test_item);
+    let (binary_resolved, binary_exists) =
+        match build_executor_command_with_title(cfg, &prompt_preview, None, Some(&preview_title)) {
+            Some((prog, _)) if prog == "POST" => {
+                (cfg.webhook_url.clone(), !cfg.webhook_url.trim().is_empty())
+            }
+            Some((prog, _)) => resolve_program_path(&prog),
+            None => (String::new(), false),
+        };
+    json!({
+        "ok": true,
+        "mode": "dry_run",
+        "executor": cfg.executor,
+        "hermes_profile": cfg.hermes_profile,
+        "hermes_desktop": cfg.hermes_desktop,
+        "hermes_session_mode": cfg.hermes_session_mode,
+        "desktop_notify": cfg.desktop_notify,
+        "command_preview": res.command_preview,
+        "binary_resolved": binary_resolved,
+        "binary_exists": binary_exists,
+        "output_excerpt": res.output_excerpt,
+        "error": res.error,
+    })
+}
+
+/// Launch the Hermes Electron Desktop app (unless already running) so live Locira turns are visible on screen.
+pub fn launch_hermes_desktop(cfg: &AttentionSection) -> serde_json::Value {
+    let bin_cand = if cfg.executor.trim().eq_ignore_ascii_case("hermes")
+        && !cfg.executor_bin.trim().is_empty()
+    {
+        cfg.executor_bin.trim().to_string()
+    } else {
+        "hermes".to_string()
+    };
+    let (resolved_bin, exists) = resolve_program_path(&bin_cand);
+    if !exists {
+        return json!({
+            "ok": false,
+            "error": format!("Hermes executable '{bin_cand}' was not found on your system.")
+        });
+    }
+
+    let already_running = std::process::Command::new("pgrep")
+        .args(["-f", r"apps/desktop/release.*Hermes|hermes desktop"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if already_running {
+        return json!({
+            "ok": true,
+            "already_running": true,
+            "launched": false,
+            "message": "Hermes Desktop is already running — watch your active Locira sessions stream in its sidebar."
+        });
+    }
+
+    let mut cmd = std::process::Command::new(&resolved_bin);
+    cmd.args(["desktop", "--skip-build"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(_child) => json!({
+            "ok": true,
+            "already_running": false,
+            "launched": true,
+            "message": "Launched Hermes Desktop App (--skip-build). Active Locira sessions will stream live in its sidebar."
+        }),
+        Err(e) => json!({
+            "ok": false,
+            "error": format!("Failed to launch Hermes Desktop via '{resolved_bin}': {e}")
+        }),
+    }
+}
+
+pub fn discover_harnesses(cfg: &crate::config::LociraConfig, user_home: &Path) -> serde_json::Value {
+    struct HarnessSpec {
+        id: &'static str,
+        name: &'static str,
+        kind: &'static str,
+        default_bin: &'static str,
+        ambient_rel: Option<&'static str>,
+        mcp_snippet: &'static str,
+    }
+    const SPECS: [HarnessSpec; 10] = [
+        HarnessSpec {
+            id: "hermes",
+            name: "Hermes Agent",
+            kind: "cli",
+            default_bin: "hermes",
+            ambient_rel: Some(".hermes/sessions"),
+            mcp_snippet: "memory:\n  provider: locira\n  # locira brains assign-hermes <brain-id> --hermes-profile boss",
+        },
+        HarnessSpec {
+            id: "claude-code",
+            name: "Claude Code",
+            kind: "cli",
+            default_bin: "claude",
+            ambient_rel: Some(".claude/projects"),
+            mcp_snippet: "claude mcp add locira -- locira mcp",
+        },
+        HarnessSpec {
+            id: "codex",
+            name: "OpenAI Codex CLI",
+            kind: "cli",
+            default_bin: "codex",
+            ambient_rel: Some(".codex/sessions"),
+            mcp_snippet: "codex mcp add locira -- locira mcp",
+        },
+        HarnessSpec {
+            id: "gemini-cli",
+            name: "Gemini CLI",
+            kind: "cli",
+            default_bin: "gemini",
+            ambient_rel: Some(".gemini/tmp"),
+            mcp_snippet: "gemini mcp add locira locira mcp",
+        },
+        HarnessSpec {
+            id: "opencode",
+            name: "OpenCode",
+            kind: "cli",
+            default_bin: "opencode",
+            ambient_rel: Some(".local/share/opencode"),
+            mcp_snippet: "\"mcp\": { \"locira\": { \"type\": \"local\", \"command\": [\"locira\", \"mcp\"] } }",
+        },
+        HarnessSpec {
+            id: "pi",
+            name: "Pi Coding Agent",
+            kind: "cli",
+            default_bin: "pi",
+            ambient_rel: Some(".pi"),
+            mcp_snippet: "locira mcp  # configure MCP command: [\"locira\", \"mcp\"]",
+        },
+        HarnessSpec {
+            id: "antigravity",
+            name: "Antigravity (AGY)",
+            kind: "cli",
+            default_bin: "agy",
+            ambient_rel: Some(".gemini/antigravity/brain"),
+            mcp_snippet: "{\"mcpServers\":{\"locira\":{\"command\":\"locira\",\"args\":[\"mcp\"]}}}",
+        },
+        HarnessSpec {
+            id: "openclaw",
+            name: "OpenClaw",
+            kind: "cli",
+            default_bin: "openclaw",
+            ambient_rel: Some(".openclaw"),
+            mcp_snippet: "{\"mcpServers\":{\"locira\":{\"command\":\"locira\",\"args\":[\"mcp\"]}}}",
+        },
+        HarnessSpec {
+            id: "webhook",
+            name: "HTTP Webhook",
+            kind: "webhook",
+            default_bin: "",
+            ambient_rel: None,
+            mcp_snippet: "POST JSON { poke_id, kind, title, body, prompt } -> webhook_url",
+        },
+        HarnessSpec {
+            id: "custom",
+            name: "Custom Shell Cmd",
+            kind: "shell",
+            default_bin: "sh",
+            ambient_rel: None,
+            mcp_snippet: "Receives $LOCIRA_POKE_PROMPT, $LOCIRA_POKE_TITLE, $LOCIRA_POKE_JSON",
+        },
+    ];
+
+    let active_exec = cfg.attention.executor.trim().to_ascii_lowercase();
+    let ambient_set: std::collections::HashSet<String> = cfg
+        .ambient
+        .sources
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+
+    let harnesses: Vec<serde_json::Value> = SPECS
+        .iter()
+        .map(|sp| {
+            let (resolved_bin, installed) = match sp.kind {
+                "webhook" => {
+                    let url = cfg.attention.webhook_url.trim();
+                    (url.to_string(), !url.is_empty())
+                }
+                "shell" => {
+                    let cmd = cfg.attention.executor_cmd.trim();
+                    (cmd.to_string(), !cmd.is_empty())
+                }
+                _ => {
+                    let bin = if active_exec == sp.id && !cfg.attention.executor_bin.trim().is_empty() {
+                        cfg.attention.executor_bin.trim()
+                    } else {
+                        sp.default_bin
+                    };
+                    resolve_program_path(bin)
+                }
+            };
+            let ambient_dir_exists = sp
+                .ambient_rel
+                .map(|rel| {
+                    user_home.join(rel).exists()
+                        || (sp.id == "hermes" && user_home.join(".hermes/profiles").exists())
+                })
+                .unwrap_or(false);
+            json!({
+                "id": sp.id,
+                "name": sp.name,
+                "kind": sp.kind,
+                "default_bin": sp.default_bin,
+                "resolved_bin": resolved_bin,
+                "installed": installed,
+                "active": active_exec == sp.id,
+                "ambient_supported": sp.ambient_rel.is_some(),
+                "ambient_enabled": ambient_set.contains(sp.id),
+                "ambient_dir_exists": ambient_dir_exists,
+                "mcp_snippet": sp.mcp_snippet,
+            })
+        })
+        .collect();
+
+    let hermes_profiles = crate::brains::discover_hermes_profiles(user_home);
+    let (notify_send_path, notify_send_installed) = resolve_program_path("notify-send");
+    let custom_nc = cfg.attention.notify_cmd.trim();
+    let (notify_cmd_resolved, notify_cmd_exists) = if custom_nc.is_empty() {
+        (String::new(), false)
+    } else if custom_nc.contains(char::is_whitespace) {
+        (custom_nc.to_string(), true)
+    } else {
+        resolve_program_path(custom_nc)
+    };
+
+    json!({
+        "harnesses": harnesses,
+        "hermes_profiles": hermes_profiles,
+        "notify": {
+            "notify_send_path": notify_send_path,
+            "notify_send_installed": notify_send_installed,
+            "notify_cmd": cfg.attention.notify_cmd,
+            "notify_cmd_resolved": notify_cmd_resolved,
+            "notify_cmd_exists": notify_cmd_exists,
+        }
+    })
+}
+
+fn read_proc_loadavg_1m() -> Option<f64> {
+    let raw = std::fs::read_to_string("/proc/loadavg").ok()?;
+    raw.split_whitespace().next()?.parse::<f64>().ok()
+}
+
+fn json_value_is_active(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(b) => *b,
+        serde_json::Value::Number(n) => n.as_f64().map(|x| x != 0.0).unwrap_or(true),
+        serde_json::Value::String(s) => !s.trim().is_empty(),
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(m) => !m.is_empty(),
+    }
+}
+
+fn detect_system_idle_with_load(
+    user_home: &Path,
+    sleep_running: bool,
+    last_activity_ts: i64,
+    now_ts: i64,
+    load1_opt: Option<f64>,
+) -> (bool, String) {
+    if sleep_running {
+        return (false, "Sleep consolidation is running".into());
+    }
+    if last_activity_ts > 0 && now_ts.saturating_sub(last_activity_ts) < 60 {
+        return (false, "Recent recall or MCP activity detected".into());
+    }
+    let gw_path = user_home.join(".hermes/gateway_state.json");
+    if let Ok(raw) = std::fs::read_to_string(&gw_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(aw) = val.get("active_work") {
+                if json_value_is_active(aw) {
+                    return (false, "Hermes gateway has active work in progress".into());
+                }
+            }
+        }
+    }
+    if let Some(load1) = load1_opt {
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4) as f64;
+        if load1 > cpus * 0.55 {
+            return (
+                false,
+                format!("System busy (1m load {load1:.2} across {cpus:.0} threads)"),
+            );
+        }
+    }
+    (true, "System idle — parallel burst enabled".into())
+}
+
+/// Checks sleep state, recent Locira activity, Hermes gateway active work, and CPU load
+/// to decide whether up to `idle_max_concurrent` attention pokes may run in parallel.
+pub fn detect_system_idle(
+    user_home: &Path,
+    sleep_running: bool,
+    last_activity_ts: i64,
+    now_ts: i64,
+) -> (bool, String) {
+    detect_system_idle_with_load(
+        user_home,
+        sleep_running,
+        last_activity_ts,
+        now_ts,
+        read_proc_loadavg_1m(),
+    )
+}
+
+/// Computes effective concurrent dispatch slots given idle status and single-poke mode.
+pub fn effective_attention_concurrency(
+    cfg: &AttentionSection,
+    idle: bool,
+    specific_poke: bool,
+) -> usize {
+    if specific_poke {
+        1
+    } else if idle {
+        cfg.idle_max_concurrent.max(cfg.max_concurrent).clamp(1, 8)
+    } else {
+        cfg.max_concurrent.clamp(1, 8)
     }
 }
 
@@ -637,6 +1428,8 @@ mod tests {
     fn parses_dates_and_scores_urgency() {
         let now = 1_700_000_000i64;
         assert!(is_time_bound("Release deadline 2026-12-20"));
+        assert!(has_deadline_cue("Deadline tomorrow 18:00"));
+        assert!(!has_deadline_cue("mychart-health-snapshot-2026-11-29.md"));
         assert!(parse_due_date("Release deadline 2026-12-20", now).is_some());
         assert!(parse_due_date("Reminder tomorrow morning", now).unwrap() > now);
         assert!(parse_due_date("Check in 3 days", now).unwrap() > now + 2 * 86400);
@@ -657,6 +1450,7 @@ mod tests {
             "pi",
             "hermes",
             "antigravity",
+            "openclaw",
         ] {
             let p = executor_command_preview(ex, "", "", "hello", Some("/tmp/repo"));
             assert!(p.is_some(), "missing adapter for {ex}");
@@ -709,5 +1503,116 @@ mod tests {
         let capped = score_curiosity_gap(1.0, 0, 1.0, true, 0.62);
         assert!((capped - 0.62).abs() < 1e-9);
         assert!((score_discovery(0.8, 0.8, true) - 0.87).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn hermes_profile_and_all_harnesses_build_expected_commands() {
+        let mut cfg = AttentionSection::default();
+        cfg.executor = "hermes".into();
+        cfg.hermes_profile = "boss".into();
+        cfg.executor_model = "qwen4".into();
+        cfg.default_autonomy = "propose".into();
+
+        let item = sample_item();
+        let res = dispatch_poke(&item, &cfg, true).await;
+        assert!(res.dry_run);
+        assert!(res.command_preview.contains("hermes -p boss chat --source desktop -c \"Locira #42:"));
+        assert!(res.command_preview.contains("--create-if-missing -Q --oneshot -m qwen4 -q"));
+        assert!(build_hermes_desktop_title(&item).chars().count() <= 60);
+
+        let dry_json = test_attention_channel(&cfg, "dry_run").await;
+        assert_eq!(dry_json["ok"], true);
+        assert_eq!(dry_json["mode"], "dry_run");
+        assert_eq!(dry_json["hermes_profile"], "boss");
+        assert_eq!(dry_json["hermes_desktop"], true);
+        assert_eq!(dry_json["hermes_session_mode"], "per_poke");
+        assert!(dry_json["command_preview"]
+            .as_str()
+            .unwrap()
+            .contains("-c \"Locira #0:"));
+
+        // Optional canonical Bot Chat mode
+        cfg.hermes_session_mode = "bot_chat".into();
+        let res_bot = dispatch_poke(&item, &cfg, true).await;
+        assert!(res_bot.command_preview.contains("hermes -p boss chat --in "));
+        assert!(res_bot.command_preview.contains("--source desktop -c \"Bot Chat\" --create-if-missing -Q --oneshot -m qwen4 -q"));
+
+        // When hermes_desktop is disabled, revert to classic headless oneshot command
+        cfg.hermes_desktop = false;
+        let res_silent = dispatch_poke(&item, &cfg, true).await;
+        assert!(!res_silent.command_preview.contains("--source desktop"));
+        assert!(!res_silent.command_preview.contains("--in "));
+        assert!(!res_silent.command_preview.contains("--create-if-missing"));
+        assert!(res_silent
+            .command_preview
+            .contains("hermes -p boss chat -Q --oneshot -m qwen4 -q"));
+
+        // Verify OpenClaw & other harness command builders with model/args overrides
+        for (ex, flag_check) in [
+            ("openclaw", "openclaw agent"),
+            ("claude-code", "claude --model"),
+            ("codex", "codex exec"),
+            ("gemini-cli", "gemini -m"),
+            ("opencode", "opencode run"),
+            ("pi", "pi --model"),
+            ("antigravity", "agy chat"),
+        ] {
+            let mut hcfg = AttentionSection::default();
+            hcfg.executor = ex.into();
+            hcfg.executor_model = "test-model".into();
+            hcfg.executor_args = "--fast".into();
+            let (prog, args) = build_executor_command(&hcfg, "ping", Some("/tmp/repo")).unwrap();
+            let joined = format!("{prog} {}", args.join(" "));
+            assert!(joined.contains(flag_check), "expected {flag_check} in {joined}");
+            assert!(joined.contains("--fast"), "expected --fast in {joined}");
+        }
+
+        let full_cfg = crate::config::LociraConfig::default();
+        let disc = discover_harnesses(&full_cfg, Path::new("/tmp"));
+        assert_eq!(disc["harnesses"].as_array().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn idle_detection_and_concurrency_scaling() {
+        let base = std::env::temp_dir().join(format!("locira_idle_{}", uuid::Uuid::now_v7()));
+        let hermes_dir = base.join(".hermes");
+        std::fs::create_dir_all(&hermes_dir).unwrap();
+        let cfg = AttentionSection::default();
+        assert_eq!(effective_attention_concurrency(&cfg, true, false), 4);
+        assert_eq!(effective_attention_concurrency(&cfg, false, false), 1);
+        assert_eq!(effective_attention_concurrency(&cfg, true, true), 1);
+
+        // Sleep running forces busy
+        let (idle_sleep, msg_sleep) = detect_system_idle_with_load(&base, true, 0, 1000, Some(0.1));
+        assert!(!idle_sleep);
+        assert!(msg_sleep.contains("Sleep"));
+
+        // Recent recall/MCP activity (< 60s) forces busy
+        let (idle_act, msg_act) = detect_system_idle_with_load(&base, false, 970, 1000, Some(0.1));
+        assert!(!idle_act);
+        assert!(msg_act.contains("Recent recall"));
+
+        // Gateway active_work non-null forces busy
+        std::fs::write(
+            hermes_dir.join("gateway_state.json"),
+            r#"{"active_work": {"session": "x"}}"#,
+        )
+        .unwrap();
+        let (idle_gw, msg_gw) = detect_system_idle_with_load(&base, false, 100, 1000, Some(0.1));
+        assert!(!idle_gw);
+        assert!(msg_gw.contains("Hermes gateway"));
+
+        // Gateway active_work null + low load -> idle
+        std::fs::write(hermes_dir.join("gateway_state.json"), r#"{"active_work": null}"#).unwrap();
+        let (idle_ok, _) = detect_system_idle_with_load(&base, false, 100, 1000, Some(0.1));
+        assert!(idle_ok);
+
+        // High load forces busy
+        let (idle_load, msg_load) =
+            detect_system_idle_with_load(&base, false, 100, 1000, Some(9999.0));
+        assert!(!idle_load);
+        assert!(msg_load.contains("System busy"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1385,6 +1385,30 @@ pub enum TelemetryEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallTraceInternHit {
+    pub intern: String,
+    pub color: String,
+    pub node_ids: Vec<i64>,
+    pub t_offset_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallTraceRecord {
+    pub recall_id: String,
+    pub query: String,
+    pub intent: String,
+    pub source: String,
+    pub created_at: i64,
+    pub total_ms: f64,
+    pub item_count: usize,
+    pub intern_hits: Vec<RecallTraceInternHit>,
+    pub spreading_edges: Vec<(i64, i64)>,
+    pub convergence_ids: Vec<i64>,
+    pub selected_ids: Vec<i64>,
+    pub scores: HashMap<i64, ScoreBreakdown>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BeliefTriple {
     pub id: i64,
     pub item_id: i64,
@@ -1503,6 +1527,8 @@ pub struct AmbientExtraction {
 pub struct SleepReport {
     pub duplicates_merged: usize,
     pub links_created: usize,
+    #[serde(default)]
+    pub links_pruned: usize,
     pub lessons_graduated: usize,
     pub items_reclassified: usize,
     pub anchors_checked: usize,

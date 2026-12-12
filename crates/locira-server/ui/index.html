@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Locira — 3D Living Brain &amp; Cognitive Tuner</title>
+  <title>Locira — 3D Living Brain and Cognitive Tuner</title>
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="stylesheet" href="css/universe-hud.css" />
 </head>
@@ -11,46 +11,34 @@
   <canvas id="universeCanvas"></canvas>
 
   <div class="hud-top">
-    <div class="glass brand-pill" data-tip="Locira Brain Status|Shows whether the viewer is connected to your live local Locira server or demo mode, plus the total loaded memory neurons.">
+    <div id="brandStatusPill" class="glass hud-pill" data-tip="Locira Brain Status|Displays server connection state, loaded memory neuron count, and active brain selector.">
       <span class="brand-dot"></span>
-      <span>Locira Brain</span>
-      <span id="sourceBadge" style="color:var(--muted); font-weight:500;">Loading…</span>
-    </div>
-
-    <div id="topStats" class="glass stats-pill">
-      <div class="stat-box" data-tip="Total Memories|Total memory items currently loaded across Permanent Memory (~/.locira/permanent/) and your active project (.locira/)."><label>MEMORIES</label><b id="stItems">·</b></div>
-      <div class="stat-box" data-tip="White-Matter Tracts|Connected neural edges linking related memories (fixes, supports, caused_by, similarity)."><label>TRACTS</label><b id="stLinks">·</b></div>
-      <div class="stat-box" data-tip="Graduated Skills|Proven lessons that succeeded 3+ times across 2+ sessions and earned permanent placement in Basal Ganglia / Permanent Memory."><label>GRADUATED</label><b id="stGraduated">·</b></div>
-      <div class="stat-box" data-tip="Candidate Lessons|Early 1/3 or 2/3 lessons still proving themselves in local project memory before qualifying for Permanent Memory."><label>CANDIDATES</label><b id="stCandidates">·</b></div>
-      <div class="tier-bars" data-tip="Memory Temperature Tiers|HOT = pinned/core rules always prioritized; WARM = active project memories; COLD = older decaying or archived items.">
-        <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
-        <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
-        <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
-      </div>
-    </div>
-
-    <div class="glass freeze-pill">
-      <span id="firingStatus" data-tip="Live Firing State|Shows whether the brain is idle, tracing a recall across the 7 interns, or frozen on search results.">Brain Idle</span>
-      <button id="btnClearFocus" class="btn hidden" data-tip="Unfreeze Brain (Esc)|Clears the search highlight, thaws all frozen neurons & tubes, and resumes normal view.">Unfreeze</button>
-      <button id="btnLayout" class="btn btn-accent" data-tip="Switch 3D Layout|Toggles between the Anatomical Brain Atlas (7 neuroanatomical lobes) and Semantic 3D spread.">Brain Atlas</button>
-      <button id="btnPauseFire" class="btn hidden" data-tip="Pause Firing Playback|Pauses or resumes real-time recall firing animations.">Pause</button>
-      <button id="btnRecordDemo" class="btn" data-tip="Record 15s WebM Demo|Captures a 60fps WebM video directly from the 3D Living Brain canvas.">● Record</button>
-      <button id="btnOpsDrawer" class="btn" data-tip="Attention, SIM & RSI Drawer|Inspect live Attention Pokes, SIM failure histories, and Bounded RSI runs.">Ops HUD</button>
-    </div>
-  </div>
-
-  <!-- Live Recall Scrubber & History Bar -->
-  <div id="recallBar" class="glass hidden">
-    <span id="rbLabel" class="rb-label">Recall Wave</span>
-    <input id="rbScrubber" type="range" min="0" max="100" value="100" data-tip="Recall Timeline Scrubber|Shows the progression of the current recall wave from intern dispatch to final brief." />
-    <label class="rb-speed" data-tip="Playback Speed|Slows down (0.5x) or speeds up (2x) the colored streak animations so you can inspect how interns search.">Speed
-      <select id="rbSpeed">
-        <option value="0.5">0.5×</option>
-        <option value="1" selected>1×</option>
-        <option value="2">2×</option>
+      <span class="brand-name">Locira</span>
+      <span id="sourceBadge" class="hud-badge">Loading…</span>
+      <span class="hud-sep"></span>
+      <select id="brainSelect" aria-label="Active Brain" data-tip="Active Brain Selector|Switches which memory brain is loaded into the 3D Living Brain viewer and Retrace history.|options:Shared Core is your main workspace + permanent memory; Private Brains isolate specific agent projects or domains.">
+        <option value="core">Shared Core</option>
       </select>
-    </label>
-    <select id="rbHistory" data-tip="Replay Recent Recalls|Re-runs any of your last 10 recall queries so you can watch the intern traces fire again."><option value="">Recent Recalls…</option></select>
+      <button id="btnBrainsModal" class="btn btn-sm" data-tip="Manage Agent Brains|Create isolated private brain folders (owner-only permissions) and wire specific Hermes profiles to use them.">+ Brains</button>
+    </div>
+
+    <div id="firingStatusPill" class="glass hud-pill hud-status-pill is-idle" data-tip="Live Brain Firing State|Shows real-time brain activity without truncating — idle, tracing a recall across regions, running Curiosity or Sleep, or frozen on search hits.|tip:Hover anytime for the full status message when a long query or title is active.">
+      <span id="firingDot" class="status-dot"></span>
+      <span id="firingStatus" class="hud-state">Brain Idle</span>
+      <button id="btnClearFocus" class="btn btn-sm hidden" data-tip="Unfreeze Brain|Clears active recall highlights or Retrace focus, restores full brightness to dimmed neurons and tracts, and resumes normal orbit.|key:Escape">Unfreeze</button>
+    </div>
+
+    <div id="topActionsPill" class="glass hud-pill">
+      <label class="nav-zoom" data-tip="Camera Zoom and Ride Follow Distance|Adjusts camera closeness in Orbit view or follow distance off the trace line during a Retrace Ride.|up:Moves the camera closer (or tightens ride follow distance) to zoom in on details.|down:Pulls the camera farther back for a wider overview of brain regions and paths.|tip:Scroll wheel also zooms toward your cursor in Orbit mode.">
+        <span>Zoom</span>
+        <input id="navZoomSlider" type="range" min="0" max="100" step="1" value="58" data-tip="Camera Zoom Slider|Controls camera zoom in Orbit view or follow distance during a 3D Retrace Ride.|up:Zooms closer in (tighter inspection around neurons or cards).|down:Pulls farther back (wider overview of surrounding brain regions)." />
+        <b id="navZoomVal">1.4×</b>
+      </label>
+      <button id="btnRetraceDrawer" class="btn btn-sm btn-accent" data-tip="Retrace Recall Calls|Opens the last 50 recall calls so you can inspect brain region signals and fly through Prefrontal Cortex finalists in 3D.">↺ Retrace</button>
+      <button id="btnOpsDrawer" class="btn btn-sm" data-tip="Operations Panel|Open live inboxes for Attention Messages, Curiosity Discoveries, Self-Model traits, Failure Memory, and Optimizer runs.">Operations</button>
+      <button id="btnGear" class="btn btn-sm" data-tip="Settings and Controls|Opens the 7-tab Cognitive Tuner, Brain Summary stats, Layout switch, and WebM Video Recorder.">⚙ Settings</button>
+      <button id="btnHelpModal" class="btn btn-sm" data-tip="Plain-English Help Guide|Explains all 8 anatomical brain regions, Attention Message types, Autonomy Modes, Sleep, Curiosity, and Harnesses.">? Help</button>
+    </div>
   </div>
 
   <div id="hoverTip" class="glass hidden"></div>
@@ -62,7 +50,7 @@
         <div id="popBadge" class="pop-badge">Memory</div>
         <h3 id="popTitle" class="pop-title">Title</h3>
       </div>
-      <button id="popClose" class="btn" title="Close popup">✕</button>
+      <button id="popClose" class="btn" title="Close Memory Details" data-tip="Close Memory Details|Closes this memory inspection panel.">✕</button>
     </div>
     <div id="popMeta" class="pop-meta"></div>
     <div id="popDetails" class="pop-details"></div>
@@ -73,158 +61,657 @@
     <div id="popLinks" class="pop-links"></div>
   </aside>
 
-  <div id="settingsMenu" class="glass hidden">
-    <h3 style="margin:0 0 10px; font-size:15px;">Locira Brain &amp; Mastery Tuner</h3>
-
-    <div class="set-sec">// 3D VIEWER CONTROLS</div>
-    <div class="set-row" data-tip="Auto-Rotate Brain|Gently spins the camera around the 3D brain when idle. Turning off freezes rotation permanently (auto-pauses during search freeze)."><span>Auto-rotate</span><input id="setAutoRotate" type="checkbox" /></div>
-    <div class="set-row" data-tip="Rotation Speed|Controls how fast the camera orbits when Auto-rotate is enabled."><span>Rotation speed (<span id="valRotateSpeed">0.08</span>)</span>
-      <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
-    <div class="set-row" data-tip="Show 3D Worker Cards|Shows or hides the floating role cards above Lead Researcher and the 7 Specialist Interns around the brain."><span>Show 3D Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
-    <div class="set-row" data-tip="Show Research Team|Shows or hides the 8 holographic team members and their conduits into the brain."><span>Show Research Team</span><input id="setShowTeam" type="checkbox" checked /></div>
-    <div class="set-row" data-tip="Show Translucent Axon Tubes|Shows or hides all translucent 3D neural tubes connecting memories and brain centers."><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
-    <div class="set-row" data-tip="Show Translucent Cortex|Shows or hides the outer folded 3D brain shell around the neurons."><span>Show Translucent Cortex</span><input id="setShowCortex" type="checkbox" checked /></div>
-
-    <div class="set-sec">// 7 SPECIALIST INTERNS</div>
-    <div id="storeSetStatus" class="set-status"></div>
-    <div class="set-row" data-tip="Permanent Brain Weight|Higher values give always-on Permanent rules, graduated skills, and cross-project memories stronger influence in recall."><span>Permanent Brain (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Visual Cortex Weight|Boosts visual embeddings, OCR text, screenshots, diagrams, and video keyframes during recall."><span>Visual Cortex (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Archivist (FTS5) Weight|Boosts exact keyword and identifier matches (BM25). Raise if exact symbol or phrase matches matter most."><span>Archivist FTS5 (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Associator (Vector) Weight|Boosts conceptual semantic similarity. Raise to find related ideas even when exact words differ."><span>Associator Vec (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Connector (Graph) Weight|Boosts memories reached by walking linked axon edges (fixes, caused_by, supports)."><span>Connector Graph (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Historian (Timeline) Weight|Boosts recent events, approaching deadlines (Comets), and active candidate lessons."><span>Historian Time (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Auditor (Safety/Trust) Weight|Boosts warnings, core rules, and checks file integrity while downranking low-trust items."><span>Auditor Trust (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
-    <div class="set-row" data-tip="Convergence Bonus (alpha)|Extra score boost when multiple independent interns find the same memory. Higher values favor consensus hits."><span>Convergence α (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
-
-    <div class="set-sec">// MASTERY GATE (HUMAN LEARNING)</div>
-    <div class="set-row" data-tip="Minimum Successes|How many successful uses an AI lesson needs before graduating to Permanent Memory (default 3 prevents saving lucky 1-offs)."><span>Min Successes (&gt; couple)</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
-    <div class="set-row" data-tip="Minimum Distinct Sessions|Requires the lesson to work across at least this many separate sessions before graduating."><span>Min Distinct Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
-    <div class="set-row" data-tip="Minimum Graduation Trust|Minimum trust score (0.10-0.99) required for a lesson to promote from Hippocampus to Basal Ganglia."><span>Min Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
-    <div class="set-row" data-tip="Quarantine Threshold|If failures push a memory's trust below this score, it moves to Amygdala and hides from normal recall."><span>Quarantine Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
-
-    <div class="set-sec">// SLEEP MODEL &amp; CONSOLIDATION</div>
-    <div class="set-row" data-tip="Sleep Model Provider|Select which AI API runs during Sleep Consolidation to summarize, re-sort brain lobes, link memories, and extract candidate lessons.">
-      <span>Provider API</span>
-      <select id="setSleepProvider">
-        <option value="switchgear">Switchgear (Local OpenAI API)</option>
-        <option value="openai_compatible">Local / Custom (Ollama, vLLM, llama.cpp)</option>
-        <option value="openai">OpenAI</option>
-        <option value="anthropic">Anthropic (Claude)</option>
-        <option value="gemini">Google Gemini</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="cpu_default">CPU Default (No LLM)</option>
-      </select>
+  <div id="settingsMenu" class="glass hidden" role="dialog" aria-label="Locira Settings and Controls">
+    <div class="set-head">
+      <div>
+        <h3 style="margin:0; font-size:15px;">Locira Settings and Controls</h3>
+        <div id="storeSetStatus" class="set-head-meta" data-tip="Settings Persistence Status|Every setting change saves automatically to both the active project and ~/.locira/config.toml as your new global default."></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button id="btnSettingsHelp" class="btn btn-sm" data-tip="Open Help Guide|Explains every tab, autonomy mode, brain region, and control in plain English.">? Help</button>
+        <button id="btnCloseSettings" class="btn btn-sm" data-tip="Close Settings Panel|Closes the Settings and Control Center drawer.">✕</button>
+      </div>
     </div>
-    <div id="sleepLlmFields">
-      <div class="set-row" data-tip="Sleep Model Name|Model ID sent to the provider (e.g., qwen4, gpt-4o-mini, claude-3-5-haiku-latest). Click Fetch to query available models.">
-        <span>Model Name</span>
-        <div class="set-wide-row">
-          <input id="setSleepModel" type="text" list="sleepModelOptions" placeholder="qwen4" />
-          <datalist id="sleepModelOptions"></datalist>
-          <button id="btnFetchSleepModels" type="button" class="btn btn-sm" data-tip="Fetch Models|Queries your selected provider endpoint for available model names.">Fetch</button>
+
+    <div class="set-tabs">
+      <button id="tabSetViewer" class="btn btn-sm btn-accent" data-tip="3D Viewer Settings|Camera rotation, labels, brain regions, tracts, cortex shell, and Retrace playback defaults.">3D Viewer</button>
+      <button id="tabSetRecall" class="btn btn-sm" data-tip="Recall and Links Settings|Brain region weights, ranking math, token budget, similarity link threshold, media salience, and face linking.">Recall and Links</button>
+      <button id="tabSetSleep" class="btn btn-sm" data-tip="Sleep Consolidation Settings|Language model provider, model name, API endpoint, sleep schedule hours, and manual consolidation run.">Sleep Consolidation</button>
+      <button id="tabSetCuriosity" class="btn btn-sm" data-tip="Proactive Curiosity Settings|Gap discovery loop, proactivity level, autonomy mode, temperament, self-model, and spur question runner.">Proactive Curiosity</button>
+      <button id="tabSetHarnesses" class="btn btn-sm" data-tip="Agent Harnesses Settings|Installed CLI and gateway harnesses, Hermes profile, binary/model/arguments overrides, and live dispatch testing.">Agent Harnesses</button>
+      <button id="tabSetAlerts" class="btn btn-sm" data-tip="Attention and Alerts Settings|Background poke scanning, autonomy mode, desktop/custom notification command, quiet hours, and retry schedule.">Attention and Alerts</button>
+      <button id="tabSetSystem" class="btn btn-sm" data-tip="System and Learning Settings|Mastery Gate, Background Session Watcher, Self-Improvement Optimizer, Embedding/Reranker Engine, and Retention limits.">System and Learning</button>
+    </div>
+
+    <div class="set-body">
+      <div id="paneSetViewer" class="set-pane">
+        <div class="set-sec">// BRAIN SUMMARY</div>
+        <div id="topStats" class="viewer-stats-box">
+          <div class="viewer-stats-grid">
+            <div class="stat-box" data-tip="Total Memories|Total memory items currently loaded across Permanent Memory (~/.locira/permanent/) and your active project (.locira/)."><label>MEMORIES</label><b id="stItems">·</b></div>
+            <div class="stat-box" data-tip="White-Matter Neural Tracts|Connected neural edges linking related memories (fixes, supports, caused by, and similarity)."><label>TRACTS</label><b id="stLinks">·</b></div>
+            <div class="stat-box" data-tip="Graduated Skills|Proven lessons that succeeded 3+ times across 2+ sessions and earned permanent placement in Basal Ganglia / Permanent Memory."><label>GRADUATED</label><b id="stGraduated">·</b></div>
+            <div class="stat-box" data-tip="Candidate Lessons|Early 1/3 or 2/3 lessons still proving themselves in local project memory before qualifying for Permanent Memory."><label>CANDIDATES</label><b id="stCandidates">·</b></div>
+          </div>
+          <div class="tier-bars" data-tip="Memory Temperature Tiers|Hot = pinned rules always prioritized; Warm = active project memories; Cold = older decaying or archived items.">
+            <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
+            <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
+            <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
+          </div>
         </div>
-      </div>
-      <div class="set-row" data-tip="API Base URL|HTTP(S) endpoint URL for your Sleep Model (e.g. http://127.0.0.1:8899/v1 for Switchgear).">
-        <span>API Base URL</span>
-        <input id="setSleepApiBase" type="text" placeholder="http://127.0.0.1:8899/v1" />
-      </div>
-      <div class="set-row" data-tip="API Key|Optional for local Switchgear/Ollama; required for cloud APIs. Supports env:VAR_NAME and is never sent back to the browser.">
-        <span>API Key</span>
-        <div class="set-wide-row">
-          <input id="setSleepApiKey" type="password" placeholder="Optional or env:KEY" autocomplete="off" />
-          <button id="btnClearSleepKey" type="button" class="btn btn-sm" data-tip="Clear Saved API Key|Removes the stored Sleep API key from your config.">Clear</button>
+        <div class="set-btn-row">
+          <button id="btnLayout" type="button" class="btn btn-sm btn-accent" data-tip="Switch 3D Layout|Toggles between Anatomical Brain Atlas (7 neuroanatomical regions inside the cortex) and Semantic 3D (positions grouped by embedding clusters).|options:Brain Atlas groups by cognitive role; Semantic 3D groups by topic similarity.">Brain Atlas</button>
+          <button id="btnRecordDemo" type="button" class="btn btn-sm" data-tip="Record 15-Second WebM Video|Captures a 60 frames-per-second video directly from the 3D Living Brain canvas and downloads it automatically.|tip:Great for sharing a live Retrace Ride or Curiosity Wave.">● Record Video</button>
         </div>
+
+        <div class="set-sec">// 3D VIEWER DISPLAY</div>
+        <div class="set-row" data-tip="Auto-Rotate Camera|Slowly orbits the camera around the 3D Living Brain whenever no Retrace ride or search freeze is active.|on:Brain gently rotates continuously for ambient inspection.|off:Camera holds your exact viewing angle until you drag or zoom."><span>Auto-Rotate Camera</span><input id="setAutoRotate" type="checkbox" /></div>
+        <div class="set-row" data-tip="Camera Rotation Speed|Controls how quickly the camera orbits around the brain when Auto-Rotate Camera is on.|up:Faster, livelier rotation around the cortex.|down:Slow, subtle drift ideal for focused reading.|tip:Default 0.08."><span>Camera Rotation Speed (<span id="valRotateSpeed">0.08</span>)</span>
+          <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
+        <div class="set-row" data-tip="Show 3D Region Labels|Displays floating anatomical labels around each brain region hub.|on:Shows Neocortex, Hippocampus, Basal Ganglia, Amygdala, and other lobe labels.|off:Hides labels for an uncluttered view of neurons and tracts."><span>Show 3D Region Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Show Brain Region Nodes|Renders the 8 glowing brain region hubs and their main conduits into the memory cloud.|on:Shows each anatomical hub and its connections.|off:Shows only individual memory neurons and tracts."><span>Show Brain Region Nodes</span><input id="setShowTeam" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Show White-Matter Tracts|Displays translucent 3D neural tubes connecting related memories (fixes, supports, caused by, and similarity).|on:Reveals how ideas and solutions link across regions.|off:Hides connecting tubes to reduce visual density on huge brains."><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Show Translucent Brain Shell|Renders the outer folded 3D cortical silhouette surrounding the memory graph.|on:Shows the anatomical brain outline for spatial orientation.|off:Displays the raw floating constellation without the outer shell."><span>Show Translucent Brain Shell</span><input id="setShowCortex" type="checkbox" checked /></div>
+
+        <div class="set-sec">// RETRACE PLAYBACK AND PRIVACY DEFAULTS</div>
+        <div class="set-row" data-tip="Default Retrace Ride Speed|Starting travel speed multiplier applied whenever you open a recall call in Retrace.|up:Glides faster between stops (1.0× to 2.0×).|down:Slow-motion flight (0.1× to 0.5×) giving extra time to read each card and hear spatial audio.|tip:Auto-lingers near memory cards regardless of base speed. Default 0.50×.">
+          <span>Default Ride Speed (<span id="valDefRideSpeed">0.50</span>×)</span>
+          <input id="setDefRideSpeed" type="range" min="0.1" max="2.0" step="0.05" value="0.5" />
+        </div>
+        <div class="set-row" data-tip="Default Retrace Camera|Chooses the starting camera behavior when playing a 3D Retrace trace.|options:Ride Along Path glides smoothly next to the Prefrontal Cortex ribbon; Free Orbit lets you freely rotate and zoom while a glowing spark travels the path.">
+          <span>Default Retrace Camera</span>
+          <select id="setDefRideCam">
+            <option value="ride">Ride Along Path</option>
+            <option value="orbit">Free Orbit Camera</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Show Region Signal Lines|Controls whether thin color-coded signal lines appear by default during Retrace rides.|on:Shows every candidate flagged by Neocortex, Hippocampus, Temporal Lobe, and other regions.|off:Shows only the clean Prefrontal Cortex finalist ribbon."><span>Show Region Signal Lines</span><input id="setDefRideLines" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Loop Playback by Default|Sets whether a Retrace fly-through restarts automatically from Stop #1 after finishing.|on:Continuously loops the fly-through until you press Pause or Stop.|off:Pauses cleanly at the final memory card."><span>Loop Playback by Default</span><input id="setDefRideLoop" type="checkbox" /></div>
+        <div class="set-row" data-tip="Hide Sensitive Text (Privacy Mode)|Masks private paths, personal details, and sensitive phrases inside popups, cards, and Operations panels.|on:Safe for screen-sharing, recordings, and live demos.|off:Shows full stored text inside popups and Operations cards (secrets remain hidden)."><span>Hide Sensitive Text (Privacy Mode)</span><input id="setDefDemoRedact" type="checkbox" /></div>
+
+        <button id="btnResetView" class="btn" style="width:100%;margin-top:12px;" data-tip="Reset Brain Camera|Stops any active Retrace movement and smoothly centers the 3D camera back over the whole brain.">Reset Brain Camera</button>
       </div>
-      <div id="sleepKeyHint" class="set-status" style="margin:2px 0 4px;"></div>
-      <div class="set-row" data-tip="Max Items per Sleep Run|Caps how many memories the Sleep LLM processes per click so Sleep stays fast and low-cost."><span>Max Items / Sleep</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
-    </div>
-    <div class="set-btn-row">
-      <button id="btnSaveSleepModel" type="button" class="btn" data-tip="Save Sleep Settings|Persists your Sleep provider, model, URL, and key globally to ~/.locira/config.toml.">Save Sleep Model</button>
-      <button id="btnTestSleepModel" type="button" class="btn" data-tip="Test Connection|Sends a quick test prompt to verify the Sleep Model responds and measures latency.">Test Model</button>
-    </div>
-    <div class="set-row" data-tip="Near-Duplicate Threshold|Vector similarity threshold (0.70-0.99) above which Sleep merges redundant memories and decays duplicates."><span>Near-dup merge (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
-    <div class="set-row" data-tip="Auto-Link Threshold|Similarity threshold (0.50-0.95) above which Sleep weaves new translucent white-matter tubes between related memories."><span>Auto-link thresh (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
-    <div class="set-row" data-tip="Recall Token Budget|Maximum tokens packed into each Research Brief returned to AI agents. Higher sends more context; lower keeps responses tight."><span>Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
 
-    <div class="set-sec">// PROACTIVE CURIOSITY &amp; SELF-MODEL</div>
-    <div class="set-row" data-tip="Proactive Curiosity|Opt-in idle learning loop: spots knowledge gaps in the graph and dispatches read-only research pokes to your configured agent."><span>Enable Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
-    <div class="set-row" data-tip="Proactivity Slider|Balances silent background enrichment (0.00 Silent Scholar) vs HUD digest (~0.30) vs selective shoulder-taps (~0.60) vs eager sharing (1.00)."><span>Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
-    <div class="set-row" data-tip="Max Curiosity Pokes / Day|Hard daily budget for autonomous background research pokes."><span>Max Research / Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
-    <div class="set-row" data-tip="Base Temperament|Initial cognitive style before lived likes, dislikes, and mind-changes accumulate.">
-      <span>Temperament</span>
-      <select id="setCuriosityTemperament">
-        <option value="curious">Curious (Default)</option>
-        <option value="craftsman">Craftsman</option>
-        <option value="synthesizer">Synthesizer</option>
-        <option value="blank_slate">Blank Slate</option>
-      </select>
-    </div>
-    <div class="set-row" data-tip="Emergent Self-Model|Lets Locira build real likes, dislikes, and bi-temporal mind-changes grounded in outcomes and Amygdala warnings."><span>Emergent Self-Model</span><input id="setSelfModelEnabled" type="checkbox" /></div>
+      <div id="paneSetRecall" class="set-pane hidden">
+        <div class="set-sec">// BRAIN REGION SEARCH WEIGHTS</div>
+        <div class="set-row" data-tip="Neocortex Weight (Long-Term Rules and Facts)|Multiplies recall priority for always-on Permanent rules, user preferences, and cross-project memories.|up:Prioritizes stable rules, core preferences, and long-term facts over recent chatter.|down:Lets recent project memories and situational evidence win more easily.|tip:Default 1.15."><span>Neocortex Weight (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Occipital Lobe Weight (Visual Memory)|Multiplies recall priority for visual embeddings, screenshots, diagrams, photos, and video keyframes.|up:Surfaces relevant images, UI screenshots, and diagrams much more often.|down:Reduces visual hits unless a query specifically asks about images or video.|tip:Default 0.85."><span>Occipital Lobe Weight (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Temporal Lobe Weight (Language and Exact Keywords)|Multiplies recall priority for exact keyword, symbol, identifier, and transcript matches.|up:Favors exact function names, error codes, filenames, and literal phrase matches.|down:Relies more on conceptual semantic meaning even when exact words differ.|tip:Default 0.90."><span>Temporal Lobe Weight (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Hippocampus Weight (Semantic Similarity)|Multiplies recall priority for vector similarity across working episodes and candidate lessons.|up:Broadens recall to conceptually related memories using different wording.|down:Requires stronger exact keywords, graph links, or Permanent rules to score high.|tip:Default 1.00."><span>Hippocampus Weight (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Corpus Callosum Weight (Synapse Graph Tracts)|Multiplies recall priority for memories discovered by walking connected white-matter tracts.|up:Surfaces root causes, fixes, and linked context hops away from direct search hits.|down:Focuses mainly on direct matches without pulling in linked neighbors.|tip:Default 0.95."><span>Corpus Callosum Weight (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Basal Ganglia Weight (Habits, Skills, and Timelines)|Multiplies recall priority for graduated 3/3 playbooks, recency signals, and upcoming deadline Comets.|up:Pushes proven how-to habits and recent timeline context toward the top.|down:Balances older memories evenly against recent habits and playbooks.|tip:Default 0.95."><span>Basal Ganglia Weight (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
+        <div class="set-row" data-tip="Amygdala Weight (Safety and Integrity Guard)|Multiplies recall priority for critical warnings, security constraints, and file-change alerts while suppressing low-trust items.|up:Ensures gotchas, rules, and failure warnings stay front-and-center.|down:Softens warning boost so positive task notes take precedence.|tip:Default 1.10."><span>Amygdala Weight (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
 
-    <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;" data-tip="Run Sleep Consolidation|Deduplicates near-matches, builds new neural links, sorts memories into brain lobes, runs your Sleep LLM, and graduates 3/3 lessons.">Run Sleep Consolidation Now</button>
-    <div id="sleepStatus" class="set-status" style="margin:2px 0 8px;"></div>
-    <button id="btnResetView" class="btn" style="width:100%;" data-tip="Reset Camera|Re-centers the 3D camera on the whole brain.">Reset Brain Camera</button>
+        <div class="set-sec">// RANKING AND CONTEXT BUDGET</div>
+        <div class="set-row" data-tip="Default Recall Depth|Controls default search breadth when an agent omits a depth parameter.|options:Fast (~2ms) checks local + hot Permanent rules; Balanced runs cross-project round 2; Deep runs full exhaustive graph expansion.">
+          <span>Default Recall Depth</span>
+          <select id="setRecallDepth">
+            <option value="fast">Fast (Local Brain First)</option>
+            <option value="balanced">Balanced (Cross-Project Search)</option>
+            <option value="deep">Deep (Exhaustive Graph Walk)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Rerank Candidate Limit|Number of top candidates passed into the cross-encoder reranker on every recall call.|up:Examines a wider pool (higher accuracy on nuanced queries, slightly more CPU milliseconds).|down:Scores fewer candidates for faster response latency.|tip:Range 5–100."><span>Rerank Candidate Limit</span><input id="setRerankTopN" type="number" min="5" max="100" step="1" /></div>
+        <div class="set-row" data-tip="Multi-Region Convergence Bonus|Extra score added when multiple brain regions independently agree on the same memory.|up:Strongly rewards consensus memories spotted by both keywords, vectors, and graph links.|down:Treats single-region strong hits more equally with multi-region hits.|tip:Default 0.25."><span>Convergence Bonus (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Graph Spreading Activation|Controls how much score flows along white-matter tracts to 1- and 2-hop neighboring memories.|up:Pulls more connected follow-ups and fixes into the brief automatically.|down:Keeps activation tightly localized to direct hits with minimal neighbor bleed.|tip:Default 0.30."><span>Spreading Activation (<span id="valBetaSpread">0.30</span>)</span><input id="setBetaSpread" type="range" min="0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Result Diversity Balance|Maximal Marginal Relevance balance between pure relevance (1.00) and non-redundant topic variety (0.20).|up:Packs the highest-scoring hits even if several say similar things.|down:Forces more distinct angles and fewer near-duplicate entries in each brief.|tip:Default 0.72."><span>Result Diversity Balance (<span id="valMmrLambda">0.72</span>)</span><input id="setMmrLambda" type="range" min="0.2" max="1.0" step="0.02" /></div>
+        <div class="set-row" data-tip="Minimum Reranker Score|Quality floor required before a memory can be included in an agent Research Brief.|up:Stricter filter — drops weak matches so briefs stay concise and high-signal.|down:Looser filter — lets borderline background context appear when exact matches are scarce.|tip:Default 0.15."><span>Minimum Reranker Score (<span id="valMinRerank">0.15</span>)</span><input id="setMinRerank" type="range" min="0" max="0.9" step="0.05" /></div>
+        <div class="set-row" data-tip="Context Token Budget|Maximum tokens packed into each Research Brief sent back to your coding agent.|up:Provides richer background and more memories per call, using more prompt context.|down:Keeps agent briefs tight, fast, and focused on only the top hits.|tip:Range 300–16000."><span>Context Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
+        <div class="set-row" data-tip="Maximum Playbooks Packed|Caps how many graduated how-to playbooks are pinned at the top of each Research Brief.|up:Includes more proven workflows per recall.|down:Saves token budget for episode notes and project facts.|tip:Range 1–16."><span>Maximum Playbooks Packed</span><input id="setMaxPlaybooks" type="number" min="1" max="16" step="1" /></div>
+
+        <div class="set-sec">// WHITE-MATTER LINKS, MEDIA, AND FACES</div>
+        <div class="set-row" data-tip="Automatic Link Threshold|Vector similarity score (0.50 to 0.95) required to create and keep automatic similarity tracts.|up:Cleaner brain — prunes weaker similarity tubes immediately and only links tight matches.|down:Denser web — generates many more exploratory similarity links across related topics.|tip:Takes effect immediately upon release by adding new links and pruning weaker similarity tubes."><span>Automatic Link Threshold (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
+        <div class="set-row" data-tip="Near-Duplicate Threshold|Vector similarity (0.70 to 0.99) above which Sleep Consolidation treats two memories as near-duplicates and decays the weaker copy.|up:Conservative — only merges nearly identical copies.|down:Aggressive — aggressively deduplicates similar overlapping notes during Sleep.|tip:Default 0.92."><span>Near-Duplicate Threshold (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
+        <div class="set-row" data-tip="Media Importance Threshold|Minimum salience score required for imported photos, audio, or video frames to remain in Warm/Hot active memory tiers.|up:Only high-signal photos, diagrams, and clips stay active.|down:Keeps nearly all ingested media frames active in working memory.|tip:Default 0.55."><span>Media Importance (<span id="valMediaSalience">0.55</span>)</span><input id="setMediaSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Same-Event Window (Seconds)|Photos and clips captured within this time window are linked together as part of the same event.|up:Groups longer sessions, trips, or multi-hour shoots into one event cluster.|down:Splits rapid bursts into smaller separate moment clusters.|tip:Measured in seconds."><span>Same-Event Window (Seconds)</span><input id="setMediaSameEvent" type="number" min="10" max="86400" step="60" /></div>
+        <div class="set-row" data-tip="Voice Activity Detection|Detects speech segments when indexing audio and video files so dead silence is ignored.|on:Skips silent gaps and focuses transcription and embeddings on spoken parts.|off:Processes the full audio timeline uniformly."><span>Voice Activity Detection</span><input id="setMediaVad" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Automatic Face Linking|Automatically links photos containing matching recognized faces during media ingestion.|on:Builds white-matter tracts between photos of the same person.|off:Skips face clustering during photo import."><span>Automatic Face Linking</span><input id="setFacesAutoLink" type="checkbox" /></div>
+        <div class="set-row" data-tip="Face Match Threshold|Minimum cosine similarity before linking two photos as the same person.|up:Stricter matching — fewer false merges between different people.|down:Looser matching — catches harder angles or lighting changes but risks false matches.|tip:Default 0.62."><span>Face Match Threshold (<span id="valFacesThresh">0.62</span>)</span><input id="setFacesThreshold" type="range" min="0.30" max="0.95" step="0.01" /></div>
+      </div>
+
+      <div id="paneSetSleep" class="set-pane hidden">
+        <div class="set-sec">// SLEEP LANGUAGE MODEL AND SCHEDULE</div>
+        <div class="set-row" data-tip="Sleep Language Model Provider|Selects which language model backend summarizes, extracts lessons, classifies lobes, and optionally dreams curiosity questions during Sleep.|options:Switchgear/Local runs privately on your machine; OpenAI/Anthropic/Gemini/OpenRouter use cloud APIs; Host Processor Only skips model calls.">
+          <span>Language Model Provider</span>
+          <select id="setSleepProvider">
+            <option value="switchgear">Switchgear (Local OpenAI Server)</option>
+            <option value="openai_compatible">Local or Custom (Ollama, vLLM, llama.cpp)</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="cpu_default">Host Processor Only (No Language Model)</option>
+          </select>
+        </div>
+        <div id="sleepLlmFields">
+          <div class="set-row" data-tip="Sleep Model Name|Exact model identifier sent to your Sleep provider (for example llama3.2:3b, gpt-4o-mini, or claude-3-5-haiku-latest).|tip:Click Fetch Models to query live model names from the configured endpoint.">
+            <span>Model Name</span>
+            <div class="set-wide-row">
+              <input id="setSleepModel" type="text" list="sleepModelOptions" placeholder="llama3.2:3b or gpt-4o-mini" />
+              <datalist id="sleepModelOptions"></datalist>
+              <button id="btnFetchSleepModels" type="button" class="btn btn-sm" data-tip="Fetch Available Models|Queries your selected Sleep server for available model names and populates the dropdown.">Fetch Models</button>
+            </div>
+          </div>
+          <div class="set-row" data-tip="Server Endpoint Address|HTTP or HTTPS base address for the Sleep Language Model API (for example http://127.0.0.1:8899/v1 for Switchgear).|tip:Used by both Test Connection and Run Sleep Consolidation Now.">
+            <span>Server Endpoint Address</span>
+            <input id="setSleepApiBase" type="text" placeholder="http://127.0.0.1:8899/v1" />
+          </div>
+          <div class="set-row" data-tip="Provider Access Key|API secret or env:VARIABLE_NAME sent only to your chosen provider. Never returned to the browser once saved.|tip:Optional for local Switchgear/Ollama servers; required for cloud APIs.">
+            <span>Access Key</span>
+            <div class="set-wide-row">
+              <input id="setSleepApiKey" type="password" placeholder="Optional or env:VARIABLE" autocomplete="off" />
+              <button id="btnClearSleepKey" type="button" class="btn btn-sm" data-tip="Clear Saved Access Key|Deletes the stored Sleep Access Key from both project and global config files.">Clear</button>
+            </div>
+          </div>
+          <div id="sleepKeyHint" class="set-status" style="margin:2px 0 4px;"></div>
+          <div class="set-row" data-tip="Maximum Memories Per Sleep Run|Caps how many memories the language model analyzes in one consolidation pass.|up:Processes larger backlogs per run, taking longer or using more tokens.|down:Keeps Sleep passes quick and lightweight.|tip:Range 1–200."><span>Maximum Memories Per Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
+          <div class="set-row" data-tip="Sampling Temperature|Controls randomness vs determinism during Sleep summarization and Curiosity dreaming.|up:More creative, divergent questions and phrasing (0.60–1.20).|down:Tight, factual, deterministic summaries and classifications (0.00–0.25).|tip:Default 0.20."><span>Sampling Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
+          <div class="set-row" data-tip="Request Timeout (Seconds)|Maximum wait time for each individual Sleep model API call before timing out.|up:Prevents slow large local models from aborting mid-reply.|down:Fails fast if an endpoint is unreachable.|tip:Range 5–300 seconds."><span>Request Timeout (Seconds)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
+        </div>
+        <div class="set-row" data-tip="Automatic Sleep Start Hour|Local 24-hour clock hour (0 to 23) when background Sleep Consolidation is allowed to start.|up:Shifts automatic night cleanup later into the night or morning.|down:Starts automatic consolidation earlier.|tip:24-hour local time (e.g. 2 = 2:00 AM)."><span>Automatic Sleep Start Hour</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
+        <div class="set-row" data-tip="Automatic Sleep End Hour|Local 24-hour clock hour (0 to 23) when the automatic background Sleep window closes.|up:Gives background Sleep a wider window to run overnight.|down:Tightens the allowed hours to avoid daytime interruptions.|tip:24-hour local time (e.g. 5 = 5:00 AM)."><span>Automatic Sleep End Hour</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
+
+        <div class="set-btn-row">
+          <button id="btnSaveSleepModel" type="button" class="btn" data-tip="Save Sleep Settings|Immediately persists provider, model, URL, key, and timeout to project and ~/.locira/config.toml.">Save Sleep Settings</button>
+          <button id="btnTestSleepModel" type="button" class="btn" data-tip="Test Model Connection|Sends a tiny verification prompt to your Sleep Language Model and reports latency or errors.">Test Connection</button>
+        </div>
+        <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;" data-tip="Run Sleep Consolidation Now|Deduplicates near-matches, builds and prunes white-matter tracts, reclassifies brain regions, runs your Sleep model, and graduates proven 3/3 lessons.">Run Sleep Consolidation Now</button>
+        <div id="sleepStatus" class="set-status" style="margin:2px 0 8px;"></div>
+      </div>
+
+      <div id="paneSetCuriosity" class="set-pane hidden">
+        <div class="set-sec">// PROACTIVE CURIOSITY AND SELF-MODEL</div>
+        <div class="set-row" data-tip="Enable Proactive Curiosity|Toggles the autonomous background loop that scans for unanswered gaps, thin topics, and seeded questions.|on:Researches open gaps during idle moments and logs Discoveries.|off:Stops automatic background curiosity runs (manual Run Curiosity Cycle Now still works anytime)."><span>Enable Proactive Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
+        <div class="set-row" data-tip="Sharing Proactivity|Controls how readily Curiosity shares discoveries as Attention shoulder-taps.|up:Eager (0.71–1.00) or Selective (0.36–0.70) — shares notable insights actively in your inbox.|down:Silent Scholar (0.00) or Digest (0.01–0.35) — learns quietly in memory without interrupting you.|tip:Default 0.45 (selective)."><span>Sharing Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
+        <div class="set-row" data-tip="Maximum Research Runs Per Day|Hard 24-hour cap on autonomous background Curiosity research runs.|up:Explores more gaps and questions per day.|down:Keeps exploration rare (0 disables autonomous daily runs while keeping manual runs).|tip:Range 0–50 per 24h."><span>Maximum Research Runs Per Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
+        <div class="set-row" data-tip="Maximum Follow-Up Depth|Caps how many chained follow-up questions Curiosity can branch from one initial topic.|up:Allows deeper multi-hop rabbit holes into follow-up subtopics.|down:Keeps exploration focused on immediate questions only (1 = single hop).|tip:Range 1–5."><span>Maximum Follow-Up Depth</span><input id="setCuriosityMaxHop" type="number" min="1" max="5" step="1" /></div>
+        <div class="set-row" data-tip="Priority Score Limit|Upper bound on Curiosity poke scores so real deadlines, reminders, and failure alerts always rank higher.|up:Lets strong Curiosity leads compete closer to regular tasks.|down:Guarantees Curiosity stays strictly background priority behind deadlines and failures.|tip:Default 0.62."><span>Priority Score Limit (<span id="valCuriosityScoreCap">0.62</span>)</span><input id="setCuriosityScoreCap" type="range" min="0.2" max="1.0" step="0.02" /></div>
+        <div class="set-row" data-tip="Minimum Topic Importance|Minimum salience score required before an isolated memory qualifies as a curiosity gap.|up:Only explores core, high-importance subjects.|down:Explores smaller side-notes and casual observations too.|tip:Default 0.45."><span>Minimum Topic Importance (<span id="valCuriosityMinSal">0.45</span>)</span><input id="setCuriosityMinSalience" type="range" min="0.0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Maximum Links for Thin Stub|Memories with at most this many connected white-matter tracts are considered underdeveloped stubs worth exploring.|up:Flags moderately connected memories as gaps to deepen.|down:Only flags truly isolated islands (0 = completely unlinked memories only).|tip:Range 0–10 tracts."><span>Maximum Links for Thin Stub</span><input id="setCuriosityMaxStubEdges" type="number" min="0" max="10" step="1" /></div>
+        <div class="set-row" data-tip="Initial Research Trust|Starting trust score assigned to facts discovered autonomously by Curiosity until Loved/Flopped feedback confirms them.|up:Lets discoveries appear more prominently in recall right away.|down:Treats self-researched findings cautiously until you verify or Mark Loved.|tip:Default 0.65."><span>Initial Research Trust (<span id="valCuriosityInitTrust">0.65</span>)</span><input id="setCuriosityInitTrust" type="range" min="0.1" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Run Only When Idle|Prevents automatic Curiosity from running whenever higher-priority deadlines or unresolved failures are waiting.|on:Waits for quiet periods when urgent Attention items are clear.|off:Runs Curiosity whenever its schedule allows even if other tasks exist."><span>Run Only When Idle</span><input id="setCuriosityIdleOnly" type="checkbox" /></div>
+        <div class="set-row" data-tip="Dream Questions During Sleep|Allows your Sleep Language Model to formulate new open curiosity questions during overnight consolidation.|on:Seeds fresh curiosity leads automatically after summarizing recent memories.|off:Sleep consolidates and links memories without adding new questions."><span>Dream Questions During Sleep</span><input id="setCuriosityDreamInSleep" type="checkbox" /></div>
+        <div class="set-row" data-tip="Curiosity Autonomy Level|Sets what happens when a Curiosity gap is dispatched.|options:Notify Only keeps quiet notes; Propose Research runs your agent in strict read-only research mode; Automatic Action lets your agent act (Curiosity keeps source code safe).">
+          <span>Curiosity Autonomy Level</span>
+          <select id="setCuriosityAutonomy">
+            <option value="notify">Notify Only (Quiet Local Notes)</option>
+            <option value="propose">Propose Research (Read-Only Study Agent)</option>
+            <option value="auto_act">Automatic Action (Full Autonomous Agent)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Starting Temperament|Initial cognitive bias used by the Self-Model before lived likes and dislikes accumulate.|options:Curious favors open exploration; Craftsman favors hands-on mechanics; Synthesizer favors cross-domain bridges; Blank Slate starts completely neutral.">
+          <span>Starting Temperament</span>
+          <select id="setCuriosityTemperament">
+            <option value="curious">Curious (Exploratory Default)</option>
+            <option value="craftsman">Craftsman (Hands-On Mechanics)</option>
+            <option value="synthesizer">Synthesizer (Cross-Domain Bridges)</option>
+            <option value="blank_slate">Blank Slate (Neutral Start)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Enable Emergent Self-Model|Lets Locira track evolving likes, Amygdala dislikes, and bi-temporal mind-changes based on real outcomes.|on:Learns tastes from Mark Loved / Mark Flopped feedback and Amygdala warnings.|off:Pauses automatic personality/taste updates."><span>Enable Emergent Self-Model</span><input id="setSelfModelEnabled" type="checkbox" /></div>
+        <div class="set-row" data-tip="Spur Curiosity Question|Type a specific question or topic here and press Enter or click Run Curiosity Cycle Now to research it immediately.|tip:Leaves your queue untouched if left blank — picks the top open gap automatically.">
+          <input id="setCuriositySeedInput" type="text" placeholder="Optional: type a question to explore immediately…" autocomplete="off" style="width:100%;padding:5px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.7);color:#e2e8f0;font-size:12px;" />
+        </div>
+        <button id="btnRunCuriosity" class="btn btn-accent" style="width:100%;margin:4px 0 4px;" data-tip="Run Curiosity Cycle Now|Immediately scans gaps (or uses your typed question), animates a 3D Curiosity Wave, records a Retrace trace, and dispatches research.|tip:Runs even when automatic Curiosity is turned Off.">✦ Run Curiosity Cycle Now</button>
+        <div id="curiosityRunStatus" class="set-status" style="margin:2px 0 8px;"></div>
+      </div>
+
+      <div id="paneSetHarnesses" class="set-pane hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div class="set-sec" style="margin:6px 0;">// INSTALLED HARNESSES AND SESSION WATCH</div>
+          <button id="btnRefreshHarnesses" type="button" class="btn btn-sm" data-tip="Rescan Installed Harnesses|Searches system PATH, NVM, local binaries, Hermes profiles, and agent session transcript directories.">↻ Rescan</button>
+        </div>
+        <div id="harnessGrid" class="harness-grid"></div>
+
+        <div class="set-sec">// ACTIVE EXECUTOR HARNESS</div>
+        <div class="set-row" data-tip="Executor Agent|Chooses which external AI coding harness, gateway, or webhook wakes up for Attention pokes and Curiosity tasks.|options:None runs notifications/Sleep only; Hermes/Claude/Codex/Gemini/OpenCode/Pi launch local CLI sessions; Webhook/Custom call your own HTTP endpoint or command.">
+          <span>Executor Agent</span>
+          <select id="setAttExecutor">
+            <option value="none">None (Notifications or Sleep Model Only)</option>
+            <option value="hermes">Hermes Agent</option>
+            <option value="claude-code">Claude Code</option>
+            <option value="codex">OpenAI Codex</option>
+            <option value="gemini-cli">Google Gemini Command Line</option>
+            <option value="opencode">OpenCode</option>
+            <option value="pi">Pi Coding Agent</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="openclaw">OpenClaw</option>
+            <option value="webhook">HTTP Webhook (POST JSON)</option>
+            <option value="custom">Custom Shell Command</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Hermes Profile|Selects which Hermes agent profile (-p name) is invoked during dispatches.|options:Default uses ~/.hermes; named profiles (such as coder or market-hawk) load that agent's persona, model, and assigned Brain.">
+          <span>Hermes Profile</span>
+          <select id="setAttHermesProfile">
+            <option value="">Default (~/.hermes)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Stream in Hermes Desktop App|Launches Hermes dispatches with Desktop session syncing enabled (--source desktop) so runs appear live inside Hermes Desktop.|on:Sessions appear directly inside the Hermes Desktop app so you can watch work unfold.|off:Runs Hermes headless in CLI mode without Desktop session tagging."><span>Stream in Hermes Desktop App</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Hermes Desktop Chat Target|Controls where streamed Locira sessions appear inside Hermes Desktop.|options:Separate Chat Per Poke creates visible Locira #id conversations in the Desktop Recents sidebar; Bot Chat sends work into the hidden canonical Bot Mode window.">
+          <span>Hermes Desktop Chat Target</span>
+          <select id="setAttHermesSessionMode">
+            <option value="per_poke">Separate Chat Per Poke (Visible in Desktop Sidebar)</option>
+            <option value="bot_chat">Bot Chat (Hidden Bot Mode Main Window)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Executable Path Override|Optional explicit path to the harness binary if not in standard PATH.|tip:Leave blank for automatic detection (shows detected path in cards above).">
+          <span>Executable Path</span>
+          <input id="setAttBin" type="text" placeholder="Auto (for example ~/.local/bin/hermes)" />
+        </div>
+        <div class="set-row" data-tip="Model Override|Optional model name passed to your chosen Executor Agent instead of its profile default.|tip:Leave blank to let the selected agent profile choose its own model.">
+          <span>Model Override</span>
+          <input id="setAttModel" type="text" placeholder="Optional (agent default)" />
+        </div>
+        <div class="set-row" data-tip="Extra Arguments|Optional space-separated command-line flags inserted before the dispatch prompt.|tip:Use only if your chosen harness needs custom CLI flags.">
+          <span>Extra Arguments</span>
+          <input id="setAttArgs" type="text" placeholder="For example --verbose" />
+        </div>
+        <div class="set-row" data-tip="Webhook Address|HTTP or HTTPS target URL used when Executor Agent is HTTP Webhook, OpenClaw, or Antigravity.|tip:Locira sends structured JSON containing poke id, kind, title, and prompt.">
+          <span>Webhook Address</span>
+          <input id="setAttWebhook" type="text" placeholder="http://127.0.0.1:9000/hook" />
+        </div>
+        <div class="set-row" data-tip="Custom Shell Command|Shell command template executed when Executor Agent is set to Custom Shell Command.|tip:Receives the full prompt in the $LOCIRA_POKE_PROMPT environment variable.">
+          <span>Custom Command</span>
+          <input id="setAttCmd" type="text" placeholder="hermes chat -Q --oneshot ..." />
+        </div>
+
+        <div class="set-btn-row">
+          <button id="btnTestExecDry" type="button" class="btn btn-sm" data-tip="Preview Dispatch Command|Builds and prints the exact executable, profile flags, and CLI arguments without spawning anything.">🧪 Preview Command</button>
+          <button id="btnTestExecLive" type="button" class="btn btn-sm btn-accent" data-tip="Run Live Executor Test|Spawns the active Executor Agent with a harmless ping prompt so you can verify permissions, Desktop sync, and output.">⚡ Live Test</button>
+          <button id="btnOpenHermesDesktop" type="button" class="btn btn-sm" data-tip="Open Hermes Desktop App|Launches or focuses the Hermes Desktop Electron app so you can watch dispatched runs live.">🖥 Open Hermes Desktop</button>
+          <button id="btnCopyMcpSnippet" type="button" class="btn btn-sm" data-tip="Copy MCP Configuration|Copies the Model Context Protocol config snippet for hooking this agent harness up to Locira memory.">📋 Copy Configuration</button>
+        </div>
+        <div id="attTestStatus" class="set-status" style="margin:4px 0 8px; white-space:pre-wrap; word-break:break-word;"></div>
+      </div>
+
+      <div id="paneSetAlerts" class="set-pane hidden">
+        <div class="set-sec">// ATTENTION NOTIFICATIONS AND SCHEDULE</div>
+        <div class="set-row" data-tip="Enable Attention Layer|Controls background scanning and automatic queue processing for deadlines, reminders, stalled projects, changed files, failures, and curiosity leads.|on:Background timer scans and dispatches due Attention messages automatically.|off:Halts automatic background queue execution (manual Process Queue Now still works)."><span>Enable Attention Layer</span><input id="setAttEnabled" type="checkbox" /></div>
+        <div class="set-row" data-tip="Default Autonomy Level|Determines how much authority your Executor Agent has when an Attention message is dispatched.|options:Notify Only alerts inbox/desktop without launching an agent; Propose First runs read-only investigation; Automatic Action lets the agent edit files, verify fixes, and mark pokes done.">
+          <span>Default Autonomy Level</span>
+          <select id="setAttAutonomy">
+            <option value="notify">Notify Only (Inbox and Desktop Alerts)</option>
+            <option value="propose">Propose First (Read-Only Investigation)</option>
+            <option value="auto_act">Automatic Action (Agent Fixes and Resolves)</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Desktop Notifications|Sends a native desktop alert (or runs your Custom Notification Command) when an Attention alert fires.|on:Raises system popups on due alerts and discoveries.|off:Keeps alerts inside the Operations inbox without desktop popups."><span>Desktop Notifications</span><input id="setAttDesktopNotify" type="checkbox" /></div>
+        <div class="set-row" data-tip="Custom Notification Command|Optional custom script or binary called instead of standard notify-send.|tip:Receives title and message via CLI arguments and environment variables.">
+          <span>Custom Notification Command</span>
+          <input id="setAttNotifyCmd" type="text" placeholder="Default: notify-send (or custom notification script)" />
+        </div>
+        <div class="set-row" data-tip="Quiet Hours Start Hour|Local hour (0 to 23) when background Attention dispatches and alerts pause for the night.|up:Starts quiet hours later at night.|down:Starts quiet hours earlier in the evening.|tip:Ignored when Ignore Quiet Hours (Run 24/7) is enabled."><span>Quiet Hours Start Hour</span><input id="setAttQuietStart" type="number" min="0" max="23" step="1" /></div>
+        <div class="set-row" data-tip="Quiet Hours End Hour|Local hour (0 to 23) when background Attention processing resumes in the morning.|up:Delays morning alerts and queue runs until later.|down:Resumes automatic processing earlier in the morning.|tip:Ignored when Ignore Quiet Hours (Run 24/7) is enabled."><span>Quiet Hours End Hour</span><input id="setAttQuietEnd" type="number" min="0" max="23" step="1" /></div>
+        <div class="set-row" data-tip="Ignore Quiet Hours (Run 24/7)|Controls whether the Attention queue pauses during your Quiet Hours window.|on:Processes due Attention messages around the clock 24/7.|off:Pauses automatic background dispatches during Quiet Hours."><span>Ignore Quiet Hours (Run 24/7)</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
+        <div class="set-row" data-tip="Check Interval (Seconds)|How frequently the background Attention worker wakes up to scan and dispatch due items.|up:Checks less often (fewer background scans, slower pickup).|down:Polls faster for near-immediate pickup of new reminders and alerts.|tip:Range 30–86400 seconds."><span>Check Interval (Seconds)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
+        <div class="set-row" data-tip="Maximum Messages Per Cycle|Maximum number of open Attention messages queued per automatic wake-up cycle.|up:Clears larger backlogs in a single pass.|down:Throttles work to a few highest-priority items per cycle.|tip:Range 1–20."><span>Maximum Messages Per Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
+        <div class="set-row" data-tip="Maximum Concurrent Agents (Busy)|Maximum parallel agent runs while Sleep, active Hermes gateway work, or recent API calls are happening.|up:Runs more agents at once even while you or Hermes are actively busy.|down:Limits concurrency (1 = gentle) so interactive work stays snappy.|tip:Range 1–8."><span>Maximum Concurrent Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+        <div class="set-row" data-tip="Maximum Concurrent Agents (When Idle)|Maximum parallel agent runs when nothing else is active in Locira or Hermes.|up:Knocks out multiple independent Attention pokes simultaneously (default 4).|down:Runs fewer parallel sessions to save API credits or host RAM.|tip:Range 1–8."><span>Maximum Concurrent Agents (When Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+        <div class="set-row" data-tip="Repeat Cooldown (Hours)|Minimum hours Locira waits before retrying or re-notifying on the same open Attention message.|up:Spreads retries out so alerts feel calm and non-nagging.|down:Follows up more persistently if an item stays unresolved.|tip:Measured in hours (0.1–168)."><span>Repeat Cooldown (Hours)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
+        <div class="set-row" data-tip="Minimum Alert Score|Priority score threshold (0.00 to 1.00) required before an Attention message is dispatched automatically.|up:Dispatches only critical deadlines, failures, and high-urgency items.|down:Allows lower-priority reminders, stubs, and routine checks to run automatically.|tip:Default 0.35."><span>Minimum Alert Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Maximum Retry Attempts|Maximum automated dispatches tried on a single Attention message before stopping.|up:Gives agents more attempts to finish complex multi-step fixes.|down:Stops sooner so stubborn items wait for human review.|tip:Range 1–20."><span>Maximum Retry Attempts</span><input id="setAttMaxAttempts" type="number" min="1" max="20" step="1" /></div>
+        <div class="set-row" data-tip="Agent Wait Timeout (Seconds)|Maximum time Locira waits for a dispatched agent (including its sub-bots and tests) before timing out.|up:Lets deep multi-agent tasks run longer (default 1800s = 30 min).|down:Aborts hung dispatches faster.|tip:Range 60–7200 seconds."><span>Agent Wait Timeout (Seconds)</span><input id="setAttTimeoutSecs" type="number" min="60" max="7200" step="60" /></div>
+        <div class="set-row" data-tip="Stalled Project Alert (Days)|Days without new memories before a tracked project triggers a stalled-project Attention check-in.|up:Allows quiet periods on side projects without alerts.|down:Nudges sooner when momentum drops on active projects.|tip:Range 1–90 days."><span>Stalled Project Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
+
+        <div class="set-btn-row">
+          <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent" data-tip="Process Queue Now|Immediately scans and dispatches due Attention messages via your Executor Agent, bypassing Quiet Hours.">▶ Process Queue Now</button>
+          <button id="btnTestNotify" type="button" class="btn btn-sm" data-tip="Test Notification Now|Triggers a harmless test notification through notify-send or your Custom Notification Command and flashes Prefrontal Cortex.">🔔 Test Notification Now</button>
+        </div>
+        <div id="attNotifyStatus" class="set-status" style="margin:4px 0 8px; white-space:pre-wrap; word-break:break-word;"></div>
+      </div>
+
+      <div id="paneSetSystem" class="set-pane hidden">
+        <div class="set-sec">// MASTERY GATE (GRADUATED LEARNING)</div>
+        <div class="set-row" data-tip="Minimum Successful Uses|Verified wins a candidate lesson must earn before promoting from Hippocampus to Permanent Basal Ganglia memory.|up:Stricter proof — prevents lucky fixes from becoming permanent habits (default 3).|down:Graduates useful patterns into Permanent playbooks faster.|tip:Range 1–15 wins."><span>Minimum Successful Uses</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
+        <div class="set-row" data-tip="Minimum Separate Sessions|Distinct work sessions in which a lesson must succeed before graduating to Permanent Memory.|up:Ensures the fix generalizes across separate days/tasks, not just one streak.|down:Allows same-session repeats to graduate sooner (default 2).|tip:Range 1–10 sessions."><span>Minimum Separate Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
+        <div class="set-row" data-tip="Minimum Graduation Trust|Trust floor (0.10 to 0.99) required for a candidate lesson to graduate into Permanent playbooks.|up:Only rock-solid, consistently verified lessons promote.|down:Allows lessons with moderate mixed outcomes to still graduate once wins accumulate.|tip:Default ~0.75."><span>Minimum Graduation Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
+        <div class="set-row" data-tip="Maximum Failure Ratio|Highest ratio of failures to total outcomes a lesson may have and still qualify for graduation.|up:More forgiving of early mistakes if overall wins grow.|down:Strict quality gate — any recurring failure blocks permanent promotion.|tip:Default 0.20."><span>Maximum Failure Ratio (<span id="valMaxFailRatio">0.20</span>)</span><input id="setMaxFailRatio" type="range" min="0.05" max="0.95" step="0.05" /></div>
+        <div class="set-row" data-tip="Quarantine Trust Threshold|Trust score floor below which repeated failures move a memory to Amygdala quarantine and exclude it from recall.|up:Quarantines flaky or contradicted memories quickly.|down:Keeps troubled memories around longer before hiding them in Amygdala.|tip:Range 0.05–0.70."><span>Quarantine Trust Threshold</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
+
+        <div class="set-sec">// BACKGROUND SESSION WATCHER</div>
+        <div class="set-row" data-tip="Enable Session Watcher|Tails transcripts from watched coding agent harnesses in the background to learn automatically.|on:Extracts lessons, reminders, and failure warnings without manual copy-paste.|off:Stops reading external agent transcripts."><span>Enable Session Watcher</span><input id="setAmbEnabled" type="checkbox" /></div>
+        <div class="set-row" data-tip="Session Check Interval (Seconds)|Wait duration between background transcript checks.|up:Checks less frequently, using near-zero background I/O.|down:Captures new session findings into the 3D brain within seconds.|tip:Range 3–3600 seconds."><span>Check Interval (Seconds)</span><input id="setAmbPoll" type="number" min="3" max="3600" step="5" /></div>
+        <div class="set-row" data-tip="Minimum Observation Importance|Salience cutoff required before an observed transcript event is saved into memory.|up:Saves only major breakthroughs, fixes, and decisions; skips routine chatter.|down:Records finer-grained details and intermediate observations.|tip:Default 0.55."><span>Minimum Importance (<span id="valAmbSalience">0.55</span>)</span><input id="setAmbSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+        <div class="set-row" data-tip="Extract Lessons Automatically|Captures reusable workflow insights spotted in watched agent sessions as candidate lessons.|on:Feeds the Mastery Gate with candidate lessons automatically.|off:Requires explicit remember calls to add new lessons."><span>Extract Lessons Automatically</span><input id="setAmbExtractLessons" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Extract Alerts Automatically|Spots explicit reminders, due dates, and follow-up commitments in agent sessions and queues Attention messages.|on:Keeps you from forgetting verbal commitments made mid-session.|off:Only user-created or explicit memory deadlines raise alerts."><span>Extract Alerts Automatically</span><input id="setAmbExtractPokes" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Extract Failure Records Automatically|Logs recurring build errors or failed attempts observed in session transcripts into Failure Memory.|on:Helps future agents recognize known pitfalls and root causes.|off:Failure Memory records are only logged explicitly."><span>Extract Failure Records Automatically</span><input id="setAmbExtractSim" type="checkbox" checked /></div>
+
+        <div class="set-sec">// SELF-IMPROVEMENT OPTIMIZER</div>
+        <div class="set-row" data-tip="Enable Optimizer|Enables safety-gated parameter tuning for Brain Region recall weights.|on:Allows dry-run and safety-checked optimization passes.|off:Locks manual weight tuning and skips all Optimizer passes."><span>Enable Optimizer</span><input id="setRsiEnabled" type="checkbox" /></div>
+        <div class="set-row" data-tip="Tune During Sleep|Automatically runs a bounded recall weight benchmark during Sleep Consolidation.|on:Tests small weight adjustments overnight using real recall outcomes.|off:Sleep runs only consolidation without running weight tuning."><span>Tune During Sleep</span><input id="setRsiAutoSleep" type="checkbox" /></div>
+        <div class="set-row" data-tip="Apply Improved Weights Automatically|Applies tuned Brain Region weights automatically whenever all 5 Optimizer safety gates pass.|on:Updates recall weights automatically after verified improvements (one-click rollback stays available).|off:Keeps Optimizer runs shadow-only until you inspect results in Operations."><span>Apply Improved Weights Automatically</span><input id="setRsiAutoApply" type="checkbox" /></div>
+        <div class="set-row" data-tip="Maximum Held-Out Drop|Largest permitted score drop on unseen held-out test cases before a candidate weight update is rejected.|up:Allows slight trade-offs for larger overall gains (riskier generalization).|down:Strict safety guard — near 0.00 rejects almost any regression on held-out queries.|tip:Default 0.010."><span>Maximum Held-Out Drop (<span id="valRsiMaxDrop">0.01</span>)</span><input id="setRsiMaxDrop" type="range" min="0" max="0.2" step="0.005" /></div>
+        <div class="set-row" data-tip="Latency Budget (Milliseconds)|Maximum recall latency permitted by the Optimizer safety gate.|up:Allows heavier candidates with slightly higher search time.|down:Rejects any tuning variant that pushes recall above this millisecond target.|tip:Range 5–500 ms."><span>Latency Budget (Milliseconds)</span><input id="setRsiLatency" type="number" min="5" max="500" step="5" /></div>
+        <div class="set-row" data-tip="Allow Prompt Evolution|Permits safety-gated optimization of recall packing prompts and formatting templates.|on:Lets the Optimizer test and refine brief formatting when helpful.|off:Keeps packing prompt templates fixed."><span>Allow Prompt Evolution</span><input id="setRsiPromptEvo" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Allow Verifier Synthesis|Permits generating new safety verification assertions for Optimizer validation runs.|on:Expands automated check coverage as the brain grows.|off:Runs Optimizer validation strictly on existing assertions."><span>Allow Verifier Synthesis</span><input id="setRsiVerifierSynth" type="checkbox" checked /></div>
+
+        <div class="set-sec">// EMBEDDING AND RERANKING ENGINE</div>
+        <div class="set-row" data-tip="Inference Provider|Selects where text embeddings and cross-encoder reranking execute.|options:Host Processor Built-In runs 100% offline locally; Switchgear/Ollama/OpenAI-Compatible/OpenAI delegate to an API server.">
+          <span>Inference Provider</span>
+          <select id="setInferProvider">
+            <option value="cpu_builtin">Host Processor Built-In (Offline)</option>
+            <option value="switchgear">Switchgear Local Server</option>
+            <option value="ollama">Ollama</option>
+            <option value="openai_compatible">OpenAI-Compatible Server</option>
+            <option value="openai">OpenAI Cloud</option>
+          </select>
+        </div>
+        <div class="set-row" data-tip="Embedding Model|Model identifier used to turn text memories into semantic search vectors.|tip:Changing models after ingesting memories may require re-embedding."><span>Embedding Model</span><input id="setInferEmbedModel" type="text" placeholder="BAAI/bge-small-en-v1.5" /></div>
+        <div class="set-row" data-tip="Reranker Model|Cross-encoder model used by Prefrontal Cortex to score top recall finalists accurately.|tip:Default built-in MiniLM runs quickly offline."><span>Reranker Model</span><input id="setInferRerankModel" type="text" placeholder="ms-marco-MiniLM-L-6-v2" /></div>
+        <div class="set-row" data-tip="Inference Server Address|API endpoint used when Inference Provider is set to an external server instead of Host Processor Built-In.|tip:Example http://127.0.0.1:8899/v1."><span>Inference Server Address</span><input id="setInferApiBase" type="text" placeholder="http://127.0.0.1:8899/v1" /></div>
+        <div class="set-row" data-tip="Inference Timeout (Seconds)|HTTP timeout waiting on an external embedding or reranking server.|up:Accommodates larger batch calls or cold model loads.|down:Fails over quickly when an external endpoint is offline.|tip:Range 5–120 seconds."><span>Inference Timeout (Seconds)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
+
+        <div class="set-sec">// MEMORY RETENTION AND VALUE</div>
+        <div class="set-row" data-tip="Expired Deadline Grace (Hours)|Grace window after a deadline Comet passes before Sleep Consolidation marks it decaying.|up:Keeps past deadlines visible longer for follow-up.|down:Clears expired schedule items shortly after they pass.|tip:Range 1–720 hours."><span>Expired Deadline Grace (Hours)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
+        <div class="set-row" data-tip="Inactive Archive Period (Years)|Years without access before low-importance memories archive from active tiers into Cold storage.|up:Keeps historical facts in Warm recall tiers longer.|down:Moves untouched aging items into Cold storage sooner.|tip:Range 1–20 years."><span>Inactive Archive Period (Years)</span><input id="setRetYears" type="number" min="1" max="20" step="1" /></div>
+        <div class="set-row" data-tip="Raw Source Retention (Days)|Days verbose raw source text is kept alongside its compact distilled summary.|up:Preserves exact verbatim excerpts for a longer window.|down:Frees database space sooner while keeping distilled facts and links.|tip:Range 1–3650 days."><span>Raw Source Retention (Days)</span><input id="setRetRawDays" type="number" min="1" max="3650" step="5" /></div>
+        <div class="set-row" data-tip="Minimum Value Score|Usefulness filter floor (0.00 to 1.00) applied when filtering low-signal automatic captures.|up:Stricter capture — drops noisy low-value notes automatically.|down:Permissive capture — keeps subtle context even when short or low-salience.|tip:Default 0.15."><span>Minimum Value Score (<span id="valValueMinScore">0.15</span>)</span><input id="setValueMinScore" type="range" min="0" max="1.0" step="0.05" /></div>
+      </div>
+    </div>
+
+    <div class="set-foot">
+      <button id="btnSaveGlobalDefault" type="button" class="btn btn-accent" data-tip="Save All Settings as Global Default|Writes all current settings into ~/.locira/config.toml so existing and future projects inherit this setup automatically.">✓ Save All as Global Default</button>
+      <button id="btnResetDefaults" type="button" class="btn" data-tip="Reset All Settings to Factory Defaults|Restores all weights, schedules, harnesses, and viewer settings in both this project and ~/.locira/config.toml.|tip:Prompts for confirmation before resetting.">↺ Reset Factory Defaults</button>
+      <button id="btnBackupBrain" type="button" class="btn" data-tip="Backup Full Brain and Settings|Downloads a complete .tar.gz archive containing every file needed to restore your brain from scratch: databases, JSONL mirrors, media assets and thumbnails, config.toml, brains.json, and 3D viewer preferences.|tip:Includes a SHA-256 verified manifest.">⬇ Backup Brain & Settings</button>
+      <button id="btnRestoreBrain" type="button" class="btn" data-tip="Restore Full Brain and Settings|Restores all memories, white-matter tracts, media files, global/project config.toml, brains.json, and 3D viewer preferences from a .tar.gz backup archive.|tip:Verifies SHA-256 checksums and SQLite integrity first, saves an automatic pre-restore safety backup, and reloads live immediately.">⬆ Restore Brain & Settings</button>
+      <input id="restoreBackupInput" type="file" accept=".tar.gz,.tgz,.gz" class="hidden" />
+    </div>
   </div>
 
   <div class="glass hud-bottom">
     <div class="search-wrap">
-      <input id="searchBox" type="search" placeholder="Fire brain recall… (Enter to run 7 Interns)" autocomplete="off" data-tip="Brain Search & Recall|Type to jump to any memory, or press Enter to dispatch Lead Researcher + all 7 Interns, freeze non-matching neurons, and trace the paths." />
+      <input id="searchBox" type="search" placeholder="Search or recall brain… (Enter)" autocomplete="off" data-tip="Brain Search and Live Recall|Type keywords to jump straight to matching memories, or press Enter to dispatch Prefrontal Cortex and all 7 brain regions.|key:Enter triggers live 3D firing and records a Retrace call." />
       <div id="searchResults" class="glass hidden"></div>
     </div>
-    <label class="sel-pill" data-tip="Filter by Brain Lobe|Zooms camera to a specific anatomical brain region and shows only memories stored there."><span>REGION</span>
-      <select id="fRegion">
-        <option value="all">ALL LOBES</option>
-        <option value="pfc">PFC (Executive)</option>
-        <option value="hippocampus">Hippocampus (Active)</option>
-        <option value="neocortex">Neocortex (Permanent)</option>
-        <option value="basal_ganglia">Basal Ganglia (Skills)</option>
-        <option value="occipital">Occipital (Visual)</option>
-        <option value="temporal">Temporal (Audio/Docs)</option>
-        <option value="amygdala">Amygdala (Alerts)</option>
+    <label class="sel-pill" data-tip="Filter by Brain Region|Zooms the camera to a specific anatomical brain region and shows only memories stored there.|options:Pick any region to focus its cluster, or All Brain Regions for the full cortex."><span>Region</span>
+      <select id="fRegion" data-tip="Brain Region Filter|Filters visible neurons to one anatomical region or shows the whole brain.|options:Prefrontal Cortex, Hippocampus, Neocortex, Basal Ganglia, Occipital Lobe, Temporal Lobe, Amygdala, or All.">
+        <option value="all">All Brain Regions</option>
+        <option value="pfc">Prefrontal Cortex (Executive)</option>
+        <option value="hippocampus">Hippocampus (Working Memory)</option>
+        <option value="neocortex">Neocortex (Permanent Memory)</option>
+        <option value="basal_ganglia">Basal Ganglia (Proven Skills)</option>
+        <option value="occipital">Occipital Lobe (Visual Cortex)</option>
+        <option value="temporal">Temporal Lobe (Audio and Documents)</option>
+        <option value="amygdala">Amygdala (Safety and Alerts)</option>
       </select>
     </label>
-    <label class="sel-pill" data-tip="Filter by Memory Kind|Show all memories, only Playbooks/Lessons, only upcoming Deadline Comets, or only Pinned core items."><span>TYPE</span>
-      <select id="fType">
-        <option value="all">ALL</option>
-        <option value="playbook">PLAYBOOKS</option>
-        <option value="ephemeral">COMETS</option>
-        <option value="pinned">PINNED</option>
+    <label class="sel-pill" data-tip="Filter by Memory Category|Narrows visible neurons by memory category.|options:All Types, Playbooks and Lessons, Deadlines (Comets), or Pinned core memories."><span>Type</span>
+      <select id="fType" data-tip="Memory Type Filter|Shows all memories or isolates Playbooks, Deadlines (Comets), or Pinned rules.|options:All Types, Playbooks and Lessons, Deadlines (Comets), or Pinned Memories.">
+        <option value="all">All Types</option>
+        <option value="playbook">Playbooks and Lessons</option>
+        <option value="ephemeral">Deadlines (Comets)</option>
+        <option value="pinned">Pinned Memories</option>
       </select>
     </label>
-    <label class="chk-pill" data-tip="Include Private Memories|When checked, also displays memories marked 'private' (secrets always remain masked)."><input id="fPrivate" type="checkbox" /><span>PRIVATE</span></label>
-    <label class="sel-pill" data-tip="Bi-Temporal Time Travel|Inspect brain state active on a historical date (--as-of)."><span>AS OF</span><input id="fAsOf" type="date" style="background:transparent;border:0;color:#e2e8f0;font-size:11px;" /></label>
-    <button id="btnClearAsOf" class="btn hidden" data-tip="Return to Present|Clears the Time-Travel date filter.">Now</button>
-    <span id="visCount" class="vis-count" data-tip="Visible Neuron Count|Shows how many memory neurons match your current lobe/type/privacy filters."></span>
-    <div id="regionChips" class="chip-row"></div>
-    <button id="btnHome" class="btn" data-tip="Home View|Unfreezes any active search, clears popup, and resets the camera to the whole brain.">Home</button>
-    <button id="btn-vr" class="btn btn-accent hidden" data-tip="Enter Meta Quest VR|Launches an immersive WebXR session inside the 3D Living Brain.">Enter VR</button>
-    <button id="btn-mr" class="btn btn-accent hidden" data-tip="Enter Quest 3 Mixed Reality|Floats the 3D Living Brain in your physical room via Quest Passthrough (WebXR immersive-ar).">Enter MR</button>
-    <button id="btnGear" class="btn" data-tip="Open Cognitive Tuner|Configure 7 Intern weights, Mastery Gate rules, 3D visuals, and Sleep Model APIs.">⚙ Tuner</button>
+    <label class="chk-pill" data-tip="Include Private Memories|Toggles visibility of private-sensitivity memories in the 3D brain.|on:Loads and displays private items alongside shared memories (secrets remain masked).|off:Hides private-sensitivity memories from the 3D graph."><input id="fPrivate" type="checkbox" /><span>Private</span></label>
+    <label class="sel-pill" data-tip="Bi-Temporal History Date|Time-travel the 3D memory graph to inspect how knowledge looked on a past date.|tip:Select a date to view historical state, or click Present to return live."><span>History</span><input id="fAsOf" type="date" data-tip="Historical As-Of Date|Shows only memories valid as of the selected calendar date." style="background:transparent;border:0;color:#e2e8f0;font-size:11px;" /></label>
+    <button id="btnClearAsOf" class="btn btn-sm hidden" data-tip="Return to Present Time|Clears the historical date filter and reloads live present-time memories.">Present</button>
+    <span id="visCount" class="vis-count" data-tip="Visible Neuron Count|Shows how many memory neurons pass your current Region, Type, and Private filters."></span>
+    <button id="btnHome" class="btn btn-sm" data-tip="Reset View and Exit Trace|Exits any active Retrace or search freeze, closes popups, and returns the camera to the full brain.">Reset View</button>
+    <button id="btn-vr" class="btn btn-sm btn-accent hidden" data-tip="Enter Meta Quest Virtual Reality|Launches an immersive WebXR ride inside the 3D Living Brain on compatible headsets.">Virtual Reality</button>
+    <button id="btn-mr" class="btn btn-sm btn-accent hidden" data-tip="Enter Quest Mixed Reality|Floats the interactive 3D Living Brain inside your physical room via passthrough.">Mixed Reality</button>
   </div>
 
-  <aside id="opsDrawer" class="glass hidden">
+  <aside id="retraceDrawer" class="glass hidden" aria-label="Retrace Calls">
     <div class="ops-head">
-      <div class="ops-tabs">
-        <button id="tabOpsPokes" class="btn btn-sm btn-accent">Attention</button>
-        <button id="tabOpsDiscoveries" class="btn btn-sm">Discoveries</button>
-        <button id="tabOpsSelf" class="btn btn-sm">Self</button>
-        <button id="tabOpsSim" class="btn btn-sm">SIM</button>
-        <button id="tabOpsRsi" class="btn btn-sm">RSI</button>
+      <div>
+        <div class="rt-title">Retrace Recall Calls (Last 50)</div>
+        <div id="rtCount" class="rt-sub">Select a call to inspect ranked finalists and ride in 3D</div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
-        <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);"><input id="chkDemoMode" type="checkbox" />Demo Redact</label>
-        <button id="btnCloseOps" class="btn btn-sm">✕</button>
+        <button id="btnRefreshTraces" class="btn btn-sm" data-tip="Refresh Recall Traces|Reloads the 50 most recent recall traces recorded by Locira.">↻ Refresh</button>
+        <button id="btnCloseRetrace" class="btn btn-sm" data-tip="Close Retrace Drawer|Hides this drawer while keeping the bottom flight controls available.">✕</button>
+      </div>
+    </div>
+
+    <div id="rtListView" class="rt-view">
+      <div id="rtActiveBanner" class="rt-active-banner hidden">
+        <span id="rtActiveTitle" class="rt-active-title">Active Trace</span>
+        <button id="btnRetraceResumeDetail" class="btn btn-sm btn-accent" data-tip="Inspect Active Trace Stops|Switches back to the ranked Prefrontal Cortex finalists and brain region signals for the active trace.">View Stops →</button>
+      </div>
+      <input id="rtFilter" class="rt-filter" type="search" placeholder="Filter calls by query, source agent, or intent…" autocomplete="off" data-tip="Filter Recall Calls|Narrows the 50 most recent recall calls by query text, agent source, or intent." />
+      <div id="rtCallList" class="rt-call-list"></div>
+    </div>
+
+    <div id="rtDetailView" class="rt-view hidden">
+      <div class="rt-detail-nav">
+        <button id="btnRetraceBack" class="btn btn-sm" data-tip="Back to All 50 Calls|Returns to the searchable call history list without stopping your active trace.">← All Calls</button>
+        <button id="btnRetraceClear" class="btn btn-sm" data-tip="Exit Active Trace|Stops Retrace playback, hides the bottom flight bar, and restores the full 3D brain.">✕ Exit Trace</button>
+      </div>
+      <div class="rt-summary-card">
+        <div id="rtDetailQuery" class="rt-detail-query"></div>
+        <div id="rtDetailMeta" class="ops-card-meta"></div>
+      </div>
+      <div class="rt-sec-label">BRAIN REGION SIGNALS (THIN LINES)</div>
+      <div id="rtInternLegend" class="rt-path-pills"></div>
+      <div class="rt-sec-label">PREFRONTAL CORTEX FINALISTS (BY RANK · CLICK TO JUMP)</div>
+      <div id="rtMemories" class="rt-memories"></div>
+    </div>
+  </aside>
+
+  <div id="retraceBar" class="glass hidden">
+    <div class="rt-bar-group">
+      <span id="rtBarLead" class="rt-lead-badge" data-tip="Active Trace Summary|Shows finalist stop count along the Prefrontal Cortex path and real-time linger/warp pace while playing.">★ 0 stops</span>
+      <button id="rtBarPlay" class="btn btn-sm btn-accent" data-tip="Play or Pause 3D Ride|Starts or pauses the smooth fly-through along Prefrontal Cortex finalist memories.|key:Spacebar toggles Play/Pause.">▶ Play</button>
+      <button id="rtBarStop" class="btn btn-sm" data-tip="Stop and Rewind Ride|Stops flight playback and rewinds cleanly to the start of the path.">■ Stop</button>
+      <input id="rtScrub" type="range" min="0" max="1000" value="0" data-tip="Path Timeline Scrubber|Scrubs smoothly along the entire Prefrontal Cortex fly-through curve.|up:Moves forward toward later finalist stops.|down:Moves backward toward the origin in Prefrontal Cortex.|key:Left/Right arrow keys jump between stops." />
+      <span id="rtNowLabel" class="rt-now-label">Ready</span>
+    </div>
+    <span class="hud-sep"></span>
+    <div class="rt-bar-group">
+      <label class="rt-bar-speed" data-tip="Ride Travel Speed|Multiplies fly-through speed from 0.10× slow-motion to 2.00× fast-forward while keeping audio/video pitch natural.|up:Flies faster between stops (up to 2.00×).|down:Slows down to 0.10× for close reading of cards and media.|key:[ and ] keys step speed down or up.">
+        <span>Speed</span>
+        <input id="rtSpeedSlider" type="range" min="0.1" max="2.0" step="0.05" value="0.5" data-tip="Travel Speed Slider|Adjusts fly-through travel speed from 0.10× to 2.00×.|up:Faster cruise speed.|down:Slower slow-motion inspection." />
+        <b id="rtSpeedVal">0.50×</b>
+      </label>
+      <button id="rtBarCam" class="btn btn-sm" data-tip="Camera Mode|Switches between Ride Along Path and Free Orbit Camera.|options:Ride Along flies alongside the path (drag to look around, middle-drag to pan); Free Orbit keeps normal orbit control while watching the trace orb.">Ride Along</button>
+      <button id="rtBarLines" class="btn btn-sm btn-toggle-on" data-tip="Brain Region Signal Lines|Toggles thin translucent lines connecting each brain region to every memory it flagged.|on:Shows all candidate lines surfaced by Neocortex, Hippocampus, Temporal Lobe, and others.|off:Shows only the Prefrontal Cortex finalist ribbon.">Lines: On</button>
+      <button id="rtBarLoop" class="btn btn-sm" data-tip="Loop Ride Playback|Controls whether playback automatically repeats from the start at the end of the path.|on:Loops continuously until paused or stopped.|off:Pauses automatically at the last finalist stop.">Loop: Off</button>
+      <button id="rtBarCenter" class="btn btn-sm" data-tip="Recenter Camera Look and Pan|Smoothly glides your free-look rotation and middle-mouse pan offset back onto the trace line.|key:R key or double-click.">Recenter</button>
+      <button id="rtBarMute" class="btn btn-sm" data-tip="Spatial Audio Output|Controls 3D distance-attenuated sound and video audio during fly-throughs.|on:Plays spatial Web Audio louder as you approach audio/video stops.|off:Mutes all Retrace audio output.">🔊 Audio</button>
+      <button id="rtBarDrawer" class="btn btn-sm" data-tip="Toggle Retrace Call List|Opens or hides the left-side Retrace Calls and Ranked Finalists drawer.">Calls</button>
+      <button id="rtBarExit" class="btn btn-sm" data-tip="Exit Retrace Mode|Stops playback, closes the Retrace bar, and restores normal brain viewing.|key:Escape.">✕ Exit</button>
+    </div>
+  </div>
+
+  <aside id="opsDrawer" class="glass hidden" aria-label="Operations Panel">
+    <div class="ops-head">
+      <div class="ops-tabs">
+        <button id="tabOpsPokes" class="btn btn-sm btn-accent" data-tip="Attention Messages|View proactive alerts generated from deadlines, reminders, stalled projects, changed file anchors, failure records, and curiosity gaps.">Attention Messages</button>
+        <button id="tabOpsDiscoveries" class="btn btn-sm" data-tip="Curiosity Discoveries|Inspect findings researched during Curiosity cycles, spur new questions, and mark outcomes as Loved or Flopped.">Curiosity Discoveries</button>
+        <button id="tabOpsSelf" class="btn btn-sm" data-tip="Emergent Self-Model|Inspect Locira's earned likes, Amygdala dislikes, active curiosities, and evolved preferences.">Self-Model</button>
+        <button id="tabOpsSim" class="btn btn-sm" data-tip="Failure Memory|Review tracked bugs, missed targets, and root-cause verification attempts across sessions.">Failure Memory</button>
+        <button id="tabOpsRsi" class="btn btn-sm" data-tip="Self-Improvement Optimizer|Run bounded host-processor weight tuning, review before/after scores, and roll back any run safely.">Optimizer</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;" data-tip="Hide Sensitive Text|Redacts private phrases and file paths inside Operations cards and memory details for screen-sharing.|on:Masks private paths and personal strings.|off:Shows full card contents (secrets still hidden)."><input id="chkDemoMode" type="checkbox" />Hide Sensitive</label>
+        <button id="btnCloseOps" class="btn btn-sm" data-tip="Close Operations Panel|Closes this Operations drawer.">✕</button>
       </div>
     </div>
     <div id="opsStatus" class="set-status" style="margin:6px 0;"></div>
     <div id="opsBody" class="ops-body"></div>
   </aside>
 
+  <div id="brainsModal" class="glass hidden" role="dialog" aria-label="Manage Agent Brains">
+    <div class="brains-head">
+      <div>
+        <div class="brains-title">Agent Brains and Isolation</div>
+        <div class="brains-sub">Each private brain lives in its own restricted-permission folder (owner-only 0700 access) with its own separate memory database while sharing local AI weights.</div>
+      </div>
+      <button id="btnCloseBrainsModal" class="btn btn-sm" data-tip="Close Manage Brains Window|Closes the Agent Brains and Isolation window.">✕</button>
+    </div>
+    <div id="brainsModalStatus" class="set-status"></div>
+
+    <div class="set-sec">// REGISTERED BRAINS</div>
+    <div id="brainsList" class="brains-list"></div>
+
+    <div class="set-sec">// CREATE NEW AGENT BRAIN</div>
+    <div class="brain-create-box">
+      <div class="brain-form-grid">
+        <label class="brain-field" data-tip="Brain Name|Friendly display name and folder identifier (for example Legal, Finance, or Operations).">
+          <span>Brain Name</span>
+          <input id="newBrainName" type="text" placeholder="For example Legal, Operations, Research" />
+        </label>
+        <label class="brain-field" data-tip="Brain Description|Short note explaining what kinds of memories or projects belong inside this brain.">
+          <span>Description</span>
+          <input id="newBrainDesc" type="text" placeholder="What this agent brain stores" />
+        </label>
+        <label class="brain-field brain-field-wide" data-tip="Custom Storage Folder|Optional explicit folder path. Leave blank to create under ~/.locira-<name>.">
+          <span>Custom Folder Path (Optional — defaults to ~/.locira-&lt;name&gt;)</span>
+          <input id="newBrainPath" type="text" placeholder="Leave blank for ~/.locira-<name>" />
+        </label>
+      </div>
+      <div class="brain-sublabel">Connect to Hermes Agent Profiles</div>
+      <div id="newBrainProfiles" class="brain-profile-grid"></div>
+      <div class="brain-form-foot">
+        <div class="brain-toggles">
+          <label class="brain-chk" data-tip="Private Access (Owner Only)|Controls OS filesystem permissions on this brain's folder.|on:Restricts folder permissions to 0700 (only your user account can read/write).|off:Uses standard directory permissions."><input id="newBrainIsolated" type="checkbox" checked /><span>Private Access (Owner Only)</span></label>
+          <label class="brain-chk" data-tip="Automatic Conversation Sync|Controls automatic recording of conversation turns from wired Hermes agents.|on:Automatically saves meaningful agent turns into this brain.|off:Manual or explicit memory writes only."><input id="newBrainSyncTurns" type="checkbox" checked /><span>Automatic Conversation Sync</span></label>
+        </div>
+        <button id="btnCreateBrain" class="btn btn-accent" data-tip="Create and Connect Brain|Creates the isolated brain database on disk and wires any checked Hermes profiles to use it.">Create and Connect Brain</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Plain-English Help Guide Modal -->
+  <div id="helpModal" class="glass hidden" role="dialog" aria-label="Locira Help Guide">
+    <div class="brains-head">
+      <div>
+        <div class="brains-title">Locira Help Guide and Cognitive Reference</div>
+        <div class="brains-sub">Plain-English explanations for every brain region, setting, autonomy mode, and control in Locira.</div>
+      </div>
+      <button id="btnCloseHelp" class="btn btn-sm" data-tip="Close Help Guide|Closes this Help Guide window.">✕</button>
+    </div>
+
+    <div class="help-tabs">
+      <button id="tabHelpOverview" class="btn btn-sm btn-accent" data-tip="Brain Regions and Memory Overview|How Locira organizes Permanent Memory, Project Memory, and the 8 anatomical brain regions.">Brain Map</button>
+      <button id="tabHelpControls" class="btn btn-sm" data-tip="Navigation, Retrace, and Shortcuts|Mouse/keyboard controls, Zoom, Retrace Fly-Through, and Virtual/Mixed Reality.">Controls and Retrace</button>
+      <button id="tabHelpAttention" class="btn btn-sm" data-tip="Attention Messages and Autonomy Modes|All 9 Attention message types plus Notify Only vs Propose First vs Automatic Action.">Attention and Autonomy</button>
+      <button id="tabHelpSleep" class="btn btn-sm" data-tip="Sleep Consolidation and Curiosity|How Sleep cleans links, sorts regions, and how Proactive Curiosity learns gaps.">Sleep and Curiosity</button>
+      <button id="tabHelpLearning" class="btn btn-sm" data-tip="Mastery Gate, Failure Memory, and Safety|How lessons graduate (1/3 to 3/3), Failure Memory, Self-Improvement Optimizer, and Quarantine.">Learning and Safety</button>
+      <button id="tabHelpHarnesses" class="btn btn-sm" data-tip="Agent Harnesses and Saved Defaults|Connecting AI agents, Hermes profiles, notifications, and saving global defaults.">Harnesses and Defaults</button>
+    </div>
+
+    <div class="help-body">
+      <div id="paneHelpOverview" class="help-pane">
+        <div class="help-card">
+          <h4>Dual Brain Architecture (Permanent + Project)</h4>
+          <p>Locira mimics how human memory works across two complementary stores:</p>
+          <ul>
+            <li><b>Permanent Memory (<code>~/.locira/permanent/</code>):</b> Always-on rules, user preferences, cross-project facts, and proven graduated playbooks that stay available in every workspace.</li>
+            <li><b>Project Memory (<code>.locira/</code>):</b> Active files, recent task notes, local lessons proving themselves, and deadline alerts specific to your current repository.</li>
+            <li><b>Temperature Tiers:</b> <b>Hot</b> = pinned core items always prioritized; <b>Warm</b> = active project knowledge; <b>Cold</b> = old low-use items ready to archive.</li>
+          </ul>
+        </div>
+        <div class="help-card">
+          <h4>The 8 Anatomical Brain Regions</h4>
+          <div class="help-grid">
+            <div class="help-mini"><b>Prefrontal Cortex</b>Executive coordinator: collects candidate signals from the other 7 regions, reranks the best finalists, and builds the final brief.</div>
+            <div class="help-mini"><b>Neocortex</b>Stores long-term Permanent rules, stable facts, and cross-project portal references.</div>
+            <div class="help-mini"><b>Hippocampus</b>Stores recent working episodes and early candidate lessons (1/3 or 2/3 wins); runs conceptual vector recall.</div>
+            <div class="help-mini"><b>Basal Ganglia</b>Stores graduated 3/3+ how-to playbooks and tracks timelines and habits.</div>
+            <div class="help-mini"><b>Occipital Lobe</b>Visual memory: stores screenshots, diagrams, photos, and video keyframes with visual search.</div>
+            <div class="help-mini"><b>Temporal Lobe</b>Language and audio: stores transcripts, documents, and exact keyword matches.</div>
+            <div class="help-mini"><b>Corpus Callosum</b>Graph connector: walks white-matter neural tracts (supports, fixes, caused by, similarity) across regions.</div>
+            <div class="help-mini"><b>Amygdala</b>Safety and alerts: guards core warnings, checks source-file integrity, and quarantines unreliable memories.</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="paneHelpControls" class="help-pane hidden">
+        <div class="help-card">
+          <h4>3D Camera and Retrace Fly-Through Controls</h4>
+          <ul>
+            <li><b>Orbit and Inspect:</b> Left-drag to orbit around the brain, Right-drag to pan, Scroll wheel (or top <b>Camera Zoom</b> slider) to zoom toward your cursor. Click any glowing neuron to inspect its text, score breakdown, media, and connected tracts.</li>
+            <li><b>Search and Trace:</b> Type in the bottom search bar to jump to a memory, or press <span class="help-kbd">Enter</span> to fire a live recall wave across all brain regions. Click <b>Unfreeze</b> or press <span class="help-kbd">Escape</span> to clear highlights.</li>
+            <li><b>Retrace Calls (Last 50):</b> Click <b>↺ Retrace</b> to pick any recent AI or manual recall call, inspect its ranked Prefrontal Cortex finalists, and press <b>▶ Play</b> in the bottom flight bar to glide down the path while thin translucent lines show candidate signals from each brain region.</li>
+            <li><b>Looking Around During a Ride:</b> Drag with the left mouse button to look around freely; hold Middle-Mouse to pan offset; press <span class="help-kbd">R</span> or double-click (or click <b>Recenter Camera</b>) to glide back onto the path. <span class="help-kbd">Spacebar</span> pauses/resumes, <span class="help-kbd">[</span> / <span class="help-kbd">]</span> adjusts speed, and <span class="help-kbd">←</span> / <span class="help-kbd">→</span> jumps between stops.</li>
+            <li><b>Virtual Reality / Mixed Reality:</b> On a Meta Quest browser, click <b>Virtual Reality</b> to fly inside the brain or <b>Mixed Reality</b> to float the 3D brain in your room.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="paneHelpAttention" class="help-pane hidden">
+        <div class="help-card">
+          <h4>What Attention Messages Are</h4>
+          <p>Attention Messages (internally called <b>pokes</b>) are proactive alerts scanned on a background timer and whenever you open <b>Operations Panel → Attention Messages</b>. The 9 types are:</p>
+          <ul>
+            <li><b>Deadline:</b> Time-bound milestone or explicit due date approaching or overdue.</li>
+            <li><b>Reminder:</b> Memory containing explicit reminder language ("remember to", "follow up", "to do").</li>
+            <li><b>Birthday:</b> Upcoming birthday mentioned in memory.</li>
+            <li><b>Stalled Project:</b> A registered project untouched past your Stalled Project Alert (Days) threshold.</li>
+            <li><b>Unresolved Failure Record:</b> An open bug in Failure Memory whose previous fix missed expected targets.</li>
+            <li><b>Almost Graduated Lesson (2/3):</b> A probationary lesson just one verified session win away from Permanent Memory.</li>
+            <li><b>Changed Source File Anchor:</b> A file linked to a memory changed on disk (SHA-256 mismatch), so the memory may need updating.</li>
+            <li><b>Curiosity Gap:</b> An unanswered question, thin memory stub, or topic bridge spotted by Proactive Curiosity.</li>
+            <li><b>Discovery Share:</b> A high-scoring Curiosity research insight ready to share with you.</li>
+          </ul>
+        </div>
+        <div class="help-card">
+          <h4>What Autonomy Levels Mean (Including Automatic Action)</h4>
+          <ul>
+            <li><b>Notify Only:</b> Never launches an external AI agent. Alerts only appear inside the Attention Messages inbox, flash Prefrontal Cortex in gold, piggyback on recall briefs, and optionally trigger a desktop/custom notification.</li>
+            <li><b>Propose First (Read-Only Investigation):</b> Wakes up your configured Agent Harness in strict read-only investigation mode to inspect context, draft a plan or recommendation, and store notes—without editing project code or running destructive commands.</li>
+            <li><b>Automatic Action (<code>auto_act</code>):</b> Full autonomous mode. Wakes up your configured Agent Harness with permission to fix the issue directly in the target project (for example updating stale docs, resolving a tracked failure, implementing fixes, and verifying tests), then automatically mark the Attention message Done. <i>Safety note: Discovery Shares and Curiosity study pokes always stay read-only to your source workspace.</i></li>
+            <li><b>Automatic Queue Processing and Live Watching:</b> Turn on <b>Automatic Processing</b> (and <b>Ignore Quiet Hours</b> if you want 24/7 background runs) inside <b>Operations Panel → Attention Messages</b> or click <b>▶ Process Queue Now</b>. When <b>Stream in Hermes Desktop App</b> is checked, each run creates a visible Desktop session titled <code>Locira #id</code> in the Hermes Desktop Recents sidebar by default (or targets the bot's canonical <code>Bot Chat</code> window if <b>Hermes Desktop Chat Target</b> is switched to <b>Bot Chat</b>).</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="paneHelpSleep" class="help-pane hidden">
+        <div class="help-card">
+          <h4>Sleep Consolidation</h4>
+          <p>Sleep runs either automatically during your configured night window (if the brain has been idle) or manually via <b>Run Sleep Consolidation Now</b>:</p>
+          <ul>
+            <li>Re-sorts memories into the right anatomical brain regions.</li>
+            <li>Merges near-duplicates above your <b>Near-Duplicate Threshold</b> into decaying tier.</li>
+            <li>Synchronizes white-matter similarity tubes to match your <b>Automatic Link Threshold</b> (adding strong links and pruning weaker similarity tubes).</li>
+            <li>Graduates 3/3 lessons across 2+ sessions into Permanent <b>Basal Ganglia</b>.</li>
+            <li>When a Language Model Provider is enabled, extracts atomic lessons, generates high-level summaries, and optionally dreams follow-up Curiosity questions.</li>
+          </ul>
+        </div>
+        <div class="help-card">
+          <h4>Proactive Curiosity and Self-Model</h4>
+          <ul>
+            <li><b>Curiosity Gap Scan:</b> Looks for your seeded questions, thin memory stubs with few links, unbridged clusters, and unresolved tensions. Clicking <b>✦ Run Curiosity Cycle Now</b> bypasses the automatic off-switch, waves through the 3D brain, and immediately researches the top gap or your typed spur question.</li>
+            <li><b>Sharing Proactivity:</b> Balances quiet background note-taking (<code>0.00</code>) against selective shoulder-taps (<code>0.45–0.70</code>) or eager discovery sharing (<code>1.00</code>).</li>
+            <li><b>Emergent Self-Model:</b> Tracks starting temperament plus real earned likes, Amygdala dislikes, and mind-changes backed by Loved/Flopped feedback.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="paneHelpLearning" class="help-pane hidden">
+        <div class="help-card">
+          <h4>Mastery Gate, Failure Memory, and Self-Improvement Optimizer</h4>
+          <ul>
+            <li><b>Mastery Gate (1/3 → 2/3 → 3/3):</b> Prevents saving lucky one-off guesses as permanent rules. Lessons must succeed at least <b>Minimum Successful Uses</b> times across <b>Minimum Separate Sessions</b> while staying below <b>Maximum Failure Ratio</b> before graduating to Permanent Memory.</li>
+            <li><b>Quarantine Safety:</b> If repeated failures push trust below <b>Quarantine Trust Threshold</b>, the memory moves to the <b>Amygdala</b> and stops injecting into normal recall.</li>
+            <li><b>Failure Memory:</b> Records root causes, affected files, and fix attempts so agents verify targets cleanly instead of repeating the same mistake.</li>
+            <li><b>Bounded Self-Improvement Optimizer:</b> Safely tests small adjustments to brain region search weights on held-out cases and only applies improvements that gain accuracy without exceeding latency or held-out regression budgets. Any applied run can be rolled back in one click.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="paneHelpHarnesses" class="help-pane hidden">
+        <div class="help-card">
+          <h4>Agent Harnesses and Saved Global Defaults</h4>
+          <ul>
+            <li><b>Supported Harnesses:</b> Locira auto-detects <b>Hermes Agent</b> (including every profile like <code>boss</code> or <code>coder</code>), <b>Claude Code</b>, <b>OpenAI Codex</b>, <b>Gemini Command Line</b>, <b>OpenCode</b>, <b>Pi Coding Agent</b>, <b>Antigravity</b>, <b>OpenClaw</b>, <b>HTTP Webhook</b>, and <b>Custom Shell Command</b>.</li>
+            <li><b>Testing Notifications and Agents:</b> Use <b>Preview Command</b> (dry-run), <b>Live Test</b> (spawns a harmless ping through your selected harness), or <b>Send Test Notification</b> (tests <code>notify-send</code> or your custom notification script).</li>
+            <li><b>Factory Defaults and Tuning to Your Liking:</b> Locira ships with safe, offline factory defaults (built-in CPU embeddings/reranking, local CPU Sleep, and Notify-Only alerts). Tune every slider, brain region weight, harness, or schedule to your liking — changes save automatically to both your project and <code>~/.locira/config.toml</code>. Use <b>Save All as Global Default</b> anytime, or <b>Reset Factory Defaults</b> to start fresh.</li>
+            <li><b>Full Brain & Settings Backup and Restore:</b> Click <b>⬇ Backup Brain & Settings</b> in the Settings footer to download a verified <code>.tar.gz</code> snapshot containing every file required to rebuild your brain from scratch (databases, JSONL mirrors, media assets/thumbnails, <code>config.toml</code>, <code>brains.json</code>, and 3D viewer preferences). Click <b>⬆ Restore Brain & Settings</b> anytime (or run <code>locira backup</code> / <code>locira restore</code>) — Locira verifies SHA-256 checksums and SQLite integrity and takes an automatic safety backup before restoring.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="vendor/three.min.js"></script>
   <script src="js/api-adapter.js"></script>
   <script src="js/synapse-fx.js"></script>
   <script src="js/vr-quest.js"></script>
   <script src="js/brain-atlas.js"></script>
+  <script src="js/retrace.js"></script>
   <script src="js/recorder.js"></script>
   <script src="js/hud.js"></script>
 </body>

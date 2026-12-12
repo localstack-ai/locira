@@ -15,14 +15,14 @@
   FG.REGIONS = REGIONS;
 
   var TEAM_SPECS = [
-    { key: "researcher", role: "Lead Researcher", sub: "Query & Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52],  targetRegion: "pfc",         desc: "Routes your query to the 7 interns, combines their findings, reranks top memories, and builds the final brief." },
-    { key: "permanent",  role: "Permanent",       sub: "Long-Term Rules",   color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94], targetRegion: "neocortex",   desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
-    { key: "visual",     role: "Visual",          sub: "Occipital Media",   color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72],targetRegion: "occipital",   desc: "Searches 512-dim visual embeddings, OCR text, screenshots, diagrams, and video keyframes in the Occipital Lobe." },
-    { key: "archivist",  role: "Archivist",       sub: "FTS5 Lexicon",      color: "#fb923c", unitPos: [-1.84, 0.10, 0.06], targetRegion: "temporal",    desc: "Runs fast BM25 keyword and exact-phrase search across titles, content, notes, OCR, and transcripts." },
-    { key: "associator", role: "Associator",      sub: "Semantic Vectors",  color: "#a855f7", unitPos: [1.84, 0.14, 0.14],  targetRegion: "hippocampus", desc: "Finds conceptually related memories by cosine similarity using 384-dim embeddings, even without exact keywords." },
-    { key: "connector",  role: "Connector",       sub: "Synapse Graph",     color: "#34d399", unitPos: [1.22, 0.94, -1.00], targetRegion: "neocortex",   desc: "Walks 1-2 hops along linked white-matter tubes (fixes, supports, caused_by) to pull connected context." },
-    { key: "historian",  role: "Historian",       sub: "Timeline & Events", color: "#facc15", unitPos: [-1.36, -0.52, 1.06],targetRegion: "temporal",    desc: "Tracks recent activity, upcoming deadline Comets, and probationary lessons close to graduating." },
-    { key: "auditor",    role: "Auditor",         sub: "Trust & Safety",    color: "#f43f5e", unitPos: [1.36, -0.52, 1.06], targetRegion: "amygdala",    desc: "Checks rules, active warnings, and file integrity while suppressing quarantined low-trust memories." },
+    { key: "researcher", role: "Prefrontal Cortex", sub: "Executive Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52],   targetRegion: "pfc",           desc: "Coordinates the 7 cortical and subcortical brain regions, reranks candidate memories, and builds the final brief." },
+    { key: "permanent",  role: "Neocortex",         sub: "Long-Term Memory",    color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94],  targetRegion: "neocortex",     desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
+    { key: "visual",     role: "Occipital Lobe",    sub: "Visual Cortex",       color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72], targetRegion: "occipital",     desc: "Searches 512-dimension visual embeddings, Optical Character Recognition text, screenshots, diagrams, and video keyframes in the Occipital Lobe." },
+    { key: "archivist",  role: "Temporal Lobe",     sub: "Language and Lexicon",  color: "#fb923c", unitPos: [-1.84, 0.10, 0.06],  targetRegion: "temporal",      desc: "Runs fast full-text keyword and exact-phrase relevance search across titles, content, notes, image text, and transcripts." },
+    { key: "associator", role: "Hippocampus",       sub: "Semantic Recall",     color: "#a855f7", unitPos: [1.84, 0.14, 0.14],   targetRegion: "hippocampus",   desc: "Finds conceptually related memories by vector similarity using 384-dimension embeddings, even without exact keywords." },
+    { key: "connector",  role: "Corpus Callosum",   sub: "Synapse Graph",       color: "#34d399", unitPos: [1.22, 0.94, -1.00],  targetRegion: "neocortex",     desc: "Walks 1 to 2 hops along linked white-matter tracts (fixes, supports, caused by) to pull connected context." },
+    { key: "historian",  role: "Basal Ganglia",     sub: "Timeline and Habits",   color: "#facc15", unitPos: [-1.36, -0.52, 1.06], targetRegion: "basal_ganglia", desc: "Tracks recent activity, upcoming deadline Comets, and probationary lessons close to graduating." },
+    { key: "auditor",    role: "Amygdala",          sub: "Trust and Safety",      color: "#f43f5e", unitPos: [1.36, -0.52, 1.06],  targetRegion: "amygdala",      desc: "Checks rules, active warnings, and file integrity while suppressing quarantined low-trust memories." },
   ];
 
   function computeBrainScale(itemCount) {
@@ -728,45 +728,6 @@
       }
     }
 
-    // Bridge left/right hemispheres & connect every lobe's center hub to the central brain hub
-    Object.keys(REGIONS).forEach(function (rk) {
-      var lh = leftByRegion[rk];
-      var rh = rightByRegion[rk];
-      var rhHub = hubByRegion[rk];
-      if (lh && rh) addPair(lh.item.id, rh.item.id, lh.baseColor, true);
-      if (rhHub && brainCenterHub && rhHub.item.id !== brainCenterHub.item.id) {
-        addPair(rhHub.item.id, brainCenterHub.item.id, rhHub.baseColor, true);
-      }
-      if (lh && rhHub && lh.item.id !== rhHub.item.id) addPair(lh.item.id, rhHub.item.id, lh.baseColor, false);
-      if (rh && rhHub && rh.item.id !== rhHub.item.id) addPair(rh.item.id, rhHub.item.id, rh.baseColor, false);
-    });
-
-    // 3. Connect only truly isolated peripheral neurons (1 subtle link) without creating spiderwebs
-    for (var i = 0; i < nodes.length && tractEntries.length < maxTubes; i++) {
-      var n = nodes[i];
-      var deg = adjByNodeId[n.item.id] ? adjByNodeId[n.item.id].length : 0;
-      if (deg >= 1) continue;
-
-      var best1 = null, d1 = Infinity;
-      var step = nodes.length > 600 ? Math.max(1, Math.floor(nodes.length / 240)) : 1;
-      for (var j = (i % step); j < nodes.length; j += step) {
-        if (i === j) continue;
-        var m = nodes[j];
-        var d = posOf(n).distanceToSquared(posOf(m));
-        var effD = n.item.brain_region === m.item.brain_region ? d * 0.45 : d;
-        if (effD < d1) {
-          d1 = effD;
-          best1 = m;
-        }
-      }
-      var regHub = hubByRegion[n.item.brain_region] || brainCenterHub;
-      if (best1) {
-        addPair(n.item.id, best1.item.id, n.baseColor, false);
-      } else if (regHub && regHub.item.id !== n.item.id) {
-        addPair(n.item.id, regHub.item.id, n.baseColor, false);
-      }
-    }
-
     var geo = null;
     if (positions.length > 0) {
       geo = new THREE.BufferGeometry();
@@ -860,11 +821,11 @@
 
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 28px sans-serif";
-    ctx.fillText(name, 62, 52);
+    ctx.fillText(name, 62, 52, 315);
 
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "20px sans-serif";
-    ctx.fillText(sub, 62, 84);
+    ctx.fillText(sub, 62, 84, 315);
 
     var tex = new THREE.CanvasTexture(c);
     tex.needsUpdate = true;
@@ -993,6 +954,25 @@
         );
         camera.lookAt(camState.target);
       }
+      function getZoomBounds() {
+        return {
+          minD: Math.max(2.2, currentScale * 0.45),
+          maxD: Math.max(24.0, currentScale * 10.0),
+        };
+      }
+      function getZoomNorm() {
+        var b = getZoomBounds();
+        var num = Math.log(Math.max(b.minD, camState.dist) / b.minD);
+        var den = Math.log(b.maxD / b.minD);
+        return den > 0.0001 ? Math.max(0.0, Math.min(1.0, num / den)) : 0.5;
+      }
+      function setZoomNorm(norm01) {
+        var t = Math.max(0.0, Math.min(1.0, Number(norm01) || 0));
+        var b = getZoomBounds();
+        camState.dist = b.minD * Math.pow(b.maxD / b.minD, t);
+        updateCamera();
+        if (callbacks.onZoomChange) callbacks.onZoomChange(t);
+      }
       updateCamera();
 
       var worldGroup = new THREE.Group();
@@ -1011,6 +991,10 @@
       var teamConduitGroup = new THREE.Group();
       worldGroup.add(teamConduitGroup);
       var teamConduits = [];
+
+      var retraceGroup = new THREE.Group();
+      worldGroup.add(retraceGroup);
+      var retraceCtrl = null;
 
       var teamRig = buildResearchTeam(worldGroup);
 
@@ -1033,6 +1017,9 @@
 
       var fireMap = {};
       var litNodeMap = {};
+      var retraceGlowMap = {};
+      var hasRetraceGlows = false;
+      var retraceDimOverride = null;
       var searchFocusActive = false;
       var cortexDimCurrent = 1.0;
       var cortexDimTarget = 1.0;
@@ -1078,15 +1065,35 @@
           scene.fog = new THREE.FogExp2(0x030611, 0.012 * (6.2 / currentScale));
           renderer.setClearAlpha(1);
         },
+        getRetrace: function () { return retraceCtrl; },
       }) : null;
 
       var drag = null;
       var moved = false;
       var raycaster = new THREE.Raycaster();
       var mouse = new THREE.Vector2();
+      var camRight = new THREE.Vector3();
+      var camUp = new THREE.Vector3();
+      var camFwd = new THREE.Vector3();
+      var zoomPlane = new THREE.Plane();
+      var zoomHitPt = new THREE.Vector3();
+
+      canvas.addEventListener("mousedown", function (e) {
+        if (e.button === 1) e.preventDefault();
+      });
+      canvas.addEventListener("auxclick", function (e) {
+        if (e.button === 1) e.preventDefault();
+      });
+      canvas.addEventListener("dblclick", function () {
+        if (retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera() && retraceCtrl.recenterViewOffset) {
+          retraceCtrl.recenterViewOffset();
+        }
+      });
 
       canvas.addEventListener("pointerdown", function (e) {
-        drag = { x: e.clientX, y: e.clientY };
+        if (e.button === 1) e.preventDefault();
+        var mode = (e.button === 1 || (e.button === 0 && e.shiftKey)) ? "pan" : "orbit";
+        drag = { x: e.clientX, y: e.clientY, button: e.button, mode: mode };
         moved = false;
       });
       window.addEventListener("pointermove", function (e) {
@@ -1095,9 +1102,27 @@
           var dy = e.clientY - drag.y;
           if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
           drag.x = e.clientX; drag.y = e.clientY;
-          camState.yaw -= dx * 0.006;
-          camState.pitch = Math.max(-1.35, Math.min(1.35, camState.pitch + dy * 0.006));
-          updateCamera();
+          if (retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera()) {
+            if (drag.mode === "pan") {
+              if (retraceCtrl.addPanOffset) retraceCtrl.addPanOffset(dx, dy);
+            } else if (retraceCtrl.addLookOffset) {
+              retraceCtrl.addLookOffset(dx, dy);
+            }
+          } else if (drag.mode === "pan") {
+            camera.updateMatrixWorld(true);
+            camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+            camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+            var panScale = (2.0 * camState.dist * Math.tan((camera.fov * Math.PI) / 360.0)) / Math.max(1, window.innerHeight);
+            camState.target.addScaledVector(camRight, -dx * panScale);
+            camState.target.addScaledVector(camUp, dy * panScale);
+            var maxPan = currentScale * 4.0;
+            if (camState.target.length() > maxPan) camState.target.setLength(maxPan);
+            updateCamera();
+          } else {
+            camState.yaw -= dx * 0.006;
+            camState.pitch = Math.max(-1.35, Math.min(1.35, camState.pitch + dy * 0.006));
+            updateCamera();
+          }
         } else if (!drag && e.target === canvas) {
           mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
           mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -1118,7 +1143,7 @@
         }
       });
       window.addEventListener("pointerup", function (e) {
-        if (drag && !moved && instMesh) {
+        if (drag && !moved && drag.button === 0 && instMesh) {
           mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
           mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
           raycaster.setFromCamera(mouse, camera);
@@ -1128,10 +1153,38 @@
       });
       canvas.addEventListener("wheel", function (e) {
         e.preventDefault();
-        var minD = currentScale * 0.65;
-        var maxD = currentScale * 10.0;
-        camState.dist = Math.max(minD, Math.min(maxD, camState.dist * (1 + e.deltaY * 0.001)));
+        if (retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera()) {
+          if (retraceCtrl.nudgeBackoff) retraceCtrl.nudgeBackoff(e.deltaY);
+          return;
+        }
+        mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+
+        var pivot = null;
+        var hits = instMesh ? raycaster.intersectObject(instMesh) : [];
+        if (hits.length && nodes[hits[0].instanceId] && nodes[hits[0].instanceId].visible) {
+          pivot = hits[0].point.clone();
+        } else {
+          camera.getWorldDirection(camFwd);
+          zoomPlane.setFromNormalAndCoplanarPoint(camFwd, camState.target);
+          if (raycaster.ray.intersectPlane(zoomPlane, zoomHitPt)) {
+            pivot = zoomHitPt.clone();
+          }
+        }
+
+        var b = getZoomBounds();
+        var oldDist = camState.dist;
+        var newDist = Math.max(b.minD, Math.min(b.maxD, oldDist * Math.exp(e.deltaY * 0.0012)));
+        var ratio = newDist / Math.max(0.0001, oldDist);
+        if (pivot) {
+          camState.target.lerp(pivot, 1.0 - ratio);
+          var maxPan = currentScale * 4.0;
+          if (camState.target.length() > maxPan) camState.target.setLength(maxPan);
+        }
+        camState.dist = newDist;
         updateCamera();
+        if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
       }, { passive: false });
 
       function pickFromRay(rc) {
@@ -1269,6 +1322,9 @@
         nodeById = {};
         fireMap = {};
         litNodeMap = {};
+        retraceGlowMap = {};
+        hasRetraceGlows = false;
+        retraceDimOverride = null;
         var count = Math.min(items.length, 20000);
 
         currentScale = computeBrainScale(count);
@@ -1280,6 +1336,7 @@
         scene.fog.density = 0.012 * (6.2 / currentScale);
         teamRig.layout(currentScale, settings.showLabels);
         updateCamera();
+        if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
 
         if (count === 0) return;
 
@@ -1391,6 +1448,7 @@
         // Merged Fully Connected Translucent 3D Axon Tubes + Team-to-Lobe Conduits
         var tubeNet = rebuildTractsForMode(layoutMode);
         rebuildTeamConduits(tubeNet ? tubeNet.hubByRegion : null);
+        if (retraceCtrl && retraceCtrl.onGraphRebuilt) retraceCtrl.onGraphRebuilt();
       }
 
       var dummyTick = new THREE.Object3D();
@@ -1407,11 +1465,14 @@
           beamMaterials[bm].uniforms.uTime.value = elapsed;
         }
 
-        // Smoothly lerp cortex shell opacity dim during search focus
-        cortexDimCurrent += (cortexDimTarget - cortexDimCurrent) * 0.12;
+        // Smoothly lerp cortex shell opacity dim during search focus or retrace ride
+        var effCortexTarget = retraceDimOverride != null ? retraceDimOverride : cortexDimTarget;
+        var dimAlpha = 1.0 - Math.exp(-6.0 * Math.min(0.05, dt || 0.016));
+        cortexDimCurrent += (effCortexTarget - cortexDimCurrent) * dimAlpha;
         brainShell.setDimFactor(cortexDimCurrent);
 
-        if (settings.autoRotate && !drag && !searchFocusActive && !renderer.xr.isPresenting) {
+        var ridingDesktop = !!(retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera());
+        if (settings.autoRotate && !drag && !searchFocusActive && !renderer.xr.isPresenting && !ridingDesktop) {
           camState.yaw += settings.rotateSpeed * dt;
           updateCamera();
         }
@@ -1419,6 +1480,9 @@
         if (tractLines) tractLines.visible = settings.showEdges && !layoutTransitioning;
         teamRig.group.visible = settings.showTeam !== false && layoutMode === "brain";
         teamConduitGroup.visible = settings.showTeam !== false && settings.showEdges && layoutMode === "brain";
+
+        // Advance Retrace BEFORE neuron instanced updates so neuron bioluminescence updates with zero lag
+        if (retraceCtrl && retraceCtrl.update) retraceCtrl.update(dt, elapsed);
 
         // Animate Research Team hologram pulses & update persistent conduits
         Object.keys(teamRig.members).forEach(function (k) {
@@ -1461,7 +1525,9 @@
               if (moveDistSq > maxMoveSq) maxMoveSq = moveDistSq;
             }
 
-            var isLit = !searchFocusActive || !!litNodeMap[n.item.id];
+            var rg = retraceGlowMap[n.item.id];
+            var rgInt = (rg && rg.intensity > 0.005) ? rg.intensity : 0.0;
+            var isLit = hasRetraceGlows ? (rgInt > 0.005) : (!searchFocusActive || !!litNodeMap[n.item.id]);
             var wantFrozen = (searchFocusActive && !isLit) ? 1.0 : 0.0;
             if (Math.abs(instAttrFrozen.getX(i) - wantFrozen) > 0.01) {
               instAttrFrozen.setX(i, wantFrozen);
@@ -1472,7 +1538,17 @@
             var fire = fireMap[n.item.id];
             var boost = 0.0;
             var fireScale = 0.0;
-            if (fire) {
+            if (hasRetraceGlows) {
+              if (rgInt > 0.005) {
+                var isFinalist = !!(rg && rg.finalist);
+                fireScale = rgInt;
+                boost = isFinalist ? (rgInt * 0.92) : (rgInt * 0.25);
+                instAttrFireColor.setXYZ(i, rg.color.r, rg.color.g, rg.color.b);
+                dirtyFire = true;
+                dirtyMatrix = true;
+                dirtyHalo = true;
+              }
+            } else if (fire) {
               var age = elapsed - fire.t;
               if (age < 0.0) {
                 // Pending arrival from intern beam
@@ -1512,15 +1588,21 @@
               instMesh.setMatrixAt(i, dummyTick.matrix);
 
               if (haloMesh) {
-                var provHaloBoost = (n.isProvisionalResearch && !fire) ? (0.45 + fireScale * 2.6) : 0.0;
-                var hsc = (!n.visible || wantFrozen > 0.5) ? 0.0001 : sc * (0.95 + boost * 1.1 + provHaloBoost);
+                var provHaloBoost = (n.isProvisionalResearch && !fire && !hasRetraceGlows) ? (0.45 + fireScale * 2.6) : 0.0;
+                var hMul = (hasRetraceGlows && rgInt > 0.005)
+                  ? (rg.finalist ? (0.85 + rgInt * 1.65) : (0.55 + rgInt * 0.80))
+                  : (0.95 + boost * 1.1 + provHaloBoost);
+                var hsc = (!n.visible || wantFrozen > 0.5) ? 0.0001 : sc * hMul;
                 dummyTick.scale.setScalar(hsc);
                 dummyTick.updateMatrix();
                 haloMesh.setMatrixAt(i, dummyTick.matrix);
               }
             }
             if (dirtyHalo && haloMesh) {
-              if (fire) {
+              if (rgInt > 0.005) {
+                tmpColor.copy(n.baseColor).lerp(rg.color, Math.min(1.0, rgInt * 1.15));
+                tmpColor.multiplyScalar(0.35 + 0.65 * rgInt);
+              } else if (fire) {
                 tmpColor.copy(n.baseColor).lerp(fire.color, Math.max(boost, fireScale));
               } else if (n.isProvisionalResearch) {
                 var breath = 0.5 + 0.5 * Math.sin(elapsed * 1.8 + i * 0.9);
@@ -1546,6 +1628,9 @@
         }
 
         if (vrCtrl) vrCtrl.update(dt);
+        worldGroup.updateMatrixWorld(true);
+        camera.updateMatrixWorld(true);
+        if (retraceCtrl && retraceCtrl.syncBillboards) retraceCtrl.syncBillboards(elapsed);
         renderer.render(scene, camera);
       }
 
@@ -1582,6 +1667,7 @@
             layoutTransitioning = true;
             rebuildTractsForMode(mode);
           }
+          if (retraceCtrl && retraceCtrl.onLayoutChanged) retraceCtrl.onLayoutChanged(mode);
         },
         getLayoutMode: function () { return layoutMode; },
         isSearchFrozen: function () { return searchFocusActive; },
@@ -1646,6 +1732,9 @@
           searchFocusActive = false;
           litNodeMap = {};
           fireMap = {};
+          retraceGlowMap = {};
+          hasRetraceGlows = false;
+          retraceDimOverride = null;
           cortexDimTarget = 1.0;
           tractMat.uniforms.uSearchFocus.value = 0.0;
           neuronMat.uniforms.uSearchFocus.value = 0.0;
@@ -1744,6 +1833,64 @@
           }
         },
 
+        fireCuriosityWave: function (sourceItemId, relatedIds, discoveryId) {
+          var nowT = clock.elapsedTime;
+          var neoMember = teamRig.members.permanent;
+          var pfcMember = teamRig.members.researcher;
+          if (neoMember) neoMember.activeUntil = nowT + 3.2;
+          if (pfcMember) pfcMember.activeUntil = nowT + 3.2;
+
+          var targets = [];
+          var seen = {};
+          if (sourceItemId != null && nodeById[sourceItemId]) {
+            targets.push(sourceItemId);
+            seen[sourceItemId] = true;
+          }
+          (relatedIds || []).forEach(function (rid) {
+            if (targets.length >= 4) return;
+            if (!seen[rid] && nodeById[rid]) {
+              targets.push(rid);
+              seen[rid] = true;
+            }
+          });
+          if (!targets.length) {
+            for (var i = 0; i < nodes.length && targets.length < 3; i++) {
+              if (nodes[i].item && nodes[i].item.brain_region === "neocortex") {
+                targets.push(nodes[i].item.id);
+              }
+            }
+          }
+
+          targets.forEach(function (tid, idx) {
+            var nd = nodeById[tid];
+            if (!nd) return;
+            var col = idx % 2 === 0 ? "#38bdf8" : "#a855f7";
+            if (neoMember && layoutMode === "brain") {
+              addBeam(neoMember.worldAnchor, nd.pos, col, nowT + idx * 0.07, 0.72);
+            }
+            lightNodeNowOrLater(tid, col, layoutMode === "brain" ? 0.35 + idx * 0.05 : 0.0);
+          });
+
+          if (sourceItemId != null && adjByNodeId[sourceItemId]) {
+            adjByNodeId[sourceItemId].slice(0, 3).forEach(function (lk, idx) {
+              pulseTract(lk.tractIdx, lk.forward, "#38bdf8", nowT + 0.35 + idx * 0.06, 0.80);
+              lightNodeNowOrLater(lk.neighborId, "#a855f7", 0.55);
+            });
+          }
+
+          if (discoveryId != null && nodeById[discoveryId]) {
+            var discNode = nodeById[discoveryId];
+            if (sourceItemId != null && nodeById[sourceItemId]) {
+              addBeam(nodeById[sourceItemId].pos, discNode.pos, "#2dd4bf", nowT + 0.35, 0.70);
+            }
+            if (pfcMember && layoutMode === "brain") {
+              addBeam(discNode.pos, pfcMember.worldAnchor, "#facc15", nowT + 0.65, 0.75);
+            }
+            lightNodeNowOrLater(discoveryId, "#38bdf8", 0.25);
+            lightNodeNowOrLater(discoveryId, "#facc15", 0.65);
+          }
+        },
+
         fireEdges: function (edgePairs, colorHex) {
           if (!tractLines || !edgePairs || !edgePairs.length) return;
           var nowT = clock.elapsedTime;
@@ -1767,6 +1914,7 @@
           camState.target.copy(node.pos);
           camState.dist = Math.max(5.5, currentScale * 1.45);
           updateCamera();
+          if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
         },
         focusRegion: function (regionKey) {
           var r = REGIONS[regionKey];
@@ -1776,11 +1924,15 @@
             camState.dist = currentScale * 2.05;
           }
           updateCamera();
+          if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
         },
         resetView: function () {
           camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
           updateCamera();
+          if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
         },
+        getZoomNorm: getZoomNorm,
+        setZoomNorm: setZoomNorm,
         resize: function () {
           camera.aspect = window.innerWidth / window.innerHeight;
           camera.updateProjectionMatrix();
@@ -1788,6 +1940,59 @@
         },
         getNodeById: function (id) { return nodeById[id] || null; },
         getAllNodes: function () { return nodes; },
+        setRetraceController: function (ctrl) {
+          retraceCtrl = ctrl || null;
+          if (vrCtrl && vrCtrl.syncRetraceDock) vrCtrl.syncRetraceDock();
+        },
+        getRetraceContext: function () {
+          return {
+            renderer: renderer,
+            scene: scene,
+            camera: camera,
+            worldGroup: worldGroup,
+            retraceGroup: retraceGroup,
+            getScale: function () { return currentScale; },
+            getNodeById: function (id) { return nodeById[id] || null; },
+            getAllNodes: function () { return nodes; },
+            getTeamAnchor: function (k) {
+              var m = teamRig.members[k];
+              return m ? m.worldAnchor.clone() : null;
+            },
+            getLayoutMode: function () { return layoutMode; },
+            getCamState: function () { return camState; },
+            updateCamera: updateCamera,
+            getVrController: function () { return vrCtrl; },
+            setRetraceGlows: function (glowObj) {
+              retraceGlowMap = glowObj || {};
+              hasRetraceGlows = Object.keys(retraceGlowMap).length > 0;
+              Object.keys(retraceGlowMap).forEach(function (id) {
+                litNodeMap[id] = true;
+              });
+            },
+            clearRetraceGlows: function () {
+              retraceGlowMap = {};
+              hasRetraceGlows = false;
+            },
+            setCortexDimOverride: function (valOrNull) {
+              retraceDimOverride = valOrNull;
+            },
+            highlightTeamMember: function (keyOrNull) {
+              if (!keyOrNull) return;
+              var m = teamRig.members[keyOrNull];
+              if (m) m.activeUntil = clock.elapsedTime + 0.55;
+            },
+            syncOrbitFromCamera: function (lookTarget) {
+              var tgt = lookTarget ? lookTarget.clone() : camState.target.clone();
+              var off = camera.position.clone().sub(tgt);
+              var d = Math.max(currentScale * 0.65, Math.min(currentScale * 10.0, off.length() || camState.dist));
+              camState.target.copy(tgt);
+              camState.dist = d;
+              camState.pitch = Math.max(-1.35, Math.min(1.35, Math.asin(Math.max(-1, Math.min(1, off.y / d)))));
+              camState.yaw = Math.atan2(off.x, off.z);
+              updateCamera();
+            },
+          };
+        },
         start: function () { renderer.setAnimationLoop(renderLoop); },
       };
     },

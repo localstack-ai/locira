@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-v1.0.0-emerald.svg" alt="Version v1.0.0" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
 </p>
@@ -12,6 +13,31 @@
 > **Work in Progress:** Locira is under active development — internal schemas, APIs, and retrieval heuristics continue to evolve.
 
 Locira pairs an always-on **Permanent Brain** (`~/.locira/permanent/`) with isolated **Per-Project Brains** (`<project>/.locira/`), retrieves via **7 parallel CPU specialist interns + quantized local ONNX**, enforces a **Mastery Gate** before skills become permanent, and renders live synaptic recall in an embedded **3D WebGL2/WebXR Brain Atlas**.
+
+---
+
+## What's New in v1.0.0
+
+- **3D Retrace Call History & Unified Flight Bar:** Inspect the last 50 recall and Curiosity calls in a spacious two-view drawer (full-height call history + selected trace breakdown with ranked **Prefrontal Cortex** finalists and **Brain Region** signal chips) paired with one unified bottom flight bar (`▶ Play/Pause`, `■ Stop`, scrubber, `0.1×`–`2×` speed slider, `Ride Along`/`Free Orbit`, `Lines: On/Off`, `Loop: On/Off`, `Recenter`, `🔊 Audio`, and `✕ Exit`), smooth speed-up/slow-down easing, camera-facing multimodal cards, scroll-to-cursor, and middle-mouse pan.
+- **Minimalist HUD, Non-Truncating Status Pill, Rich Structured Tooltips & 7-Tab Settings:** Dedicated center **Live Firing State** pill with color-coded activity indicator (never truncated by the right toolbar), mutually exclusive right-side drawers, rich multi-row hover tooltips (`↑ Higher` / `↓ Lower`, `✓ On` / `○ Off`, `◆ Options`, `⌨ Shortcut`) on every control, a **7-tab Settings & Controls** center (**3D Viewer**, **Recall and Links**, **Sleep Consolidation**, **Proactive Curiosity**, **Agent Harnesses**, **Attention and Alerts**, **System and Learning**), automatic persistence to `~/.locira/config.toml`, and a built-in **6-tab Help Guide**.
+- **Full Brain & Settings Backup and Restore:** Download or restore an entire verified `.tar.gz` archive containing every file needed to rebuild a brain from scratch — clean `VACUUM INTO` SQLite snapshots (`permanent/brain.db` and `project/memory.db`), JSONL mirrors, `assets/` and `thumbs/` media files, `config.toml`, `brains.json`, and 3D viewer settings — via **⬇ Backup Brain & Settings** / **⬆ Restore Brain & Settings** in Settings, `POST /v1/backup/export` & `POST /v1/backup/restore`, or `locira backup` & `locira restore` (with SHA-256 verification and automatic pre-restore safety backups).
+- **Autonomous & Idle-Parallel Attention Queue + Hermes Desktop Streaming:** Wakeable background queue processor (`GET /v1/attention/status`, `POST /v1/attention/process`, `POST /v1/attention/clear`, `POST /v1/attention/open-desktop`) creating visible per-poke `Locira #ID` sessions in Hermes Desktop's Recents sidebar by default (`per_poke`), or optionally targeting Bot Mode's canonical `Bot Chat` (`bot_chat`) in Settings. Scales automatically from `1` concurrent agent when busy up to **`4` parallel agents when idle**, includes a 30-minute wait timeout with multi-bot snooze guidance, recovers stale `in_flight` pokes on restart, and blocks self-feeding poke loops.
+- **Interactive Curiosity Invocation, Live Link-Threshold Sync & Multi-Brain Profiles:** One-click **Run Curiosity Cycle Now** with an optional spur question and 3D Curiosity Waves, live similarity-tract rebuild & pruning when tuning `media.link_threshold` / `media.near_dup`, multi-brain isolation with Hermes `profile.yaml` display names (`display_name` & Bot Mode detection), and all-harness discovery + dry-run/live/notification testing across 10+ harnesses (`Hermes`, `Claude Code`, `Codex`, `Gemini CLI`, `OpenCode`, `Pi`, `Antigravity`, `OpenClaw`, `Webhook`, `Custom`).
+
+---
+
+## Out-of-the-Box Defaults & Tuning to Your Liking
+
+Fresh installs and releases ship with conservative, **100% offline factory defaults** so nothing runs or phones home unexpectedly out of the box:
+
+- **Inference & Sleep:** Built-in local host-CPU quantized ONNX embeddings/reranking (`inference.provider = "cpu_builtin"`) and CPU-only Sleep consolidation (`sleep.provider = "cpu_default"`, zero external endpoints configured until you pick one).
+- **Attention & Curiosity:** `attention.default_autonomy = "notify"` and `attention.executor = "none"` (inbox/desktop notifications only), while `curiosity.enabled = false`, `ambient.enabled = false`, and `rsi.auto_apply_cpu_weights = false` remain opt-in.
+- **Parallel Concurrency:** `attention.max_concurrent = 1` when busy, scaling to `attention.idle_max_concurrent = 4` when idle.
+
+Every brain region weight, similarity/duplicate threshold, autonomy mode, sleep model, harness profile, and viewer option can be tuned to your liking inside **⚙ Settings**:
+
+- Every adjustment saves automatically to both your project (`.locira/config.toml`) and your global defaults (`~/.locira/config.toml`).
+- Use **✓ Save All as Global Default** to copy your current profile globally, **↺ Reset Factory Defaults** to return cleanly to factory defaults, or **⬇ Backup Brain & Settings** / **⬆ Restore Brain & Settings** to snapshot and restore everything all at once.
 
 ---
 
@@ -46,7 +72,8 @@ locira recall "API format" --json
 
 <p align="center"><em>Launch locally anytime with <code>./scripts/open-viewer.sh</code> — watch all 7 parallel specialist interns fire synaptic traces across anatomical brain lobes in real time.</em></p>
 
-- **Desktop 3D & 7-Constellation Semantic View:** Switch between the anatomical `Brain Atlas` and structured 7-cluster `Semantic 3D` view with real-time synaptic firing traces across all 7 specialist interns.
+- **Minimalist HUD, Desktop 3D & 7-Constellation Semantic View:** Clean top pills (with dedicated center Live Firing State indicator) and bottom dock with mutually exclusive drawers, structured tooltips showing higher/lower and on/off effects, **7-tab Settings & Controls** (auto-saved globally + 1-click full Backup & Restore), a **6-tab Help Guide**, and seamless switching between the anatomical **Brain Atlas** and structured **Semantic 3D** view labeled by anatomical **Brain Region** across all 7 specialist interns.
+- **Retrace Fly-Through Ride (Last 50 Calls):** Replay any of the last 50 recall or Curiosity calls in 3D: fly smoothly along the ranked **Prefrontal Cortex** finalist path with camera zoom/scroll-to-cursor/middle-mouse-pan, speed presets (`0.1×`–`2×`), always-facing multimodal cards (proximity audio/video), and toggleable thin Brain Region signal lines.
 - **Provisional Outer-Halo & Validation Lock-In:** Self-researched discoveries orbit in a pulsing cyan/violet outer halo around their target lobe or constellation, then smoothly lock inward with a gold-white flash once validated (`loved`) or flash crimson on `flopped`, controlled from the **Discoveries** and **Self** HUD tabs.
 - **Meta Quest 3 VR (`Enter VR`) & Color Passthrough Mixed Reality (`Enter MR`):** Uses WebXR `immersive-ar` to float a ~1 m holographic 3D brain in your physical room, or `immersive-vr` for a full dark planetarium.
 - **Floating 3D Control Dock & Closeable Memory Cards:** Aim with Quest controllers or hand pinches to toggle `View: Brain` / `View: Semantic`, `Cortex`, `Tracts`, `Team`, `Recenter`, `Close Card`, or `Exit VR`; click any neuron to open a floating 3D memory card with a clickable `✕ Close` pill.
@@ -127,10 +154,14 @@ flowchart LR
 
 | Crate | Purpose |
 | :--- | :--- |
-| `locira-core` | Domain types, Mastery Gate, `IntentRouter`, `LeadResearcher`, bi-temporal beliefs, Curiosity/Self, CRSI, secret scrubber |
-| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation & Dreaming, `.ctxpack` bundles |
+| `locira-core` | Domain types, Mastery Gate, `IntentRouter`, `LeadResearcher`, bi-temporal beliefs, Curiosity/Self, CRSI, `brains` multi-brain & Hermes profile discovery, idle-aware parallel Attention dispatch, secret scrubber |
+| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation & Dreaming, live similarity-edge threshold sync/pruning, full `.tar.gz` brain & settings backup/restore, `.ctxpack` bundles |
 | `locira-infer-onnx` | Local CPU quantized ONNX embeddings (`bge-small`) & MaxP cross-encoder reranking (`ms-marco-MiniLM`) |
 | `locira-media` | Image thumbnails/`dHash`, audio/video metadata, secret-scrubbed document chunking |
-| `locira-server` | `axum` HTTP/WS server, embedded 3D WebGL2/WebXR Brain UI (with outer-halo validation lock-in), HTTP MCP |
+| `locira-server` | `axum` HTTP/WS server, embedded minimalist 3D WebGL2/WebXR Brain UI, unified Retrace call traces, 7-tab Settings + structured tooltips + Backup/Restore API, multi-brain API, automatic/parallel Attention queue processor, HTTP MCP |
 | `locira-mcp` | Stdio MCP server (`20` tools + `4` resources) |
 | `locira-cli` | Single native `locira` CLI binary (`curiosity`, `self`, `poke`, `sleep`, `bench`) |
+
+## Versioning
+
+Workspace crate versions are indexed in [Cargo.toml](./Cargo.toml) (`1.0.0`) on every push/release and tracked in [CHANGELOG.md](./CHANGELOG.md).

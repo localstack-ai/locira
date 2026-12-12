@@ -14,6 +14,7 @@
       var toggleEdges = opts.toggleEdges || function () { return true; };
       var toggleTeam = opts.toggleTeam || function () { return true; };
       var restoreEnv = opts.restoreEnv || function () {};
+      var getRetrace = opts.getRetrace || function () { return null; };
       var btnVr = document.getElementById("btn-vr");
       var btnMr = document.getElementById("btn-mr");
       if (!renderer || !renderer.xr) return { update: function () {}, showPopup: function () {} };
@@ -152,19 +153,41 @@
 
       var dockBgCvs = document.createElement("canvas");
       dockBgCvs.width = 1024;
-      dockBgCvs.height = 160;
-      var dbCtx = dockBgCvs.getContext("2d");
-      dbCtx.fillStyle = "rgba(7, 11, 22, 0.84)";
-      dbCtx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-      dbCtx.lineWidth = 4;
-      dbCtx.beginPath();
-      dbCtx.roundRect(6, 6, 1012, 148, 28);
-      dbCtx.fill();
-      dbCtx.stroke();
+      dockBgCvs.height = 300;
+      var dockBgTex = new THREE.CanvasTexture(dockBgCvs);
+      var dockStatusText = "Retrace VR Ready — Point & Click ▶ Ride";
+      function redrawDockBg(statusLine) {
+        if (typeof statusLine === "string") dockStatusText = statusLine;
+        var dbCtx = dockBgCvs.getContext("2d");
+        dbCtx.clearRect(0, 0, 1024, 300);
+        dbCtx.fillStyle = "rgba(7, 11, 22, 0.88)";
+        dbCtx.strokeStyle = "rgba(56, 189, 248, 0.40)";
+        dbCtx.lineWidth = 4;
+        dbCtx.beginPath();
+        dbCtx.roundRect(6, 6, 1012, 288, 28);
+        dbCtx.fill();
+        dbCtx.stroke();
+
+        dbCtx.strokeStyle = "rgba(148, 163, 184, 0.20)";
+        dbCtx.lineWidth = 2;
+        dbCtx.beginPath();
+        dbCtx.moveTo(28, 134);
+        dbCtx.lineTo(996, 134);
+        dbCtx.stroke();
+
+        dbCtx.fillStyle = "#38bdf8";
+        dbCtx.font = "bold 22px sans-serif";
+        dbCtx.textAlign = "center";
+        dbCtx.textBaseline = "middle";
+        dbCtx.fillText(String(dockStatusText || "").slice(0, 74), 512, 266);
+        dockBgTex.needsUpdate = true;
+      }
+      redrawDockBg(dockStatusText);
       var dockBgMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.74, 0.23),
-        new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(dockBgCvs), transparent: true, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.PlaneGeometry(1.78, 0.45),
+        new THREE.MeshBasicMaterial({ map: dockBgTex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
       );
+      dockBgMesh.position.set(0, -0.095, 0);
       dockGroup.add(dockBgMesh);
 
       var btnView = makeButton(0.225, 0.11, "View: Brain", {
@@ -188,11 +211,11 @@
           btnTracts.userData.vrBtn.redraw(on ? "Tracts: ON" : "Tracts: OFF", on ? "#34d399" : "#64748b");
         },
       });
-      var btnTeam = makeButton(0.225, 0.11, "Team: ON", {
+      var btnTeam = makeButton(0.225, 0.11, "Regions: ON", {
         accent: "#a855f7",
         onClick: function () {
           var on = toggleTeam();
-          btnTeam.userData.vrBtn.redraw(on ? "Team: ON" : "Team: OFF", on ? "#a855f7" : "#64748b");
+          btnTeam.userData.vrBtn.redraw(on ? "Regions: ON" : "Regions: OFF", on ? "#a855f7" : "#64748b");
         },
       });
       var btnRecenter = makeButton(0.225, 0.11, "Recenter", {
@@ -207,6 +230,8 @@
         accent: "#f43f5e",
         bg: "rgba(69, 10, 26, 0.92)",
         onClick: function () {
+          var rt = getRetrace();
+          if (rt && rt.stop) rt.stop();
           var s = renderer.xr.getSession();
           if (s) s.end();
         },
@@ -214,16 +239,109 @@
 
       var dockButtons = [btnView, btnCortex, btnTracts, btnTeam, btnRecenter, btnClosePop, btnExitVr];
       dockButtons.forEach(function (b, idx) {
-        b.position.set(-0.72 + idx * 0.24, 0, 0.015);
+        b.position.set(-0.72 + idx * 0.24, 0.04, 0.015);
         dockGroup.add(b);
       });
+
+      // Second row: Retrace Single-Path Fly-Through controls
+      var VR_SPEEDS = [0.1, 0.25, 0.5, 1.0, 1.5];
+      var btnRtPrev = makeButton(0.24, 0.105, "◀ Call", {
+        accent: "#a855f7",
+        onClick: function () {
+          var rt = getRetrace();
+          if (rt && rt.stepTrace) rt.stepTrace(-1);
+          syncRetraceDock();
+        },
+      });
+      var btnRtLines = makeButton(0.28, 0.105, "Lines: ON", {
+        accent: "#38bdf8",
+        onClick: function () {
+          var rt = getRetrace();
+          if (rt && rt.toggleInternLines) rt.toggleInternLines();
+          syncRetraceDock();
+        },
+      });
+      var btnRtPlay = makeButton(0.26, 0.105, "▶ Ride", {
+        accent: "#2dd4bf",
+        bg: "rgba(13, 59, 68, 0.92)",
+        onClick: function () {
+          var rt = getRetrace();
+          if (!rt) return;
+          if (rt.hasTrace && !rt.hasTrace()) {
+            if (rt.loadAndPlayLatest) rt.loadAndPlayLatest();
+          } else if (rt.togglePlay) {
+            rt.togglePlay();
+          }
+          syncRetraceDock();
+        },
+      });
+      var btnRtStop = makeButton(0.22, 0.105, "■ Stop", {
+        accent: "#fb7185",
+        onClick: function () {
+          var rt = getRetrace();
+          if (rt && rt.stop) rt.stop();
+          syncRetraceDock();
+        },
+      });
+      var btnRtSpeed = makeButton(0.23, 0.105, "0.5×", {
+        accent: "#facc15",
+        onClick: function () {
+          var rt = getRetrace();
+          if (!rt || !rt.getSpeed || !rt.setSpeed) return;
+          var cur = rt.getSpeed();
+          var next = VR_SPEEDS[0];
+          for (var si = 0; si < VR_SPEEDS.length; si++) {
+            if (VR_SPEEDS[si] > cur + 0.03) { next = VR_SPEEDS[si]; break; }
+          }
+          rt.setSpeed(next);
+          syncRetraceDock();
+        },
+      });
+      var btnRtNext = makeButton(0.24, 0.105, "Call ▶", {
+        accent: "#a855f7",
+        onClick: function () {
+          var rt = getRetrace();
+          if (rt && rt.stepTrace) rt.stepTrace(1);
+          syncRetraceDock();
+        },
+      });
+
+      var retraceDockButtons = [btnRtPrev, btnRtLines, btnRtPlay, btnRtStop, btnRtSpeed, btnRtNext];
+      var rtXs = [-0.69, -0.41, -0.12, 0.14, 0.40, 0.67];
+      retraceDockButtons.forEach(function (b, idx) {
+        b.position.set(rtXs[idx], -0.115, 0.015);
+        dockGroup.add(b);
+      });
+
+      function syncRetraceDock() {
+        var rt = getRetrace();
+        if (!rt || !rt.getStatus) return;
+        var s = rt.getStatus();
+        btnRtLines.userData.vrBtn.redraw(
+          s.showInternLines !== false ? "Lines: ON" : "Lines: OFF",
+          s.showInternLines !== false ? "#38bdf8" : "#64748b"
+        );
+        btnRtPlay.userData.vrBtn.redraw(
+          s.playing ? "⏸ Pause" : "▶ Ride",
+          s.playing ? "#facc15" : "#2dd4bf"
+        );
+        var spd = Number(s.speed || 0.5);
+        btnRtSpeed.userData.vrBtn.redraw((spd < 1 ? spd.toFixed(2).replace(/0$/, "") : spd.toFixed(1).replace(/\.0$/, "")) + "×");
+        if (s.query) {
+          var stopInfo = s.stopCount ? (" · " + Math.max(1, s.stopIndex + 1) + "/" + s.stopCount) : "";
+          redrawDockBg("[PFC Finalists] " + s.query.slice(0, 32) + stopInfo);
+        } else {
+          redrawDockBg("Retrace VR Ready — Point & Click ▶ Ride");
+        }
+      }
 
       function syncDockLabels() {
         var st = getState();
         btnView.userData.vrBtn.redraw(st.layoutMode === "semantic" ? "View: Semantic" : "View: Brain");
         btnCortex.userData.vrBtn.redraw(st.showCortex ? "Cortex: ON" : "Cortex: OFF", st.showCortex ? "#60a5fa" : "#64748b");
         btnTracts.userData.vrBtn.redraw(st.showEdges ? "Tracts: ON" : "Tracts: OFF", st.showEdges ? "#34d399" : "#64748b");
-        btnTeam.userData.vrBtn.redraw(st.showTeam ? "Team: ON" : "Team: OFF", st.showTeam ? "#a855f7" : "#64748b");
+        btnTeam.userData.vrBtn.redraw(st.showTeam ? "Regions: ON" : "Regions: OFF", st.showTeam ? "#a855f7" : "#64748b");
+        syncRetraceDock();
       }
 
       function placeStageInFrontOfHead(useCurrentHead) {
@@ -255,7 +373,7 @@
       }
 
       function activeUiButtons() {
-        var list = dockGroup.visible ? dockButtons.slice() : [];
+        var list = dockGroup.visible ? dockButtons.concat(retraceDockButtons) : [];
         if (popGroup.visible) list.push(popCloseBtn);
         return list;
       }
@@ -345,14 +463,21 @@
       }
 
       var prevBtnState = {};
+      var vrRideActive = false;
+      var vrRideOffset = new THREE.Vector3(0, 0, 0);
+      var rideTargetPos = new THREE.Vector3();
+      var dockTargetPos = new THREE.Vector3();
+      var rideWorldLocal = new THREE.Vector3();
 
       return {
         controllers: controllers,
         showPopup: showPopup,
+        syncRetraceDock: syncRetraceDock,
         update: function (dt) {
           if (!renderer.xr.isPresenting) {
             if (popGroup.visible) popGroup.visible = false;
             if (dockGroup.visible) dockGroup.visible = false;
+            vrRideActive = false;
             return;
           }
 
@@ -376,12 +501,56 @@
           });
 
           var step = Math.min(0.05, dt || 0.016);
+          var rt = getRetrace();
+          var ridingNow = !!(rt && rt.isVrRiding && rt.isVrRiding());
+
+          if (ridingNow) {
+            if (!vrRideActive) {
+              vrRideActive = true;
+              vrRideOffset.set(0, 0, 0);
+              syncRetraceDock();
+            }
+            // Cathedral walk-inside scale (level horizon, zero pitch/roll nausea, exponential smoothing)
+            var cathedralScale = Math.min(0.68, 4.4 / Math.max(6.2, getScale()));
+            var curScale = worldGroup.scale.x;
+            var scaleAlpha = 1.0 - Math.exp(-3.2 * step);
+            var nextScale = curScale + (cathedralScale - curScale) * scaleAlpha;
+            worldGroup.scale.setScalar(nextScale);
+
+            var hp = getHeadPose();
+            var pLocal = rt.getRideLocalPosition ? rt.getRideLocalPosition() : null;
+            if (pLocal) {
+              rideWorldLocal.copy(pLocal).multiplyScalar(nextScale).applyQuaternion(worldGroup.quaternion);
+              rideTargetPos.copy(hp.pos).sub(rideWorldLocal).add(vrRideOffset);
+              rideTargetPos.y -= 0.06;
+              worldGroup.position.lerp(rideTargetPos, 1.0 - Math.exp(-4.5 * step));
+            }
+
+            // Keep dock softly accessible below waist level during VR ride
+            var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(hp.quat);
+            fwd.y = 0;
+            if (fwd.lengthSq() < 0.001) fwd.set(0, 0, -1);
+            fwd.normalize();
+            var yaw = Math.atan2(-fwd.x, -fwd.z);
+            dockTargetPos.copy(hp.pos).addScaledVector(fwd, 1.08);
+            dockTargetPos.y = hp.pos.y - 0.56;
+            dockGroup.position.lerp(dockTargetPos, 1.0 - Math.exp(-4.0 * step));
+            dockGroup.rotation.set(0, yaw, 0);
+            dockGroup.rotateX(-0.46);
+            syncRetraceDock();
+          } else if (vrRideActive) {
+            vrRideActive = false;
+            vrRideOffset.set(0, 0, 0);
+            placeStageInFrontOfHead(true);
+            syncRetraceDock();
+          }
+
           var session = renderer.xr.getSession();
           if (!session || !session.inputSources) return;
 
           // Quest controller inputs:
-          // Left Stick: move X/Z (hold Grip for height Y) | Right Stick: orbit Y & scale
-          // B/Y (buttons[5]): close card | X/A (buttons[4]): toggle Brain <-> Semantic view
+          // Left Stick: move X/Z (hold Grip for height Y) | Right Stick: orbit Y & scale (or ride speed when riding)
+          // B/Y (buttons[5]): close card or stop VR ride | X/A (buttons[4]): toggle Brain <-> Semantic view
           for (var i = 0; i < session.inputSources.length; i++) {
             var src = session.inputSources[i];
             var gp = src.gamepad;
@@ -392,7 +561,12 @@
             var b4 = !!(btns[4] && btns[4].pressed);
             var b5 = !!(btns[5] && btns[5].pressed);
             if (b5 && !prevBtnState[handKey + "_5"]) {
-              popGroup.visible = false;
+              if (ridingNow && rt && rt.stop) {
+                rt.stop();
+                syncRetraceDock();
+              } else {
+                popGroup.visible = false;
+              }
             }
             if (b4 && !prevBtnState[handKey + "_4"]) {
               var nextMode = toggleLayout();
@@ -409,6 +583,20 @@
             if (!ax && !ay) continue;
 
             var gripHeld = !!(btns[1] && btns[1].pressed);
+            if (ridingNow) {
+              if (src.handedness === "left") {
+                vrRideOffset.x -= ax * 1.15 * step;
+                if (gripHeld) vrRideOffset.y -= ay * 1.05 * step;
+                else vrRideOffset.z -= ay * 1.15 * step;
+              } else {
+                worldGroup.rotation.y += ax * 1.10 * step;
+                if (Math.abs(ay) > 0.22 && rt && rt.getSpeed && rt.setSpeed) {
+                  rt.setSpeed(Math.max(0.1, Math.min(2.0, rt.getSpeed() - ay * 0.95 * step)));
+                }
+              }
+              continue;
+            }
+
             if (src.handedness === "left") {
               worldGroup.position.x += ax * 1.45 * step;
               if (gripHeld) {

@@ -221,6 +221,18 @@ impl SleepSection {
     }
 }
 
+fn default_hermes_session_mode() -> String {
+    "per_poke".into()
+}
+
+fn default_max_concurrent() -> usize {
+    1
+}
+
+fn default_idle_max_concurrent() -> usize {
+    4
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AttentionSection {
@@ -230,16 +242,31 @@ pub struct AttentionSection {
     pub enabled: bool,
     pub default_autonomy: String,
     pub executor: String,
+    pub hermes_profile: String,
+    pub hermes_desktop: bool,
+    #[serde(default = "default_hermes_session_mode")]
+    pub hermes_session_mode: String,
+    pub executor_bin: String,
+    pub executor_model: String,
+    pub executor_args: String,
     pub executor_cmd: String,
+    pub notify_cmd: String,
     pub webhook_url: String,
     pub tick_secs: u64,
     pub max_attempts: u32,
+    pub max_per_tick: usize,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent: usize,
+    #[serde(default = "default_idle_max_concurrent")]
+    pub idle_max_concurrent: usize,
+    pub ignore_quiet_hours: bool,
+    pub dispatch_timeout_secs: u64,
     pub desktop_notify: bool,
 }
 
 impl AttentionSection {
     pub const ALLOWED_AUTONOMY: [&'static str; 3] = ["notify", "propose", "auto_act"];
-    pub const ALLOWED_EXECUTORS: [&'static str; 10] = [
+    pub const ALLOWED_EXECUTORS: [&'static str; 11] = [
         "none",
         "claude-code",
         "codex",
@@ -248,6 +275,7 @@ impl AttentionSection {
         "pi",
         "hermes",
         "antigravity",
+        "openclaw",
         "webhook",
         "custom",
     ];
@@ -600,7 +628,7 @@ impl Default for SleepSection {
             },
             provider: "cpu_default".into(),
             model: "cpu_default".into(),
-            api_base: "http://127.0.0.1:8899/v1".into(),
+            api_base: String::new(),
             api_key: String::new(),
             max_items_per_run: 24,
             temperature: 0.1,
@@ -621,10 +649,22 @@ impl Default for AttentionSection {
             enabled: true,
             default_autonomy: "notify".into(),
             executor: "none".into(),
+            hermes_profile: String::new(),
+            hermes_desktop: true,
+            hermes_session_mode: default_hermes_session_mode(),
+            executor_bin: String::new(),
+            executor_model: String::new(),
+            executor_args: String::new(),
             executor_cmd: String::new(),
+            notify_cmd: String::new(),
             webhook_url: String::new(),
             tick_secs: 300,
             max_attempts: 2,
+            max_per_tick: 4,
+            max_concurrent: default_max_concurrent(),
+            idle_max_concurrent: default_idle_max_concurrent(),
+            ignore_quiet_hours: false,
+            dispatch_timeout_secs: 1800,
             desktop_notify: true,
         }
     }
@@ -692,6 +732,14 @@ impl LociraConfig {
         let mut m = HashMap::new();
         m.insert("sleep.window".into(), serde_json::json!(self.sleep.window));
         m.insert(
+            "sleep.window_start".into(),
+            serde_json::json!(self.sleep.window.start_hour),
+        );
+        m.insert(
+            "sleep.window_end".into(),
+            serde_json::json!(self.sleep.window.end_hour),
+        );
+        m.insert(
             "sleep.provider".into(),
             serde_json::json!(self.sleep.provider),
         );
@@ -725,6 +773,14 @@ impl LociraConfig {
             serde_json::json!(self.attention.quiet_hours),
         );
         m.insert(
+            "attention.quiet_start".into(),
+            serde_json::json!(self.attention.quiet_hours.start_hour),
+        );
+        m.insert(
+            "attention.quiet_end".into(),
+            serde_json::json!(self.attention.quiet_hours.end_hour),
+        );
+        m.insert(
             "attention.cadence_hours".into(),
             serde_json::json!(self.attention.cadence_hours),
         );
@@ -745,8 +801,36 @@ impl LociraConfig {
             serde_json::json!(self.attention.executor),
         );
         m.insert(
+            "attention.hermes_profile".into(),
+            serde_json::json!(self.attention.hermes_profile),
+        );
+        m.insert(
+            "attention.hermes_desktop".into(),
+            serde_json::json!(self.attention.hermes_desktop),
+        );
+        m.insert(
+            "attention.hermes_session_mode".into(),
+            serde_json::json!(self.attention.hermes_session_mode),
+        );
+        m.insert(
+            "attention.executor_bin".into(),
+            serde_json::json!(self.attention.executor_bin),
+        );
+        m.insert(
+            "attention.executor_model".into(),
+            serde_json::json!(self.attention.executor_model),
+        );
+        m.insert(
+            "attention.executor_args".into(),
+            serde_json::json!(self.attention.executor_args),
+        );
+        m.insert(
             "attention.executor_cmd".into(),
             serde_json::json!(self.attention.executor_cmd),
+        );
+        m.insert(
+            "attention.notify_cmd".into(),
+            serde_json::json!(self.attention.notify_cmd),
         );
         m.insert(
             "attention.webhook_url".into(),
@@ -759,6 +843,26 @@ impl LociraConfig {
         m.insert(
             "attention.max_attempts".into(),
             serde_json::json!(self.attention.max_attempts),
+        );
+        m.insert(
+            "attention.max_per_tick".into(),
+            serde_json::json!(self.attention.max_per_tick),
+        );
+        m.insert(
+            "attention.max_concurrent".into(),
+            serde_json::json!(self.attention.max_concurrent),
+        );
+        m.insert(
+            "attention.idle_max_concurrent".into(),
+            serde_json::json!(self.attention.idle_max_concurrent),
+        );
+        m.insert(
+            "attention.ignore_quiet_hours".into(),
+            serde_json::json!(self.attention.ignore_quiet_hours),
+        );
+        m.insert(
+            "attention.dispatch_timeout_secs".into(),
+            serde_json::json!(self.attention.dispatch_timeout_secs),
         );
         m.insert(
             "attention.desktop_notify".into(),
@@ -783,6 +887,10 @@ impl LociraConfig {
         m.insert(
             "media.same_event_s".into(),
             serde_json::json!(self.media.same_event_s),
+        );
+        m.insert(
+            "media.vad_enabled".into(),
+            serde_json::json!(self.media.vad_enabled),
         );
         m.insert(
             "faces.auto_link".into(),
@@ -821,8 +929,20 @@ impl LociraConfig {
             serde_json::json!(self.mastery.min_trust),
         );
         m.insert(
+            "mastery.max_failure_ratio".into(),
+            serde_json::json!(self.mastery.max_failure_ratio),
+        );
+        m.insert(
             "mastery.quarantine_threshold".into(),
             serde_json::json!(self.mastery.quarantine_threshold),
+        );
+        m.insert(
+            "recall.default_depth".into(),
+            serde_json::json!(self.recall.default_depth),
+        );
+        m.insert(
+            "recall.rerank_top_n".into(),
+            serde_json::json!(self.recall.rerank_top_n),
         );
         m.insert(
             "recall.alpha_conv".into(),
@@ -860,6 +980,18 @@ impl LociraConfig {
             "inference.rerank_model".into(),
             serde_json::json!(self.inference.rerank_model),
         );
+        m.insert(
+            "inference.api_base".into(),
+            serde_json::json!(self.inference.effective_api_base()),
+        );
+        m.insert(
+            "inference.api_key_set".into(),
+            serde_json::json!(self.inference.resolve_api_key().is_some()),
+        );
+        m.insert(
+            "inference.timeout_secs".into(),
+            serde_json::json!(self.inference.timeout_secs),
+        );
         m.insert("rsi.enabled".into(), serde_json::json!(self.rsi.enabled));
         m.insert(
             "rsi.auto_tune_recall_in_sleep".into(),
@@ -878,6 +1010,14 @@ impl LociraConfig {
             serde_json::json!(self.rsi.latency_budget_ms),
         );
         m.insert(
+            "rsi.allow_prompt_evolution".into(),
+            serde_json::json!(self.rsi.allow_prompt_evolution),
+        );
+        m.insert(
+            "rsi.allow_verifier_synthesis".into(),
+            serde_json::json!(self.rsi.allow_verifier_synthesis),
+        );
+        m.insert(
             "ambient.enabled".into(),
             serde_json::json!(self.ambient.enabled),
         );
@@ -888,6 +1028,22 @@ impl LociraConfig {
         m.insert(
             "ambient.min_salience".into(),
             serde_json::json!(self.ambient.min_salience),
+        );
+        m.insert(
+            "ambient.auto_extract_lessons".into(),
+            serde_json::json!(self.ambient.auto_extract_lessons),
+        );
+        m.insert(
+            "ambient.auto_extract_pokes".into(),
+            serde_json::json!(self.ambient.auto_extract_pokes),
+        );
+        m.insert(
+            "ambient.auto_extract_sim".into(),
+            serde_json::json!(self.ambient.auto_extract_sim),
+        );
+        m.insert(
+            "ambient.sources".into(),
+            serde_json::json!(self.ambient.sources),
         );
         m.insert(
             "curiosity.enabled".into(),
@@ -980,6 +1136,16 @@ impl LociraConfig {
                         self.sleep.window = w;
                     }
                 }
+                "sleep.window_start" => {
+                    if let Some(n) = v.as_u64() {
+                        self.sleep.window.start_hour = (n.min(23)) as u8;
+                    }
+                }
+                "sleep.window_end" => {
+                    if let Some(n) = v.as_u64() {
+                        self.sleep.window.end_hour = (n.min(23)) as u8;
+                    }
+                }
                 "sleep.provider" => {
                     if let Some(s) = v.as_str() {
                         let norm = s.trim().to_ascii_lowercase();
@@ -1023,6 +1189,16 @@ impl LociraConfig {
                         self.attention.quiet_hours = w;
                     }
                 }
+                "attention.quiet_start" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.quiet_hours.start_hour = (n.min(23)) as u8;
+                    }
+                }
+                "attention.quiet_end" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.quiet_hours.end_hour = (n.min(23)) as u8;
+                    }
+                }
                 "attention.cadence_hours" => {
                     if let Some(n) = v.as_f64() {
                         self.attention.cadence_hours = n;
@@ -1054,9 +1230,49 @@ impl LociraConfig {
                         }
                     }
                 }
+                "attention.hermes_profile" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.hermes_profile = s.trim().to_string();
+                    }
+                }
+                "attention.hermes_desktop" => {
+                    if let Some(b) = v.as_bool() {
+                        self.attention.hermes_desktop = b;
+                    }
+                }
+                "attention.hermes_session_mode" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        self.attention.hermes_session_mode = if norm == "bot_chat" {
+                            "bot_chat".into()
+                        } else {
+                            "per_poke".into()
+                        };
+                    }
+                }
+                "attention.executor_bin" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.executor_bin = s.trim().to_string();
+                    }
+                }
+                "attention.executor_model" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.executor_model = s.trim().to_string();
+                    }
+                }
+                "attention.executor_args" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.executor_args = s.trim().to_string();
+                    }
+                }
                 "attention.executor_cmd" => {
                     if let Some(s) = v.as_str() {
                         self.attention.executor_cmd = s.trim().to_string();
+                    }
+                }
+                "attention.notify_cmd" => {
+                    if let Some(s) = v.as_str() {
+                        self.attention.notify_cmd = s.trim().to_string();
                     }
                 }
                 "attention.webhook_url" => {
@@ -1072,6 +1288,31 @@ impl LociraConfig {
                 "attention.max_attempts" => {
                     if let Some(n) = v.as_u64() {
                         self.attention.max_attempts = (n as u32).clamp(1, 20);
+                    }
+                }
+                "attention.max_per_tick" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.max_per_tick = (n as usize).clamp(1, 20);
+                    }
+                }
+                "attention.max_concurrent" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.max_concurrent = (n as usize).clamp(1, 8);
+                    }
+                }
+                "attention.idle_max_concurrent" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.idle_max_concurrent = (n as usize).clamp(1, 8);
+                    }
+                }
+                "attention.ignore_quiet_hours" => {
+                    if let Some(b) = v.as_bool() {
+                        self.attention.ignore_quiet_hours = b;
+                    }
+                }
+                "attention.dispatch_timeout_secs" => {
+                    if let Some(n) = v.as_u64() {
+                        self.attention.dispatch_timeout_secs = n.clamp(60, 7200);
                     }
                 }
                 "attention.desktop_notify" => {
@@ -1104,6 +1345,11 @@ impl LociraConfig {
                         self.media.same_event_s = n.max(1);
                     }
                 }
+                "media.vad_enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.media.vad_enabled = b;
+                    }
+                }
                 "faces.auto_link" => {
                     if let Some(b) = v.as_bool() {
                         self.faces.auto_link = b;
@@ -1117,6 +1363,8 @@ impl LociraConfig {
                 "retention.inactive_years" => {
                     if let Some(n) = v.as_i64() {
                         self.retention.inactive_years = n.max(1);
+                    } else if let Some(f) = v.as_f64() {
+                        self.retention.inactive_years = (f.round() as i64).max(1);
                     }
                 }
                 "retention.ephemeral_grace_hours" => {
@@ -1149,9 +1397,27 @@ impl LociraConfig {
                         self.mastery.min_trust = n.clamp(0.1, 0.99);
                     }
                 }
+                "mastery.max_failure_ratio" => {
+                    if let Some(n) = v.as_f64() {
+                        self.mastery.max_failure_ratio = n.clamp(0.05, 0.95);
+                    }
+                }
                 "mastery.quarantine_threshold" => {
                     if let Some(n) = v.as_f64() {
                         self.mastery.quarantine_threshold = n.clamp(0.05, 0.7);
+                    }
+                }
+                "recall.default_depth" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "fast" | "balanced" | "deep") {
+                            self.recall.default_depth = norm;
+                        }
+                    }
+                }
+                "recall.rerank_top_n" => {
+                    if let Some(n) = v.as_u64() {
+                        self.recall.rerank_top_n = (n as usize).clamp(5, 100);
                     }
                 }
                 "recall.alpha_conv" => {
@@ -1212,6 +1478,11 @@ impl LociraConfig {
                         self.inference.api_key = s.trim().to_string();
                     }
                 }
+                "inference.timeout_secs" => {
+                    if let Some(n) = v.as_u64() {
+                        self.inference.timeout_secs = n.clamp(5, 120);
+                    }
+                }
                 "rsi.enabled" => {
                     if let Some(b) = v.as_bool() {
                         self.rsi.enabled = b;
@@ -1237,6 +1508,16 @@ impl LociraConfig {
                         self.rsi.latency_budget_ms = n.clamp(1.0, 1000.0);
                     }
                 }
+                "rsi.allow_prompt_evolution" => {
+                    if let Some(b) = v.as_bool() {
+                        self.rsi.allow_prompt_evolution = b;
+                    }
+                }
+                "rsi.allow_verifier_synthesis" => {
+                    if let Some(b) = v.as_bool() {
+                        self.rsi.allow_verifier_synthesis = b;
+                    }
+                }
                 "ambient.enabled" => {
                     if let Some(b) = v.as_bool() {
                         self.ambient.enabled = b;
@@ -1250,6 +1531,32 @@ impl LociraConfig {
                 "ambient.min_salience" => {
                     if let Some(n) = v.as_f64() {
                         self.ambient.min_salience = n.clamp(0.1, 0.99);
+                    }
+                }
+                "ambient.auto_extract_lessons" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.auto_extract_lessons = b;
+                    }
+                }
+                "ambient.auto_extract_pokes" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.auto_extract_pokes = b;
+                    }
+                }
+                "ambient.auto_extract_sim" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.auto_extract_sim = b;
+                    }
+                }
+                "ambient.sources" => {
+                    if let Some(arr) = v.as_array() {
+                        let list: Vec<String> = arr
+                            .iter()
+                            .filter_map(|x| x.as_str())
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        self.ambient.sources = list;
                     }
                 }
                 "curiosity.enabled" => {
@@ -1398,5 +1705,77 @@ mod tests {
         let map = cfg.to_settings_map();
         assert_eq!(map["curiosity.enabled"], serde_json::json!(true));
         assert_eq!(map["curiosity.base_temperament"], serde_json::json!("synthesizer"));
+
+        let mut att_patch = HashMap::new();
+        assert_eq!(cfg.to_settings_map()["attention.hermes_session_mode"], serde_json::json!("per_poke"));
+        assert_eq!(cfg.to_settings_map()["attention.max_concurrent"], serde_json::json!(1));
+        assert_eq!(cfg.to_settings_map()["attention.idle_max_concurrent"], serde_json::json!(4));
+        att_patch.insert("attention.executor".into(), serde_json::json!("hermes"));
+        att_patch.insert("attention.hermes_profile".into(), serde_json::json!("boss"));
+        att_patch.insert("attention.hermes_desktop".into(), serde_json::json!(false));
+        att_patch.insert("attention.hermes_session_mode".into(), serde_json::json!("bot_chat"));
+        att_patch.insert("attention.ignore_quiet_hours".into(), serde_json::json!(true));
+        att_patch.insert("attention.max_per_tick".into(), serde_json::json!(7));
+        att_patch.insert("attention.max_concurrent".into(), serde_json::json!(2));
+        att_patch.insert("attention.idle_max_concurrent".into(), serde_json::json!(6));
+        att_patch.insert("attention.dispatch_timeout_secs".into(), serde_json::json!(900));
+        att_patch.insert("attention.executor_bin".into(), serde_json::json!("/usr/local/bin/hermes"));
+        att_patch.insert("attention.executor_model".into(), serde_json::json!("qwen4"));
+        att_patch.insert("attention.executor_args".into(), serde_json::json!("--verbose"));
+        att_patch.insert("attention.notify_cmd".into(), serde_json::json!("notify-kurt"));
+        att_patch.insert("ambient.sources".into(), serde_json::json!(["hermes", "openclaw"]));
+        cfg.apply_settings_patch(&att_patch);
+        let map2 = cfg.to_settings_map();
+        assert_eq!(map2["attention.executor"], serde_json::json!("hermes"));
+        assert_eq!(map2["attention.hermes_profile"], serde_json::json!("boss"));
+        assert_eq!(map2["attention.hermes_desktop"], serde_json::json!(false));
+        assert_eq!(map2["attention.hermes_session_mode"], serde_json::json!("bot_chat"));
+        assert_eq!(map2["attention.ignore_quiet_hours"], serde_json::json!(true));
+        assert_eq!(map2["attention.max_per_tick"], serde_json::json!(7));
+        assert_eq!(map2["attention.max_concurrent"], serde_json::json!(2));
+        assert_eq!(map2["attention.idle_max_concurrent"], serde_json::json!(6));
+        assert_eq!(map2["attention.dispatch_timeout_secs"], serde_json::json!(900));
+        assert_eq!(map2["attention.executor_model"], serde_json::json!("qwen4"));
+        assert_eq!(map2["attention.notify_cmd"], serde_json::json!("notify-kurt"));
+        assert_eq!(map2["ambient.sources"], serde_json::json!(["hermes", "openclaw"]));
+
+        let mut oc_patch = HashMap::new();
+        oc_patch.insert("attention.executor".into(), serde_json::json!("openclaw"));
+        cfg.apply_settings_patch(&oc_patch);
+        assert_eq!(cfg.attention.executor, "openclaw");
+
+        let mut ext_patch = HashMap::new();
+        ext_patch.insert("sleep.window_start".into(), serde_json::json!(1));
+        ext_patch.insert("sleep.window_end".into(), serde_json::json!(6));
+        ext_patch.insert("attention.quiet_start".into(), serde_json::json!(23));
+        ext_patch.insert("attention.quiet_end".into(), serde_json::json!(7));
+        ext_patch.insert("recall.default_depth".into(), serde_json::json!("deep"));
+        ext_patch.insert("recall.rerank_top_n".into(), serde_json::json!(40));
+        ext_patch.insert("mastery.max_failure_ratio".into(), serde_json::json!(0.30));
+        ext_patch.insert("media.vad_enabled".into(), serde_json::json!(false));
+        ext_patch.insert("inference.timeout_secs".into(), serde_json::json!(30));
+        ext_patch.insert("ambient.auto_extract_lessons".into(), serde_json::json!(false));
+        ext_patch.insert("ambient.auto_extract_pokes".into(), serde_json::json!(false));
+        ext_patch.insert("ambient.auto_extract_sim".into(), serde_json::json!(false));
+        ext_patch.insert("rsi.allow_prompt_evolution".into(), serde_json::json!(false));
+        ext_patch.insert("rsi.allow_verifier_synthesis".into(), serde_json::json!(false));
+        ext_patch.insert("retention.inactive_years".into(), serde_json::json!(4.0));
+        cfg.apply_settings_patch(&ext_patch);
+        let map3 = cfg.to_settings_map();
+        assert_eq!(map3["sleep.window_start"], serde_json::json!(1));
+        assert_eq!(map3["sleep.window_end"], serde_json::json!(6));
+        assert_eq!(map3["attention.quiet_start"], serde_json::json!(23));
+        assert_eq!(map3["attention.quiet_end"], serde_json::json!(7));
+        assert_eq!(map3["recall.default_depth"], serde_json::json!("deep"));
+        assert_eq!(map3["recall.rerank_top_n"], serde_json::json!(40));
+        assert!((map3["mastery.max_failure_ratio"].as_f64().unwrap() - 0.30).abs() < 1e-6);
+        assert_eq!(map3["media.vad_enabled"], serde_json::json!(false));
+        assert_eq!(map3["inference.timeout_secs"], serde_json::json!(30));
+        assert_eq!(map3["ambient.auto_extract_lessons"], serde_json::json!(false));
+        assert_eq!(map3["ambient.auto_extract_pokes"], serde_json::json!(false));
+        assert_eq!(map3["ambient.auto_extract_sim"], serde_json::json!(false));
+        assert_eq!(map3["rsi.allow_prompt_evolution"], serde_json::json!(false));
+        assert_eq!(map3["rsi.allow_verifier_synthesis"], serde_json::json!(false));
+        assert_eq!(map3["retention.inactive_years"], serde_json::json!(4));
     }
 }

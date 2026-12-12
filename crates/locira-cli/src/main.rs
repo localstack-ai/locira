@@ -22,7 +22,8 @@ use locira_media::ingest_file;
 use locira_server::{serve, AppState, BroadcastTelemetrySink};
 use locira_store_sqlite::jsonl::{read_records_dedup, JsonlRecord};
 use locira_store_sqlite::{
-    export_ctxpack_with_meta, import_ctxpack_with_trust, inspect_ctxpack, DualBrainStore,
+    create_brain_backup, export_ctxpack_with_meta, import_ctxpack_with_trust, inspect_ctxpack,
+    restore_brain_backup, DualBrainStore,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -128,6 +129,20 @@ enum Commands {
         #[command(subcommand)]
         action: PackCmd,
     },
+    /// Back up the full brain (memories, media, tracts, and settings) to a .tar.gz archive
+    Backup {
+        /// Destination .tar.gz file path (defaults to ./locira-backup-core-<timestamp>.tar.gz)
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Restore a full brain and settings backup from a .tar.gz archive
+    Restore {
+        /// Input .tar.gz backup archive created by `locira backup` or the Settings UI
+        archive: PathBuf,
+        /// Skip creating an automatic pre-restore safety backup under ~/.locira/backups/
+        #[arg(long)]
+        no_safety_backup: bool,
+    },
     /// Rebuild SQLite DB deterministically from memories.jsonl
     Rebuild,
     /// Run MCP server (stdio or http)
@@ -224,6 +239,43 @@ enum Commands {
         #[command(subcommand)]
         action: SelfCmd,
     },
+    /// Manage multi-brain isolation registry and per-agent Hermes wiring
+    Brain {
+        #[command(subcommand)]
+        cmd: BrainCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum BrainCmd {
+    /// List registered brains and Hermes profile wiring
+    List,
+    /// Create a new isolated brain directory and optionally wire Hermes profiles
+    Create {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long = "hermes-profile")]
+        hermes_profiles: Vec<String>,
+        #[arg(long)]
+        sync_turns: Option<bool>,
+        #[arg(long, default_value_t = true)]
+        isolated: bool,
+    },
+    /// Wire one or more Hermes profiles to an existing brain
+    Assign {
+        id: String,
+        #[arg(long = "hermes-profile")]
+        hermes_profiles: Vec<String>,
+        #[arg(long)]
+        sync_turns: Option<bool>,
+    },
+    /// Unregister a non-core brain (keeps files on disk intact)
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1024,6 +1076,64 @@ async fn main() -> Result<()> {
                 PackCmd::Import { in_path, trust_pack } => {
                     let rep = import_ctxpack_with_trust(&store, &in_path, trust_pack)?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+            }
+        }
+        Commands::Backup { out } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let res = create_brain_backup(&store, "core", None)?;
+            let out_path = out.unwrap_or_else(|| PathBuf::from(&res.filename));
+            if let Some(parent) = out_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            std::fs::write(&out_path, &res.bytes)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "path": out_path.display().to_string(),
+                        "bytes": res.bytes.len(),
+                        "manifest": res.manifest,
+                    }))?
+                );
+            } else {
+                println!(
+                    "Saved full backup to {} ({} bytes · {} memories · {} tracts · {} media files)",
+                    out_path.display(),
+                    res.bytes.len(),
+                    res.manifest.item_count,
+                    res.manifest.link_count,
+                    res.manifest.media_files
+                );
+            }
+        }
+        Commands::Restore {
+            archive,
+            no_safety_backup,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let bytes = std::fs::read(&archive)?;
+            let report = restore_brain_backup(&store, &bytes, !no_safety_backup)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Restored {} file(s): {} memories · {} tracts · {} media files (project_restored={})",
+                    report.restored_files,
+                    report.permanent_items,
+                    report.links,
+                    report.media_files,
+                    report.project_restored
+                );
+                if let Some(sb) = report.safety_backup_path {
+                    println!("Safety backup saved at: {sb}");
+                }
+                if let Some(note) = report.project_note {
+                    println!("Note: {note}");
                 }
             }
         }
@@ -1995,6 +2105,91 @@ async fn main() -> Result<()> {
                         println!("{}", serde_json::to_string_pretty(&json!({ "base_temperament": norm, "seeded": seeded }))?);
                     } else {
                         println!("Base temperament set to '{norm}' (seeded={seeded}).");
+                    }
+                }
+            }
+        }
+        Commands::Brain { cmd } => {
+            use locira_core::brains::{
+                assign_hermes_profiles, create_brain, discover_hermes_profiles_for_registry,
+                load_or_init_registry, unregister_brain, user_home_dir, CreateBrainRequest,
+            };
+            match cmd {
+                BrainCmd::List => {
+                    let reg = load_or_init_registry(&home)?;
+                    let profiles = discover_hermes_profiles_for_registry(
+                        &home,
+                        &user_home_dir(),
+                        &reg.brains,
+                    );
+                    if cli.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "default_brain": "core",
+                                "brains": reg.brains,
+                                "hermes_profiles": profiles,
+                            }))?
+                        );
+                    } else {
+                        println!("Brains ({}):", reg.brains.len());
+                        for b in &reg.brains {
+                            let tag = if b.isolated { "private 0700" } else { "shared core" };
+                            let agents = if b.agents.is_empty() {
+                                "none".to_string()
+                            } else {
+                                b.agents.join(", ")
+                            };
+                            println!("  - {} ({}) [{}] -> {} | agents: {}", b.id, b.name, tag, b.path, agents);
+                        }
+                    }
+                }
+                BrainCmd::Create {
+                    id,
+                    name,
+                    description,
+                    path,
+                    hermes_profiles,
+                    sync_turns,
+                    isolated,
+                } => {
+                    let entry = create_brain(
+                        &home,
+                        CreateBrainRequest {
+                            id,
+                            name,
+                            description,
+                            path,
+                            isolated: Some(isolated),
+                            hermes_profiles,
+                            sync_turns,
+                        },
+                    )?;
+                    let _ = DualBrainStore::open(std::path::Path::new(&entry.path), None)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "ok": true, "brain": entry }))?);
+                    } else {
+                        println!("Created brain '{}' at {}", entry.id, entry.path);
+                    }
+                }
+                BrainCmd::Assign {
+                    id,
+                    hermes_profiles,
+                    sync_turns,
+                } => {
+                    let entry = assign_hermes_profiles(&home, &id, &hermes_profiles, sync_turns)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "ok": true, "brain": entry }))?);
+                    } else {
+                        println!("Wired {} -> brain '{}'", entry.agents.join(", "), entry.id);
+                    }
+                }
+                BrainCmd::Remove { id } => {
+                    let removed = unregister_brain(&home, &id)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "ok": true, "removed": removed }))?);
+                    } else {
+                        println!("Unregistered '{}' (directory kept at {})", removed.id, removed.path);
                     }
                 }
             }

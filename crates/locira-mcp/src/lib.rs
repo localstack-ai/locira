@@ -353,7 +353,7 @@ pub async fn handle_mcp_request(
         "initialize" => Ok(json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {}, "resources": {} },
-            "serverInfo": { "name": "locira", "version": "0.1.0" }
+            "serverInfo": { "name": "locira", "version": env!("CARGO_PKG_VERSION") }
         })),
         "tools/list" => Ok(mcp_tool_definitions()),
         "resources/list" => Ok(json!({

@@ -103,37 +103,46 @@ impl DualBrainStore {
     }
 
     pub fn scan_curiosity_gaps(&self) -> Result<usize> {
+        Ok(self.scan_curiosity_gaps_manual(false)?.len())
+    }
+
+    pub fn scan_curiosity_gaps_manual(&self, force_manual: bool) -> Result<Vec<i64>> {
         let cur_cfg = self.config.read().curiosity.clone();
-        if !cur_cfg.enabled || cur_cfg.max_pokes_per_day == 0 {
-            return Ok(0);
+        if !force_manual && (!cur_cfg.enabled || cur_cfg.max_pokes_per_day == 0) {
+            return Ok(Vec::new());
         }
 
         let now = Utc::now().timestamp();
         let day_ago = now - 86400;
-        let (pokes_today, open_count): (u32, usize) = self.permanent_db.read(|conn| {
-            let cnt_today: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM attention_items
-                 WHERE kind = 'curiosity_gap' AND created_at >= ?1",
-                params![day_ago],
-                |r| r.get(0),
-            )?;
-            let cnt_open: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM attention_items
-                 WHERE kind = 'curiosity_gap' AND status IN ('open', 'in_flight')",
-                [],
-                |r| r.get(0),
-            )?;
-            Ok((cnt_today.max(0) as u32, cnt_open.max(0) as usize))
-        })?;
+        let max_to_add = if force_manual {
+            3usize
+        } else {
+            let (pokes_today, open_count): (u32, usize) = self.permanent_db.read(|conn| {
+                let cnt_today: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM attention_items
+                     WHERE kind = 'curiosity_gap' AND created_at >= ?1",
+                    params![day_ago],
+                    |r| r.get(0),
+                )?;
+                let cnt_open: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM attention_items
+                     WHERE kind = 'curiosity_gap' AND status IN ('open', 'in_flight')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                Ok((cnt_today.max(0) as u32, cnt_open.max(0) as usize))
+            })?;
 
-        if pokes_today >= cur_cfg.max_pokes_per_day || open_count >= 3 {
-            return Ok(0);
-        }
-        let budget_left = (cur_cfg.max_pokes_per_day - pokes_today) as usize;
-        let max_to_add = budget_left.min(3usize.saturating_sub(open_count));
-        if max_to_add == 0 {
-            return Ok(0);
-        }
+            if pokes_today >= cur_cfg.max_pokes_per_day || open_count >= 3 {
+                return Ok(Vec::new());
+            }
+            let budget_left = (cur_cfg.max_pokes_per_day - pokes_today) as usize;
+            let cap = budget_left.min(3usize.saturating_sub(open_count));
+            if cap == 0 {
+                return Ok(Vec::new());
+            }
+            cap
+        };
 
         let proj_root_str = self
             .project_dir
@@ -225,12 +234,12 @@ impl DualBrainStore {
                 });
             }
 
-            // Signal 2: High-salience, thin-context stubs
+            // Signal 2: High-salience, thin-context stubs (ignore shallow vector 'similar_to' links)
             let stub_rows: Vec<(i64, String, Option<String>, f64, i64, i64, Option<String>, i64)> =
                 db.read(|conn| {
                     let mut stmt = conn.prepare(
                         "SELECT i.id, i.title, i.content, i.salience_score, i.last_accessed, i.created_at, i.project_uid,
-                                (SELECT COUNT(*) FROM edges e WHERE (e.src_id = i.id OR e.dst_id = i.id) AND e.valid_until IS NULL) AS edge_cnt
+                                (SELECT COUNT(*) FROM edges e WHERE (e.src_id = i.id OR e.dst_id = i.id) AND e.rel != 'similar_to' AND e.valid_until IS NULL) AS edge_cnt
                          FROM items i
                          LEFT JOIN topics t ON t.id = i.topic_id
                          WHERE i.deleted_at IS NULL AND i.quarantined = 0 AND i.valid_until IS NULL
@@ -238,7 +247,7 @@ impl DualBrainStore {
                            AND i.origin != 'self_researched'
                            AND COALESCE(t.path, '') NOT LIKE 'self/%'
                            AND (i.salience_score >= ?1 OR i.access_count >= 3)
-                           AND (SELECT COUNT(*) FROM edges e WHERE (e.src_id = i.id OR e.dst_id = i.id) AND e.valid_until IS NULL) <= ?2
+                           AND (SELECT COUNT(*) FROM edges e WHERE (e.src_id = i.id OR e.dst_id = i.id) AND e.rel != 'similar_to' AND e.valid_until IS NULL) <= ?2
                            AND (SELECT COUNT(*) FROM belief_triples b WHERE b.item_id = i.id AND b.valid_until IS NULL) <= 1
                            AND COALESCE(CASE WHEN json_valid(i.metadata_json) THEN json_extract(i.metadata_json, '$.curiosity_depth') ELSE 0 END, 0) < ?3
                          ORDER BY i.salience_score DESC, i.access_count DESC
@@ -285,7 +294,8 @@ impl DualBrainStore {
                 });
             }
 
-            // Signal 3: Unexplained co-occurring items sharing a topic with zero connecting edge
+            // Signal 3: Unexplained co-occurring items sharing a topic with zero semantic connecting edge
+            let min_bridge_created = if force_manual { 0 } else { now - 14 * 86400 };
             let bridge_rows: Vec<(i64, String, i64, String, f64, f64, i64)> = db.read(|conn| {
                 let mut stmt = conn.prepare(
                     "SELECT a.id, a.title, b.id, b.title, a.salience_score, b.salience_score, MAX(a.created_at, b.created_at)
@@ -301,13 +311,13 @@ impl DualBrainStore {
                        AND NOT EXISTS (
                            SELECT 1 FROM edges e
                            WHERE ((e.src_id = a.id AND e.dst_id = b.id) OR (e.src_id = b.id AND e.dst_id = a.id))
-                             AND e.valid_until IS NULL
+                             AND e.rel != 'similar_to' AND e.valid_until IS NULL
                        )
                      ORDER BY (a.salience_score + b.salience_score) DESC
                      LIMIT 10",
                 )?;
                 Ok(stmt
-                    .query_map(params![now - 14 * 86400], |r| {
+                    .query_map(params![min_bridge_created], |r| {
                         Ok((
                             r.get(0)?,
                             r.get(1)?,
@@ -391,23 +401,23 @@ impl DualBrainStore {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        let mut added = 0usize;
-        for cand in candidates {
-            if added >= max_to_add {
-                break;
-            }
-            let already_exists: bool = self.permanent_db.read(|conn| {
+        let mut added_ids: Vec<i64> = Vec::new();
+        let dedupe_exists = |key: &str| -> Result<bool> {
+            self.permanent_db.read(|conn| {
                 conn.query_row(
                     "SELECT 1 FROM attention_items WHERE dedupe_key = ?1",
-                    params![cand.key],
+                    params![key],
                     |_| Ok(true),
                 )
                 .optional()
                 .map(|o| o.unwrap_or(false))
                 .map_err(Into::into)
-            })?;
-            if already_exists {
-                continue;
+            })
+        };
+
+        let try_insert_cand = |cand: GapCandidate| -> Result<Option<i64>> {
+            if dedupe_exists(&cand.key)? {
+                return Ok(None);
             }
             let poke_id = self.upsert_attention_item(
                 &cand.key,
@@ -424,10 +434,223 @@ impl DualBrainStore {
                 false,
             )?;
             let _ = self.set_attention_autonomy(poke_id, autonomy_lvl);
-            added += 1;
+            Ok(Some(poke_id))
+        };
+
+        for cand in candidates {
+            if added_ids.len() >= max_to_add {
+                break;
+            }
+            if let Some(id) = try_insert_cand(cand)? {
+                added_ids.push(id);
+            }
         }
 
-        Ok(added)
+        // Signal 5 (manual invoke fallback): if no new gaps were found and none are currently open,
+        // synthesize a cross-memory bridge or deepening question from any non-empty store items.
+        if force_manual && added_ids.is_empty() {
+            let open_curiosity: i64 = self.permanent_db.read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM attention_items WHERE kind = 'curiosity_gap' AND status = 'open'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })?;
+
+            if open_curiosity == 0 {
+                #[allow(clippy::type_complexity)]
+                let query_pool = |broad: bool| -> Result<Vec<(
+                    &'static str,
+                    Option<String>,
+                    Arc<SqliteDb>,
+                    i64,
+                    String,
+                    String,
+                    String,
+                    Option<i64>,
+                    f64,
+                    i64,
+                    i64,
+                    Option<String>,
+                )>> {
+                    let mut out_pool = Vec::new();
+                    let extra_filter = if broad {
+                        ""
+                    } else {
+                        " AND i.valid_until IS NULL AND COALESCE(i.origin, '') != 'self_researched'"
+                    };
+                    let sql = format!(
+                        "SELECT i.id, COALESCE(i.title, ''), i.content, COALESCE(i.brain_region, 'hippocampus'), i.topic_id,
+                                COALESCE(i.salience_score, 0.5), COALESCE(i.last_accessed, i.created_at, 0), COALESCE(i.created_at, 0), i.project_uid
+                         FROM items i
+                         LEFT JOIN topics t ON t.id = i.topic_id
+                         WHERE i.deleted_at IS NULL AND i.quarantined = 0
+                           AND COALESCE(t.path, '') NOT LIKE 'self/%'{extra_filter}
+                         ORDER BY i.pinned DESC, i.salience_score DESC, i.access_count DESC, i.updated_at DESC
+                         LIMIT 24"
+                    );
+                    for (target, db) in &stores {
+                        let store_lbl = target.as_str();
+                        let this_proj_root = if *target == StoreTarget::Project {
+                            proj_root_str.clone()
+                        } else {
+                            None
+                        };
+                        let rows: Vec<(i64, String, Option<String>, String, Option<i64>, f64, i64, i64, Option<String>)> =
+                            db.read(|conn| {
+                                let mut stmt = conn.prepare(&sql)?;
+                                Ok(stmt
+                                    .query_map([], |r| {
+                                        Ok((
+                                            r.get(0)?,
+                                            r.get(1)?,
+                                            r.get(2)?,
+                                            r.get(3)?,
+                                            r.get(4)?,
+                                            r.get(5)?,
+                                            r.get(6)?,
+                                            r.get(7)?,
+                                            r.get(8)?,
+                                        ))
+                                    })?
+                                    .filter_map(|r| r.ok())
+                                    .collect())
+                            })?;
+                        for (id, title, content, reg, topic_id, sal, last_acc, created_at, p_uid) in rows {
+                            out_pool.push((
+                                store_lbl,
+                                this_proj_root.clone(),
+                                db.clone(),
+                                id,
+                                title,
+                                content.unwrap_or_default(),
+                                reg,
+                                topic_id,
+                                sal,
+                                last_acc,
+                                created_at,
+                                p_uid,
+                            ));
+                        }
+                    }
+                    Ok(out_pool)
+                };
+
+                let mut pool = query_pool(false)?;
+                if pool.is_empty() {
+                    pool = query_pool(true)?;
+                }
+
+                // 5a. Cross-memory bridge exploration (prefer cross-region / cross-topic pairs without a semantic edge)
+                let mut bridge_pairs: Vec<(u8, usize, usize)> = Vec::new();
+                for i in 0..pool.len() {
+                    for j in (i + 1)..pool.len() {
+                        if pool[i].0 != pool[j].0 {
+                            continue;
+                        }
+                        let diff_region = pool[i].6 != pool[j].6;
+                        let diff_topic = pool[i].7 != pool[j].7;
+                        let has_semantic_edge: bool = pool[i]
+                            .2
+                            .read(|conn| {
+                                conn.query_row(
+                                    "SELECT 1 FROM edges e
+                                     WHERE ((e.src_id = ?1 AND e.dst_id = ?2) OR (e.src_id = ?2 AND e.dst_id = ?1))
+                                       AND e.rel != 'similar_to' AND e.valid_until IS NULL
+                                     LIMIT 1",
+                                    params![pool[i].3, pool[j].3],
+                                    |_| Ok(true),
+                                )
+                                .optional()
+                                .map(|o| o.unwrap_or(false))
+                                .map_err(Into::into)
+                            })?;
+                        if !has_semantic_edge {
+                            let prio = u8::from(diff_region) * 2 + u8::from(diff_topic);
+                            bridge_pairs.push((prio, i, j));
+                        }
+                    }
+                }
+                bridge_pairs.sort_by(|a, b| b.0.cmp(&a.0));
+
+                let mut inserted_bridges = 0usize;
+                for (_, i, j) in bridge_pairs {
+                    if inserted_bridges >= 2 || added_ids.len() >= max_to_add {
+                        break;
+                    }
+                    let a = &pool[i];
+                    let b = &pool[j];
+                    let id_lo = a.3.min(b.3);
+                    let id_hi = a.3.max(b.3);
+                    let key = format!("curiosity_gap:explore_bridge:{}:{id_lo}:{id_hi}", a.0);
+                    let ex_a: String = a.5.chars().take(120).collect();
+                    let ex_b: String = b.5.chars().take(120).collect();
+                    let rec = attention::recency(a.9.max(b.9), a.10.max(b.10), now);
+                    let score = attention::score_curiosity_gap(
+                        ((a.8 + b.8) * 0.5).max(0.55),
+                        0,
+                        rec,
+                        false,
+                        cur_cfg.score_cap,
+                    );
+                    if let Some(id) = try_insert_cand(GapCandidate {
+                        key,
+                        title: format!("Explore bridge: {} \u{2194} {}", a.4, b.4),
+                        body: format!(
+                            "Compare memories #{} ('{}': {ex_a}) and #{} ('{}': {ex_b}). Investigate any shared underlying principle, hidden tradeoff, or cross-domain link between them.",
+                            a.3, a.4, b.3, b.4
+                        ),
+                        p_uid: a.11.clone().or_else(|| b.11.clone()),
+                        proj_root: a.1.clone(),
+                        store_lbl: a.0,
+                        source_id: a.3,
+                        score,
+                    })? {
+                        added_ids.push(id);
+                        inserted_bridges += 1;
+                    }
+                }
+
+                // 5b. Single-memory deepening if still empty (even on a 1-item or previously explored brain)
+                if added_ids.is_empty() {
+                    if let Some(top) = pool.first() {
+                        let base_key = format!("curiosity_gap:explore_item:{}:{}", top.0, top.3);
+                        let key = if dedupe_exists(&base_key)? {
+                            format!("{base_key}:{}", Uuid::now_v7())
+                        } else {
+                            base_key
+                        };
+                        let ex: String = top.5.chars().take(180).collect();
+                        let rec = attention::recency(top.9, top.10, now);
+                        let score = attention::score_curiosity_gap(
+                            top.8.max(0.55),
+                            0,
+                            rec,
+                            false,
+                            cur_cfg.score_cap,
+                        );
+                        if let Some(id) = try_insert_cand(GapCandidate {
+                            key,
+                            title: format!("Deepen insight: {}", top.4),
+                            body: format!(
+                                "Investigate deeper mechanisms, edge cases, or cross-domain connections for memory #{} ('{}'). Context: {ex}",
+                                top.3, top.4
+                            ),
+                            p_uid: top.11.clone(),
+                            proj_root: top.1.clone(),
+                            store_lbl: top.0,
+                            source_id: top.3,
+                            score,
+                        })? {
+                            added_ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(added_ids)
     }
 
     fn curiosity_token_set(s: &str) -> HashSet<String> {

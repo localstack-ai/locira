@@ -4,6 +4,27 @@
   var FG = (window.FG = window.FG || {});
   var $ = function (id) { return document.getElementById(id); };
 
+  function setFiringStatus(text, tone) {
+    var msg = text != null ? String(text) : "Brain Idle";
+    if ($("firingStatus")) $("firingStatus").textContent = msg;
+    var pill = $("firingStatusPill");
+    if (!pill) return;
+    if (!tone) {
+      var low = msg.toLowerCase();
+      if (low === "brain idle" || low.indexOf("ready") === 0) tone = "idle";
+      else if (low.indexOf("frozen") === 0 || low.indexOf("attention") >= 0) tone = "frozen";
+      else if (low.indexOf("sleep") >= 0) tone = "sleep";
+      else if (low.indexOf("curiosity") >= 0 || low.indexOf("discovery") >= 0) tone = "curiosity";
+      else tone = "active";
+    }
+    pill.classList.remove("is-idle", "is-active", "is-frozen", "is-curiosity", "is-sleep");
+    pill.classList.add("is-" + tone);
+    pill.setAttribute(
+      "data-tip",
+      "Live Brain Firing State|" + msg + "|tip:Shows real-time recall waves, Retrace playback, Curiosity cycles, and Sleep Consolidation status."
+    );
+  }
+
   var SETTINGS_KEY = "locira-brain-settings";
   var SLEEP_PRESETS = {
     switchgear: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
@@ -16,11 +37,23 @@
   };
   var state = {
     brain: null,
+    retrace: null,
     data: null,
     filters: { region: "all", type: "all", priv: false, asOf: null },
     opsTab: "pokes",
+    opsPollTimer: null,
+    settingsTab: "viewer",
+    helpTab: "overview",
     recalls: [],
+    traces: [],
+    activeTraceId: null,
+    liveTraceBuf: {},
     playbackSpeed: 1.0,
+    brains: [],
+    hermesProfiles: [],
+    harnessesData: null,
+    savedHermesProfile: "",
+    editingBrainId: null,
     settings: Object.assign({
       autoRotate: true,
       rotateSpeed: 0.08,
@@ -28,6 +61,11 @@
       showTeam: true,
       showEdges: true,
       showCortex: true,
+      defRideSpeed: 0.5,
+      defRideCam: "ride",
+      defRideLines: true,
+      defRideLoop: false,
+      defDemoRedact: false,
     }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")),
   };
 
@@ -36,9 +74,49 @@
     if (state.brain) state.brain.setSettings(state.settings);
   }
 
+  function populateHermesProfileSelect(selectedVal) {
+    var sel = $("setAttHermesProfile");
+    if (!sel) return;
+    var cur = selectedVal != null ? String(selectedVal) : sel.value;
+    sel.innerHTML = "";
+    var profiles = state.hermesProfiles || [];
+    var defEntry = null;
+    profiles.forEach(function (p) {
+      if (p && p.name === "default") defEntry = p;
+    });
+    var defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = (defEntry && defEntry.display_name)
+      ? (defEntry.display_name + " (Default — ~/.hermes)")
+      : "Default (~/.hermes)";
+    sel.appendChild(defOpt);
+    var seen = { "": true, "default": true };
+    profiles.forEach(function (p) {
+      if (!p || !p.name || seen[p.name]) return;
+      seen[p.name] = true;
+      var opt = document.createElement("option");
+      opt.value = p.name;
+      var label = p.display_name ? (p.display_name + " (" + p.name + ")") : p.name;
+      opt.textContent = label + (p.assigned_brain_id ? (" · " + p.assigned_brain_id) : "");
+      sel.appendChild(opt);
+    });
+    if (cur && !seen[cur]) {
+      var extra = document.createElement("option");
+      extra.value = cur;
+      extra.textContent = cur + " (saved)";
+      sel.appendChild(extra);
+    }
+    sel.value = cur || "";
+  }
+
   function renderPopup(node) {
     var pop = $("memPopup");
     if (!node || !node.item) { pop.classList.add("hidden"); return; }
+    if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
+    if ($("opsDrawer")) {
+      if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+      $("opsDrawer").classList.add("hidden");
+    }
     var it = node.item;
     var secret = it.sensitivity === "secret";
     var regInfo = (FG.REGIONS && FG.REGIONS[it.brain_region]) || { label: it.brain_region };
@@ -56,11 +134,11 @@
       d.innerHTML = '<span class="pop-detail-label">' + k + '</span><span class="pop-detail-val">' + String(v) + "</span>";
       det.appendChild(d);
     }
-    row("ID", "#" + it.id);
-    row("Region", regInfo.label);
-    row("Trust", Math.round((it.trust_score || 1) * 100) + "%");
+    row("Identifier", "#" + it.id);
+    row("Brain Region", regInfo.label);
+    row("Trust Score", Math.round((it.trust_score || 1) * 100) + "%");
     if (it.lesson_stage) {
-      row("Mastery", it.lesson_stage + " (" + (it.success_count || 0) + " wins / " + (it.failure_count || 0) + " fails)");
+      row("Mastery Gate", it.lesson_stage + " (" + (it.success_count || 0) + " wins / " + (it.failure_count || 0) + " failures)");
     }
 
     var bdBox = $("popBreakdown");
@@ -72,11 +150,11 @@
       var line = document.createElement("div");
       line.className = "pop-extra-row";
       line.innerHTML = '<div class="pop-extra-label">Last Recall Score Breakdown</div><div class="pop-extra-val">' +
-        "Rerank: " + Number(bd.rerank || 0).toFixed(2) +
-        " · Vec: " + Number(bd.vec_text || 0).toFixed(2) +
-        " · BM25: " + Number(bd.bm25 || 0).toFixed(2) +
-        " · Conv: +" + Number(bd.convergence || 0).toFixed(2) +
-        " · Final: " + Number(bd.final_score || 0).toFixed(3) + "</div>";
+        "Reranker: " + Number(bd.rerank || 0).toFixed(2) +
+        " · Semantic Vector: " + Number(bd.vec_text || 0).toFixed(2) +
+        " · Keyword Match: " + Number(bd.bm25 || 0).toFixed(2) +
+        " · Convergence Bonus: +" + Number(bd.convergence || 0).toFixed(2) +
+        " · Final Score: " + Number(bd.final_score || 0).toFixed(3) + "</div>";
       bdBox.appendChild(line);
     }
 
@@ -86,19 +164,20 @@
     mediaBox.innerHTML = "";
     mediaBox.classList.add("hidden");
     if (!secret && it.media && state.data && state.data.baseUrl) {
+      var brainQ = "brain=" + encodeURIComponent(FG.api.getActiveBrain());
       var url = state.data.baseUrl + it.media.url;
       mediaBox.classList.remove("hidden");
       if (it.media.kind === "image") {
         var img = document.createElement("img");
-        img.src = url + "?thumb=1";
+        img.src = url + "?thumb=1&" + brainQ;
         mediaBox.appendChild(img);
       } else if (it.media.kind === "audio") {
         var aud = document.createElement("audio");
-        aud.controls = true; aud.src = url; aud.style.width = "100%";
+        aud.controls = true; aud.src = url + "?" + brainQ; aud.style.width = "100%";
         mediaBox.appendChild(aud);
       } else if (it.media.kind === "video") {
         var vid = document.createElement("video");
-        vid.controls = true; vid.preload = "metadata"; vid.src = url;
+        vid.controls = true; vid.preload = "metadata"; vid.src = url + "?" + brainQ;
         mediaBox.appendChild(vid);
       }
     }
@@ -108,13 +187,15 @@
     if (it.lesson_stage && state.data && state.data.baseUrl) {
       var btnWin = document.createElement("button");
       btnWin.className = "btn btn-accent";
-      btnWin.textContent = "✓ Mark Win";
+      btnWin.textContent = "✓ Mark Successful";
+      btnWin.setAttribute("data-tip", "Record Lesson Success|Counts one verified win toward graduating this lesson through the Mastery Gate.");
       btnWin.onclick = function () {
         FG.api.reportOutcome(state.data.baseUrl, it.id, "success").then(function () { loadBrain(state.filters.priv); });
       };
       var btnFail = document.createElement("button");
       btnFail.className = "btn";
-      btnFail.textContent = "✕ Mark Fail";
+      btnFail.textContent = "✕ Mark Failed";
+      btnFail.setAttribute("data-tip", "Record Lesson Failure|Lowers trust and may quarantine this lesson in the Amygdala if failures repeat.");
       btnFail.onclick = function () {
         FG.api.reportOutcome(state.data.baseUrl, it.id, "failure").then(function () { loadBrain(state.filters.priv); });
       };
@@ -122,37 +203,44 @@
       actBox.appendChild(btnFail);
     }
 
+    var matchingTraces = findTracesForMemory(it.id);
+    if (matchingTraces.length && state.retrace) {
+      var btnTraceMem = document.createElement("button");
+      btnTraceMem.className = "btn";
+      btnTraceMem.textContent = "↺ Retrace Memory (" + matchingTraces.length + ")";
+      btnTraceMem.setAttribute("data-tip", "Retrace This Memory|Opens the most recent recall call that included this memory so you can ride its 3D path.");
+      btnTraceMem.onclick = function () {
+        var tr = matchingTraces[0];
+        if ($("retraceDrawer")) $("retraceDrawer").classList.remove("hidden");
+        selectRetraceCall(tr, false);
+        state.retrace.focusMemoryInTrace(tr, it.id, { autoplay: false });
+        renderInternLegend();
+        renderRetraceMemories();
+        syncRetraceControls();
+      };
+      actBox.appendChild(btnTraceMem);
+    }
+
     pop.classList.remove("hidden");
   }
 
-  var LOBE_TIPS = {
-    pfc: "Prefrontal Cortex (Executive)|Holds your active rules, preferences, goals, and upcoming deadline Comets.",
-    hippocampus: "Hippocampus (Working Memory)|Stores recent project episodes, notes, and early 1/3 or 2/3 lessons still proving themselves.",
-    neocortex: "Neocortex (Permanent Knowledge)|Stores long-term facts, architecture knowledge, and cross-project reference portals.",
-    basal_ganglia: "Basal Ganglia (Proven Skills)|Stores graduated 3/3+ how-to playbooks that automatically fire on matching tasks.",
-    occipital: "Occipital Lobe (Visual Cortex)|Stores screenshots, diagrams, images, and video keyframes.",
-    temporal: "Temporal Lobe (Language & Audio)|Stores voice memos, transcripts, and ingested documents.",
-    amygdala: "Amygdala (Safety & Alerts)|Holds failure warnings, anti-patterns, and low-trust quarantined memories.",
-  };
+  function traceContainsMemory(tr, itemId) {
+    if (!tr || itemId == null) return false;
+    if ((tr.selected_ids || []).indexOf(itemId) >= 0) return true;
+    if ((tr.convergence_ids || []).indexOf(itemId) >= 0) return true;
+    var ihs = tr.intern_hits || [];
+    for (var i = 0; i < ihs.length; i++) {
+      if ((ihs[i].node_ids || []).indexOf(itemId) >= 0) return true;
+    }
+    var edges = tr.spreading_edges || [];
+    for (var j = 0; j < edges.length; j++) {
+      if (edges[j][0] === itemId || edges[j][1] === itemId) return true;
+    }
+    return false;
+  }
 
-  function renderRegionChips() {
-    var box = $("regionChips");
-    box.innerHTML = "";
-    Object.keys(FG.REGIONS || {}).forEach(function (key) {
-      var reg = FG.REGIONS[key];
-      var btn = document.createElement("button");
-      btn.className = "chip" + (state.filters.region === key ? "" : " off");
-      btn.setAttribute("data-tip", LOBE_TIPS[key] || (reg.label + "|Filter & zoom camera into " + reg.label + "."));
-      btn.innerHTML = '<span class="chip-dot" style="background:' + reg.color + '"></span>' + key.replace("_", " ");
-      btn.onclick = function () {
-        state.filters.region = state.filters.region === key ? "all" : key;
-        $("fRegion").value = state.filters.region;
-        state.brain.focusRegion(state.filters.region === "all" ? null : state.filters.region);
-        applyFilters();
-        renderRegionChips();
-      };
-      box.appendChild(btn);
-    });
+  function findTracesForMemory(itemId) {
+    return (state.traces || []).filter(function (tr) { return traceContainsMemory(tr, itemId); });
   }
 
   function applyFilters() {
@@ -186,7 +274,319 @@
   function clearSearchFocusUI() {
     if (state.brain) state.brain.clearSearchFocus();
     if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
-    $("firingStatus").textContent = "Brain Idle";
+    setFiringStatus("Brain Idle", "idle");
+  }
+
+  function mediaBadgeForTrace(trace) {
+    if (!state.data || !Array.isArray(state.data.items)) return "";
+    var byId = {};
+    state.data.items.forEach(function (it) { byId[it.id] = it; });
+    var ids = (trace.selected_ids || []).concat(trace.convergence_ids || []);
+    var hasImg = false, hasAud = false, hasVid = false;
+    ids.forEach(function (id) {
+      var it = byId[id];
+      if (!it) return;
+      var mk = (it.media && it.media.kind) || it.kind;
+      if (mk === "image") hasImg = true;
+      else if (mk === "audio") hasAud = true;
+      else if (mk === "video") hasVid = true;
+    });
+    return (hasImg ? "🖼" : "") + (hasAud ? "🎵" : "") + (hasVid ? "🎬" : "");
+  }
+
+  function formatTraceTime(tsSec) {
+    if (!tsSec) return "";
+    var d = new Date(tsSec * 1000);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function upsertTraceRecord(rec) {
+    if (!rec || !rec.recall_id) return;
+    state.traces = state.traces.filter(function (t) { return t.recall_id !== rec.recall_id; });
+    state.traces.unshift(rec);
+    state.traces = state.traces.slice(0, 50);
+  }
+
+  function replayTraceOnBrain(trace) {
+    if (!trace || !state.brain) return;
+    state.brain.beginSearchFocus(trace.query || "");
+    if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+    setFiringStatus("Retracing: " + (trace.query || "").slice(0, 48), "active");
+    (trace.intern_hits || []).forEach(function (ih, idx) {
+      setTimeout(function () {
+        state.brain.fireFromIntern(ih.intern, ih.node_ids, ih.color);
+      }, idx * 70);
+    });
+    if ((trace.spreading_edges || []).length) {
+      setTimeout(function () {
+        state.brain.fireEdges(trace.spreading_edges, "#34d399");
+      }, 240);
+    }
+    if ((trace.convergence_ids || []).length) {
+      setTimeout(function () {
+        state.brain.fireNodes(trace.convergence_ids, "#facc15");
+      }, 420);
+    }
+    if ((trace.selected_ids || []).length) {
+      setTimeout(function () {
+        state.brain.reportToResearcher(trace.selected_ids, "#ffffff", trace.scores || {});
+      }, 600);
+    }
+  }
+
+  var BRAIN_PART_LABELS = {
+    researcher: "Prefrontal Cortex",
+    permanent: "Neocortex",
+    visual: "Occipital Lobe",
+    archivist: "Temporal Lobe",
+    associator: "Hippocampus",
+    connector: "Corpus Callosum",
+    historian: "Basal Ganglia",
+    auditor: "Amygdala",
+  };
+
+  function brainPartLabel(key) {
+    return BRAIN_PART_LABELS[key] || key;
+  }
+
+  function renderRetraceMemories() {
+    var box = $("rtMemories");
+    if (!box || !state.retrace) return;
+    box.innerHTML = "";
+    var stops = state.retrace.getStops();
+    var st = state.retrace.getStatus();
+    if (!stops.length) {
+      var empty = document.createElement("div");
+      empty.className = "ops-card-meta";
+      empty.textContent = "No matching memory nodes currently loaded in view.";
+      box.appendChild(empty);
+      return;
+    }
+    stops.forEach(function (stop, idx) {
+      var it = stop.item || {};
+      var secret = it.sensitivity === "secret";
+      var mk = (it.media && it.media.kind) || it.kind;
+      var icon = mk === "image" ? "🖼 " : (mk === "audio" ? "🎵 " : (mk === "video" ? "🎬 " : ""));
+      var rankNum = (stop.rank != null ? stop.rank : idx) + 1;
+      var btn = document.createElement("button");
+      btn.className = "rt-mem-item" + (st.stopIndex === idx ? " active" : "");
+      btn.style.borderLeftColor = stop.color || "#38bdf8";
+
+      var tRow = document.createElement("div");
+      tRow.className = "rt-mem-title";
+      var left = document.createElement("span");
+      var rankPill = document.createElement("span");
+      rankPill.className = "rt-rank-pill" + (rankNum === 1 ? " top1" : "");
+      rankPill.textContent = "#" + rankNum;
+      left.appendChild(rankPill);
+      left.appendChild(document.createTextNode(icon + (secret ? "[secret]" : (it.title || ("Memory #" + it.id)))));
+      var right = document.createElement("span");
+      right.style.color = "#94a3b8";
+      var itReg = (FG.REGIONS && FG.REGIONS[it.brain_region] && FG.REGIONS[it.brain_region].label) || it.brain_region || "";
+      right.textContent = itReg;
+      tRow.appendChild(left);
+      tRow.appendChild(right);
+
+      var mRow = document.createElement("div");
+      mRow.className = "rt-mem-meta";
+      var sc = stop.score && stop.score.final_score != null ? ("Score " + Number(stop.score.final_score).toFixed(3)) : "";
+      var flagged = (stop.interns && stop.interns.length) ? ("Signaled by: " + stop.interns.map(brainPartLabel).join(", ")) : "Prefrontal Cortex selection";
+      mRow.textContent = [flagged, sc, "Trust " + Math.round((it.trust_score != null ? it.trust_score : 1) * 100) + "%"].filter(Boolean).join(" · ");
+
+      btn.setAttribute("data-tip", "Jump to Memory #" + rankNum + "|Moves the 3D fly-through camera directly to this memory stop and opens its full details.");
+      btn.appendChild(tRow);
+      btn.appendChild(mRow);
+      btn.onclick = function () {
+        state.retrace.jumpToStop(idx);
+        if (stop.node) renderPopup(stop.node);
+        renderRetraceMemories();
+      };
+      box.appendChild(btn);
+    });
+  }
+
+  function renderRetraceList() {
+    var listEl = $("rtCallList");
+    if (!listEl) return;
+    var q = ($("rtFilter") && $("rtFilter").value || "").trim().toLowerCase();
+    var filtered = state.traces.filter(function (t) {
+      if (!q) return true;
+      return (t.query || "").toLowerCase().includes(q) ||
+        (t.intent || "").toLowerCase().includes(q) ||
+        (t.source || "").toLowerCase().includes(q);
+    });
+    if ($("rtCount")) {
+      $("rtCount").textContent = filtered.length + " of " + state.traces.length + " recent call(s) · Click to inspect & ride";
+    }
+    listEl.innerHTML = "";
+    if (!filtered.length) {
+      var emp = document.createElement("div");
+      emp.className = "ops-card-meta";
+      emp.textContent = "No recall traces yet. Run a recall query in the search bar or via MCP/CLI.";
+      listEl.appendChild(emp);
+      return;
+    }
+    filtered.forEach(function (tr) {
+      var btn = document.createElement("button");
+      btn.className = "rt-call-card" + (state.activeTraceId === tr.recall_id ? " active" : "");
+      btn.setAttribute("data-tip", "Load Recall Trace|Focuses the 3D brain on this recall query and prepares the Prefrontal Cortex fly-through path.");
+
+      var qDiv = document.createElement("div");
+      qDiv.className = "rt-call-query";
+      var mIcon = mediaBadgeForTrace(tr);
+      qDiv.textContent = (mIcon ? (mIcon + " ") : "") + (tr.query || "(empty query)");
+
+      var mDiv = document.createElement("div");
+      mDiv.className = "rt-call-meta";
+      var left = document.createElement("span");
+      left.textContent = [tr.source || "engine", tr.intent || "recall", (tr.item_count || (tr.selected_ids || []).length) + " hits"].join(" · ");
+      var right = document.createElement("span");
+      right.textContent = [formatTraceTime(tr.created_at), Number(tr.total_ms || 0).toFixed(1) + " milliseconds"].filter(Boolean).join(" · ");
+      mDiv.appendChild(left);
+      mDiv.appendChild(right);
+
+      btn.appendChild(qDiv);
+      btn.appendChild(mDiv);
+      btn.onclick = function () {
+        selectRetraceCall(tr, false);
+      };
+      listEl.appendChild(btn);
+    });
+  }
+
+  function renderInternLegend() {
+    var box = $("rtInternLegend");
+    if (!box || !state.retrace) return;
+    box.innerHTML = "";
+    var summary = state.retrace.getInternSummary ? state.retrace.getInternSummary() : [];
+    if (!summary.length) {
+      var none = document.createElement("span");
+      none.className = "ops-card-meta";
+      none.textContent = "No region signals recorded.";
+      box.appendChild(none);
+      return;
+    }
+    summary.forEach(function (s) {
+      var chip = document.createElement("span");
+      chip.className = "rt-path-pill";
+      chip.style.cursor = "default";
+      var dot = document.createElement("span");
+      dot.className = "rt-path-dot";
+      dot.style.background = s.color;
+      var lbl = document.createElement("span");
+      lbl.textContent = s.label + " (" + s.count + ")";
+      chip.appendChild(dot);
+      chip.appendChild(lbl);
+      box.appendChild(chip);
+    });
+  }
+
+  function setRetraceDrawerView(view) {
+    var hasTrace = !!(state.retrace && state.retrace.hasTrace && state.retrace.hasTrace());
+    var showDetail = view === "detail" && hasTrace;
+    if ($("rtListView")) $("rtListView").classList.toggle("hidden", showDetail);
+    if ($("rtDetailView")) $("rtDetailView").classList.toggle("hidden", !showDetail);
+    if ($("rtActiveBanner")) {
+      $("rtActiveBanner").classList.toggle("hidden", !hasTrace || showDetail);
+    }
+    if ($("rtActiveTitle") && hasTrace && state.retrace.getStatus) {
+      var st = state.retrace.getStatus();
+      $("rtActiveTitle").textContent = "Active: " + (st.query || "Recall Trace");
+    }
+  }
+
+  function exitRetraceSession() {
+    if (state.retrace) state.retrace.clear();
+    state.activeTraceId = null;
+    if ($("retraceBar")) $("retraceBar").classList.add("hidden");
+    if ($("rtActiveBanner")) $("rtActiveBanner").classList.add("hidden");
+    setRetraceDrawerView("list");
+    clearSearchFocusUI();
+    renderRetraceList();
+  }
+
+  function selectRetraceCall(trace, autoplay) {
+    if (!trace || !state.retrace) return;
+    state.activeTraceId = trace.recall_id;
+    // Focus brain without firing thick blinding beam bursts across the viewport
+    state.brain.beginSearchFocus(trace.query || "");
+    if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+    setFiringStatus("Retracing: " + (trace.query || "").slice(0, 48), "active");
+
+    state.retrace.loadTrace(trace, { autoplay: !!autoplay });
+    if ($("retraceBar")) $("retraceBar").classList.remove("hidden");
+    if ($("rtDetailQuery")) $("rtDetailQuery").textContent = trace.query || "(query)";
+    if ($("rtDetailMeta")) {
+      var interns = (trace.intern_hits || []).map(function (h) { return brainPartLabel(h.intern) + "(" + (h.node_ids || []).length + ")"; }).join(" · ");
+      $("rtDetailMeta").textContent = [trace.intent, trace.source, Number(trace.total_ms || 0).toFixed(1) + " milliseconds", interns].filter(Boolean).join(" · ");
+    }
+    setRetraceDrawerView("detail");
+    renderRetraceList();
+    renderInternLegend();
+    renderRetraceMemories();
+    syncRetraceControls();
+  }
+
+  function syncRetraceControls() {
+    if (!state.retrace) return;
+    var st = state.retrace.getStatus();
+    if ($("rtBarPlay")) $("rtBarPlay").textContent = st.playing ? "⏸ Pause" : "▶ Play";
+    if ($("rtBarLead")) {
+      var paceTxt = st.playing ? (" · " + Number(st.paceMul || 1).toFixed(1) + "× pace") : "";
+      $("rtBarLead").textContent = "★ " + st.stopCount + (st.stopCount === 1 ? " stop" : " stops") + paceTxt;
+    }
+    if ($("rtScrub")) $("rtScrub").value = Math.round((st.progress || 0) * 1000);
+    if ($("rtBarCam")) $("rtBarCam").textContent = st.cameraMode === "orbit" ? "Free Orbit" : "Ride Along";
+    if ($("rtBarLines")) {
+      $("rtBarLines").textContent = st.showInternLines ? "Lines: On" : "Lines: Off";
+      $("rtBarLines").classList.toggle("btn-toggle-on", !!st.showInternLines);
+    }
+    if ($("rtBarLoop")) {
+      $("rtBarLoop").textContent = st.loop ? "Loop: On" : "Loop: Off";
+      $("rtBarLoop").classList.toggle("btn-toggle-on", !!st.loop);
+    }
+    if ($("rtBarMute")) $("rtBarMute").textContent = st.muted ? "🔇 Muted" : "🔊 Audio";
+    if ($("rtSpeedSlider")) $("rtSpeedSlider").value = st.speed;
+    if ($("rtSpeedVal")) $("rtSpeedVal").textContent = Number(st.speed).toFixed(2) + "×";
+    if ($("rtNowLabel")) {
+      if (st.activeStop && st.activeStop.item) {
+        var title = st.activeStop.item.sensitivity === "secret" ? "[secret]" : (st.activeStop.item.title || "");
+        $("rtNowLabel").textContent = "#" + (st.stopIndex + 1) + "/" + st.stopCount + " · " + title;
+      } else if (st.hasTrace) {
+        $("rtNowLabel").textContent = (st.playing ? "Riding: " : "Ready: ") + (st.query || "").slice(0, 28);
+      } else {
+        $("rtNowLabel").textContent = "No trace loaded";
+      }
+    }
+    syncNavbarZoom();
+  }
+
+  function syncNavbarZoom() {
+    var sl = $("navZoomSlider");
+    var val = $("navZoomVal");
+    if (!sl || !val) return;
+    if (state.retrace && state.retrace.isDrivingDesktopCamera && state.retrace.isDrivingDesktopCamera()) {
+      var bo = state.retrace.getRideBackoff ? state.retrace.getRideBackoff() : 1.4;
+      var pct = Math.round(((bo - 0.45) / (4.5 - 0.45)) * 100);
+      sl.value = Math.max(0, Math.min(100, pct));
+      val.textContent = Number(bo).toFixed(1) + "×";
+    } else if (state.brain && state.brain.getZoomNorm) {
+      var zn = state.brain.getZoomNorm();
+      sl.value = Math.round(zn * 100);
+      val.textContent = (0.3 + zn * 2.7).toFixed(1) + "×";
+    }
+  }
+
+  function loadTraces() {
+    var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+    return FG.api.loadTraces(base, 50).then(function (res) {
+      var list = (res && Array.isArray(res.traces)) ? res.traces : [];
+      if (list.length) {
+        state.traces = list.slice(0, 50);
+      }
+      renderRetraceList();
+      return state.traces;
+    });
   }
 
   function runDemoTrace(query) {
@@ -202,15 +602,16 @@
     }).map(function (n) { return n.item.id; });
     if (!matched.length) matched = allNodes.slice(0, 4).map(function (n) { return n.item.id; });
 
-    handleTelemetryEvent({ type: "recall_start", query: query, intent: "demo_trace", source: "demo" });
+    var ridDemo = "demo-" + Date.now();
+    handleTelemetryEvent({ type: "recall_start", recall_id: ridDemo, query: query, intent: "demo_trace", source: "demo" });
     var edges = (state.data.edges || []).map(function (e) { return [e.src, e.dst]; });
-    handleTelemetryEvent({ type: "intern_hit", intern: "permanent", color: "#60a5fa", node_ids: matched.slice(0, 2) });
-    handleTelemetryEvent({ type: "intern_hit", intern: "archivist", color: "#fb923c", node_ids: matched.slice(0, 3) });
-    handleTelemetryEvent({ type: "intern_hit", intern: "associator", color: "#a855f7", node_ids: matched.slice(1, 4) });
-    handleTelemetryEvent({ type: "intern_hit", intern: "connector", color: "#34d399", node_ids: matched.slice(0, 2) });
-    if (edges.length) handleTelemetryEvent({ type: "spreading_edge", edges: edges.slice(0, 6) });
-    handleTelemetryEvent({ type: "rerank_done", selected_ids: matched.slice(0, 3), scores: {} });
-    handleTelemetryEvent({ type: "brief_ready", total_ms: 1.4, item_count: matched.length });
+    handleTelemetryEvent({ type: "intern_hit", recall_id: ridDemo, intern: "permanent", color: "#60a5fa", node_ids: matched.slice(0, 2) });
+    handleTelemetryEvent({ type: "intern_hit", recall_id: ridDemo, intern: "archivist", color: "#fb923c", node_ids: matched.slice(0, 3) });
+    handleTelemetryEvent({ type: "intern_hit", recall_id: ridDemo, intern: "associator", color: "#a855f7", node_ids: matched.slice(1, 4) });
+    handleTelemetryEvent({ type: "intern_hit", recall_id: ridDemo, intern: "connector", color: "#34d399", node_ids: matched.slice(0, 2) });
+    if (edges.length) handleTelemetryEvent({ type: "spreading_edge", recall_id: ridDemo, edges: edges.slice(0, 6) });
+    handleTelemetryEvent({ type: "rerank_done", recall_id: ridDemo, selected_ids: matched.slice(0, 3), scores: {} });
+    handleTelemetryEvent({ type: "brief_ready", recall_id: ridDemo, total_ms: 1.4, item_count: matched.length });
   }
 
   function handleTelemetryEvent(ev) {
@@ -220,21 +621,33 @@
       if (ev.intent !== "sleep_consolidation") {
         state.brain.beginSearchFocus(ev.query);
         if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+        if (ev.recall_id) {
+          state.liveTraceBuf[ev.recall_id] = {
+            recall_id: ev.recall_id,
+            query: ev.query || "",
+            intent: ev.intent || "recall",
+            source: ev.source || "engine",
+            created_at: Math.floor(Date.now() / 1000),
+            total_ms: 0,
+            item_count: 0,
+            intern_hits: [],
+            spreading_edges: [],
+            convergence_ids: [],
+            selected_ids: [],
+            scores: {},
+          };
+        }
       }
-      $("firingStatus").textContent = "Tracing: " + ev.intent;
-      $("recallBar").classList.remove("hidden");
-      $("rbLabel").textContent = "Recall: " + (ev.query || "").slice(0, 28);
-      state.recalls.unshift({ query: ev.query, ts: new Date().toLocaleTimeString() });
-      state.recalls = state.recalls.slice(0, 10);
-      var sel = $("rbHistory");
-      sel.innerHTML = '<option value="">Recent Recalls…</option>';
-      state.recalls.forEach(function (r) {
-        var o = document.createElement("option");
-        o.value = r.query;
-        o.textContent = r.ts + " · " + r.query.slice(0, 32);
-        sel.appendChild(o);
-      });
+      setFiringStatus("Tracing: " + ev.intent, "active");
     } else if (ev.type === "intern_hit") {
+      if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
+        state.liveTraceBuf[ev.recall_id].intern_hits.push({
+          intern: ev.intern,
+          color: ev.color,
+          node_ids: ev.node_ids || [],
+          t_offset_ms: ev.t_offset_ms || 0,
+        });
+      }
       setTimeout(function () {
         if (ev.intern === "sleep") {
           state.brain.fireNodes(ev.node_ids, ev.color);
@@ -243,24 +656,44 @@
         }
       }, Math.round(140 * delayMult));
     } else if (ev.type === "spreading_edge") {
+      if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
+        state.liveTraceBuf[ev.recall_id].spreading_edges = ev.edges || [];
+      }
       setTimeout(function () {
         state.brain.fireEdges(ev.edges, "#34d399");
       }, Math.round(520 * delayMult));
     } else if (ev.type === "convergence") {
+      if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
+        state.liveTraceBuf[ev.recall_id].convergence_ids = ev.node_ids || [];
+      }
       setTimeout(function () {
         state.brain.fireNodes(ev.node_ids, "#facc15");
       }, Math.round(850 * delayMult));
     } else if (ev.type === "rerank_done") {
+      if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
+        state.liveTraceBuf[ev.recall_id].selected_ids = ev.selected_ids || [];
+        state.liveTraceBuf[ev.recall_id].scores = ev.scores || {};
+      }
       setTimeout(function () {
         state.brain.reportToResearcher(ev.selected_ids, "#ffffff", ev.scores);
       }, Math.round(1180 * delayMult));
     } else if (ev.type === "brief_ready") {
+      if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
+        var buf = state.liveTraceBuf[ev.recall_id];
+        buf.total_ms = ev.total_ms || 0;
+        buf.item_count = ev.item_count || buf.selected_ids.length;
+        upsertTraceRecord(buf);
+        state.activeTraceId = buf.recall_id;
+        delete state.liveTraceBuf[ev.recall_id];
+        renderRetraceList();
+        if (state.data && state.data.baseUrl) loadTraces();
+      }
       setTimeout(function () {
         var ms = Number(ev.total_ms || 0).toFixed(1);
         if (state.brain.isSearchFrozen && state.brain.isSearchFrozen()) {
-          $("firingStatus").textContent = "Frozen · " + (ev.item_count || 0) + " lit (" + ms + " ms)";
+          setFiringStatus("Frozen · " + (ev.item_count || 0) + " lit (" + ms + " ms)", "frozen");
         } else {
-          $("firingStatus").textContent = "Ready (" + ms + " ms)";
+          setFiringStatus("Ready (" + ms + " ms)", "idle");
         }
       }, Math.round(1500 * delayMult));
     } else if (ev.type === "attention_poke") {
@@ -273,28 +706,35 @@
           state.brain.fireNodes(pfcIds, "#facc15");
         }
       }
-      if ($("firingStatus")) {
-        $("firingStatus").textContent = "Attention Poke: " + (ev.title || "").slice(0, 42);
-      }
+      setFiringStatus("Attention Poke: " + (ev.title || "").slice(0, 48), "frozen");
     } else if (ev.type === "curiosity_spark") {
-      if (state.data && Array.isArray(state.data.items) && state.brain.fireNodes) {
+      if (state.data && Array.isArray(state.data.items) && state.brain) {
         var neoIds = state.data.items
           .filter(function (it) { return it.brain_region === "neocortex" || it.id === ev.source_item_id; })
           .slice(0, 8)
           .map(function (it) { return it.id; });
-        if (neoIds.length) state.brain.fireNodes(neoIds, "#38bdf8");
+        if (state.brain.fireCuriosityWave) {
+          state.brain.fireCuriosityWave(ev.source_item_id, neoIds, null);
+        } else if (neoIds.length && state.brain.fireNodes) {
+          state.brain.fireNodes(neoIds, "#38bdf8");
+        }
       }
-      if ($("firingStatus")) {
-        $("firingStatus").textContent = "Curiosity Spark: " + (ev.title || "").slice(0, 40);
-      }
+      setFiringStatus("Curiosity Spark: " + (ev.title || "").slice(0, 48), "curiosity");
     } else if (ev.type === "discovery_ready") {
-      if ($("firingStatus")) {
-        $("firingStatus").textContent = "Discovery: " + (ev.title || "").slice(0, 42);
+      setFiringStatus("Discovery Ready: " + (ev.title || "").slice(0, 48), "curiosity");
+      loadBrain(state.filters.priv).then(function () {
+        if (state.brain && ev.item_id != null) {
+          if (state.brain.fireCuriosityWave) state.brain.fireCuriosityWave(null, [], ev.item_id);
+          if (state.brain.lockInNode) state.brain.lockInNode(ev.item_id, true);
+        }
+      });
+      if (state.data && state.data.baseUrl) loadTraces();
+      if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && (state.opsTab === "discoveries" || state.opsTab === "pokes")) {
+        if (state.refreshOpsDrawer) state.refreshOpsDrawer();
       }
-      loadBrain(state.filters.priv);
     } else if (ev.type === "self_taste_updated") {
       if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "self") {
-        renderOpsDrawer();
+        if (state.refreshOpsDrawer) state.refreshOpsDrawer();
       }
     } else if (ev.type === "consolidation_migrate" || ev.type === "memory_created" || ev.type === "memory_quarantined") {
       loadBrain(state.filters.priv);
@@ -326,17 +766,32 @@
     if ($("setShowTeam")) $("setShowTeam").checked = state.settings.showTeam !== false;
     $("setShowEdges").checked = state.settings.showEdges !== false;
     $("setShowCortex").checked = state.settings.showCortex !== false;
+    if ($("setDefRideSpeed")) {
+      $("setDefRideSpeed").value = state.settings.defRideSpeed != null ? state.settings.defRideSpeed : 0.5;
+      if ($("valDefRideSpeed")) $("valDefRideSpeed").textContent = Number($("setDefRideSpeed").value).toFixed(2);
+    }
+    if ($("setDefRideCam")) $("setDefRideCam").value = state.settings.defRideCam || "ride";
+    if ($("setDefRideLines")) $("setDefRideLines").checked = state.settings.defRideLines !== false;
+    if ($("setDefRideLoop")) $("setDefRideLoop").checked = !!state.settings.defRideLoop;
+    if ($("setDefDemoRedact")) {
+      $("setDefDemoRedact").checked = !!state.settings.defDemoRedact;
+      FG.demoMode = !!state.settings.defDemoRedact;
+      if ($("chkDemoMode")) $("chkDemoMode").checked = FG.demoMode;
+    }
 
-    if (!baseUrl) { $("storeSetStatus").textContent = "Demo mode"; return; }
+    if (!baseUrl) { $("storeSetStatus").textContent = "Demo mode (local viewer settings active)"; return; }
     FG.api.loadSettings(baseUrl).then(function (s) {
       if (!s) return;
-      $("storeSetStatus").textContent = "Connected to Locira Brain";
+      $("storeSetStatus").textContent = "Connected · Changes automatically save as your new default";
       function setR(id, valId, key) {
-        if (s[key] != null) {
+        if (s[key] != null && $(id)) {
           $(id).value = s[key];
-          if (valId) $(valId).textContent = Number(s[key]).toFixed(2);
+          if (valId && $(valId)) $(valId).textContent = Number(s[key]).toFixed(2);
         }
       }
+      function setV(id, key) { if (s[key] != null && $(id)) $(id).value = s[key]; }
+      function setChk(id, key) { if (s[key] != null && $(id)) $(id).checked = !!s[key]; }
+
       setR("setIntPerm", "valIntPerm", "interns.permanent");
       setR("setIntVis", "valIntVis", "interns.visual");
       setR("setIntArch", "valIntArch", "interns.archivist");
@@ -345,14 +800,48 @@
       setR("setIntHist", "valIntHist", "interns.historian");
       setR("setIntAud", "valIntAud", "interns.auditor");
       setR("setAlphaConv", "valAlphaConv", "recall.alpha_conv");
+      setR("setBetaSpread", "valBetaSpread", "recall.beta_spread");
+      setR("setMmrLambda", "valMmrLambda", "recall.mmr_lambda");
+      setR("setMinRerank", "valMinRerank", "recall.min_rerank_score");
       setR("setNearDup", "valNearDup", "media.near_dup");
       setR("setLinkThresh", "valLinkThresh", "media.link_threshold");
-      if (s["mastery.min_successes"] != null) $("setMinSucc").value = s["mastery.min_successes"];
-      if (s["mastery.min_distinct_sessions"] != null) $("setMinSess").value = s["mastery.min_distinct_sessions"];
-      if (s["mastery.min_trust"] != null) $("setMinTrust").value = s["mastery.min_trust"];
-      if (s["mastery.quarantine_threshold"] != null) $("setQuarThresh").value = s["mastery.quarantine_threshold"];
-      if (s["recall.default_token_budget"] != null) $("setTokenBudget").value = s["recall.default_token_budget"];
-      if ($("setCuriosityEnabled") && s["curiosity.enabled"] != null) $("setCuriosityEnabled").checked = !!s["curiosity.enabled"];
+      setR("setMediaSalience", "valMediaSalience", "media.salience_threshold");
+      setR("setFacesThreshold", "valFacesThresh", "faces.threshold");
+      setR("setSleepTemp", "valSleepTemp", "sleep.temperature");
+      setR("setCuriosityScoreCap", "valCuriosityScoreCap", "curiosity.score_cap");
+      setR("setCuriosityMinSalience", "valCuriosityMinSal", "curiosity.min_salience");
+      setR("setCuriosityInitTrust", "valCuriosityInitTrust", "curiosity.initial_research_trust");
+      setR("setAttThresh", "valAttThresh", "attention.threshold");
+      setR("setAmbSalience", "valAmbSalience", "ambient.min_salience");
+      setR("setMaxFailRatio", "valMaxFailRatio", "mastery.max_failure_ratio");
+      setR("setRsiMaxDrop", "valRsiMaxDrop", "rsi.max_heldout_drop");
+      setR("setValueMinScore", "valValueMinScore", "value.min_score");
+
+      setV("setRecallDepth", "recall.default_depth");
+      setV("setRerankTopN", "recall.rerank_top_n");
+      setV("setTokenBudget", "recall.default_token_budget");
+      setV("setMaxPlaybooks", "recall.max_playbooks_packed");
+      setV("setMediaSameEvent", "media.same_event_s");
+      setChk("setMediaVad", "media.vad_enabled");
+      setChk("setFacesAutoLink", "faces.auto_link");
+
+      setV("setMinSucc", "mastery.min_successes");
+      setV("setMinSess", "mastery.min_distinct_sessions");
+      setV("setMinTrust", "mastery.min_trust");
+      setV("setQuarThresh", "mastery.quarantine_threshold");
+      setV("setSleepTimeout", "sleep.timeout_secs");
+      setV("setSleepWinStart", "sleep.window_start");
+      setV("setSleepWinEnd", "sleep.window_end");
+      setV("setCuriosityMaxDay", "curiosity.max_pokes_per_day");
+      setV("setCuriosityMaxHop", "curiosity.max_hop_depth");
+      setV("setCuriosityMaxStubEdges", "curiosity.max_edges_for_stub");
+      setV("setCuriosityAutonomy", "curiosity.autonomy");
+      setV("setCuriosityTemperament", "curiosity.base_temperament");
+      setChk("setCuriosityEnabled", "curiosity.enabled");
+      setChk("setCuriosityIdleOnly", "curiosity.idle_only");
+      setChk("setCuriosityDreamInSleep", "curiosity.dream_in_sleep");
+      setChk("setSelfModelEnabled", "curiosity.self_model_enabled");
+
       if ($("setCuriosityProactivity") && s["curiosity.proactivity"] != null) {
         var pv = Number(s["curiosity.proactivity"]);
         $("setCuriosityProactivity").value = pv;
@@ -361,9 +850,57 @@
           $("valCuriosityBand").textContent = pv <= 0 ? "silent" : (pv <= 0.35 ? "digest" : (pv <= 0.70 ? "selective" : "eager"));
         }
       }
-      if ($("setCuriosityMaxDay") && s["curiosity.max_pokes_per_day"] != null) $("setCuriosityMaxDay").value = s["curiosity.max_pokes_per_day"];
-      if ($("setCuriosityTemperament") && s["curiosity.base_temperament"] != null) $("setCuriosityTemperament").value = s["curiosity.base_temperament"];
-      if ($("setSelfModelEnabled") && s["curiosity.self_model_enabled"] != null) $("setSelfModelEnabled").checked = !!s["curiosity.self_model_enabled"];
+
+      setChk("setAttEnabled", "attention.enabled");
+      setV("setAttExecutor", "attention.executor");
+      state.savedHermesProfile = s["attention.hermes_profile"] || "";
+      populateHermesProfileSelect(state.savedHermesProfile);
+      setChk("setAttHermesDesktop", "attention.hermes_desktop");
+      setV("setAttHermesSessionMode", "attention.hermes_session_mode");
+      setV("setAttBin", "attention.executor_bin");
+      setV("setAttModel", "attention.executor_model");
+      setV("setAttArgs", "attention.executor_args");
+      setV("setAttAutonomy", "attention.default_autonomy");
+      setChk("setAttDesktopNotify", "attention.desktop_notify");
+      setV("setAttNotifyCmd", "attention.notify_cmd");
+      setV("setAttWebhook", "attention.webhook_url");
+      setV("setAttCmd", "attention.executor_cmd");
+      setV("setAttQuietStart", "attention.quiet_start");
+      setV("setAttQuietEnd", "attention.quiet_end");
+      setChk("setAttIgnoreQuiet", "attention.ignore_quiet_hours");
+      setV("setAttTickSecs", "attention.tick_secs");
+      setV("setAttCadence", "attention.cadence_hours");
+      setV("setAttMaxAttempts", "attention.max_attempts");
+      setV("setAttTimeoutSecs", "attention.dispatch_timeout_secs");
+      setV("setAttMaxPerTick", "attention.max_per_tick");
+      setV("setAttMaxConcurrent", "attention.max_concurrent");
+      setV("setAttIdleMaxConcurrent", "attention.idle_max_concurrent");
+      setV("setProjStallDays", "projects.stall_days");
+
+      setChk("setAmbEnabled", "ambient.enabled");
+      setV("setAmbPoll", "ambient.poll_secs");
+      setChk("setAmbExtractLessons", "ambient.auto_extract_lessons");
+      setChk("setAmbExtractPokes", "ambient.auto_extract_pokes");
+      setChk("setAmbExtractSim", "ambient.auto_extract_sim");
+
+      setChk("setRsiEnabled", "rsi.enabled");
+      setChk("setRsiAutoSleep", "rsi.auto_tune_recall_in_sleep");
+      setChk("setRsiAutoApply", "rsi.auto_apply_cpu_weights");
+      setV("setRsiLatency", "rsi.latency_budget_ms");
+      setChk("setRsiPromptEvo", "rsi.allow_prompt_evolution");
+      setChk("setRsiVerifierSynth", "rsi.allow_verifier_synthesis");
+
+      var iprov = s["inference.provider"] || "cpu_builtin";
+      if (iprov === "switchyard") iprov = "switchgear";
+      if ($("setInferProvider")) $("setInferProvider").value = iprov;
+      setV("setInferEmbedModel", "inference.embed_model");
+      setV("setInferRerankModel", "inference.rerank_model");
+      setV("setInferApiBase", "inference.api_base");
+      setV("setInferTimeout", "inference.timeout_secs");
+
+      setV("setRetGrace", "retention.ephemeral_grace_hours");
+      setV("setRetYears", "retention.inactive_years");
+      setV("setRetRawDays", "retention.raw_days");
 
       var prov = s["sleep.provider"] || "cpu_default";
       if (prov === "switchyard") prov = "switchgear";
@@ -392,16 +929,20 @@
   function loadBrain(includePrivate) {
     return FG.api.load({ includePrivate: !!includePrivate, asOf: state.filters.asOf }).then(function (data) {
       state.data = data;
-      var suffix = state.filters.asOf ? (" · As Of " + new Date(state.filters.asOf * 1000).toISOString().slice(0, 10)) : "";
-      $("sourceBadge").textContent = data.source + " · " + data.items.length + " neurons" + suffix;
+      var suffix = state.filters.asOf ? (" · " + new Date(state.filters.asOf * 1000).toISOString().slice(0, 10)) : "";
+      var srcLbl = data.source === "live" ? "Live" : "Demo";
+      $("sourceBadge").textContent = srcLbl + " · " + data.items.length + suffix;
+      if ($("brandStatusPill")) {
+        $("brandStatusPill").setAttribute("data-tip", "Locira Brain Status|" + data.source + " · " + data.items.length + " loaded memory neurons.");
+      }
       state.brain.setData(data);
-      renderRegionChips();
       applyFilters();
       updateStats();
       syncSettingsUI(data.baseUrl);
       if (data.baseUrl && !state.ws) {
         state.ws = FG.synapse.connectStream(data.baseUrl, handleTelemetryEvent);
       }
+      loadTraces();
     });
   }
 
@@ -409,66 +950,172 @@
     var box = $("uiTooltip");
     if (!box) return;
     var curEl = null;
+    var showTimer = null;
+    var EFFECT_PREFIXES = [
+      { key: "up:",      label: "↑ Higher",   cls: "tip-up" },
+      { key: "down:",    label: "↓ Lower",    cls: "tip-down" },
+      { key: "on:",      label: "✓ On",       cls: "tip-on" },
+      { key: "off:",     label: "○ Off",      cls: "tip-off" },
+      { key: "options:", label: "◆ Options",  cls: "tip-opt" },
+      { key: "key:",     label: "⌨ Shortcut", cls: "tip-key" },
+      { key: "tip:",     label: "★ Note",     cls: "tip-note" },
+    ];
 
-    function placeTip(x, y) {
-      var pad = 12;
-      var w = box.offsetWidth || 260;
-      var h = box.offsetHeight || 72;
-      var lx = Math.min(window.innerWidth - w - pad, x + 14);
-      var ly = y + 16;
-      if (ly + h > window.innerHeight - pad) ly = Math.max(pad, y - h - 12);
-      box.style.left = Math.max(pad, lx) + "px";
-      box.style.top = Math.max(pad, ly) + "px";
+    function matchEffect(seg) {
+      var trimmed = String(seg || "").trim();
+      var lower = trimmed.toLowerCase();
+      for (var i = 0; i < EFFECT_PREFIXES.length; i++) {
+        var ep = EFFECT_PREFIXES[i];
+        if (lower.indexOf(ep.key) === 0) {
+          return {
+            label: ep.label,
+            cls: ep.cls,
+            text: trimmed.slice(ep.key.length).trim(),
+          };
+        }
+      }
+      return null;
     }
 
-    function showTip(el, x, y) {
-      var raw = el.getAttribute("data-tip") || "";
-      if (!raw) return;
-      var parts = raw.split("|");
+    function placeTip(x, y, el) {
+      var pad = 12;
+      var w = box.offsetWidth || 280;
+      var h = box.offsetHeight || 84;
+      var rightPanel = el && el.closest ? el.closest("#settingsMenu, #opsDrawer, #memPopup") : null;
+      var lx;
+      if (rightPanel) {
+        var rect = rightPanel.getBoundingClientRect();
+        var leftSlot = Math.min(x - w - 18, rect.left - w - 12);
+        lx = leftSlot >= pad ? leftSlot : (x + 14);
+      } else {
+        lx = x + 16;
+        if (lx + w > window.innerWidth - pad) lx = x - w - 16;
+      }
+      var ly = y + 16;
+      if (ly + h > window.innerHeight - pad) ly = Math.max(pad, y - h - 14);
+      box.style.left = Math.max(pad, Math.min(window.innerWidth - w - pad, lx)) + "px";
+      box.style.top = Math.max(pad, Math.min(window.innerHeight - h - pad, ly)) + "px";
+    }
+
+    function renderTipContent(raw) {
+      var parts = String(raw || "").split("|").map(function (p) { return p.trim(); }).filter(Boolean);
       box.innerHTML = "";
-      if (parts.length > 1) {
+      if (!parts.length) return false;
+
+      var title = null;
+      var bodyParts = [];
+      var effects = [];
+
+      if (parts.length === 1) {
+        var e0 = matchEffect(parts[0]);
+        if (e0) effects.push(e0);
+        else bodyParts.push(parts[0]);
+      } else {
+        title = parts[0];
+        for (var i = 1; i < parts.length; i++) {
+          var eff = matchEffect(parts[i]);
+          if (eff) effects.push(eff);
+          else bodyParts.push(parts[i]);
+        }
+      }
+
+      if (title) {
         var tDiv = document.createElement("div");
         tDiv.className = "tip-title";
-        tDiv.textContent = parts[0];
+        tDiv.textContent = title;
+        box.appendChild(tDiv);
+      }
+      if (bodyParts.length) {
         var bDiv = document.createElement("div");
         bDiv.className = "tip-body";
-        bDiv.textContent = parts.slice(1).join("|");
-        box.appendChild(tDiv);
+        bDiv.textContent = bodyParts.join(" · ");
         box.appendChild(bDiv);
-      } else {
-        var sDiv = document.createElement("div");
-        sDiv.className = "tip-body";
-        sDiv.textContent = raw;
-        box.appendChild(sDiv);
       }
+      if (effects.length) {
+        var effBox = document.createElement("div");
+        effBox.className = "tip-effects";
+        effects.forEach(function (ef) {
+          var row = document.createElement("div");
+          row.className = "tip-row";
+          var pill = document.createElement("span");
+          pill.className = "tip-pill " + ef.cls;
+          pill.textContent = ef.label;
+          var txt = document.createElement("span");
+          txt.textContent = ef.text;
+          row.appendChild(pill);
+          row.appendChild(txt);
+          effBox.appendChild(row);
+        });
+        box.appendChild(effBox);
+      }
+      return true;
+    }
+
+    function showTipNow(el, x, y) {
+      var raw = el.getAttribute("data-tip") || "";
+      if (!renderTipContent(raw)) return;
       box.classList.remove("hidden");
-      placeTip(x, y);
+      placeTip(x, y, el);
+    }
+
+    function hideTip() {
+      if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+      curEl = null;
+      box.classList.add("hidden");
     }
 
     document.addEventListener("pointerover", function (e) {
       var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
-      if (el) {
-        curEl = el;
-        var hoverBox = $("hoverTip");
-        if (hoverBox) hoverBox.classList.add("hidden");
-        showTip(el, e.clientX, e.clientY);
-      } else if (curEl) {
-        curEl = null;
-        box.classList.add("hidden");
+      if (!el) {
+        if (curEl) hideTip();
+        return;
+      }
+      var hoverBox = $("hoverTip");
+      if (hoverBox) hoverBox.classList.add("hidden");
+      var wasVisible = !box.classList.contains("hidden");
+      if (curEl === el && wasVisible) return;
+      curEl = el;
+      if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+      var cx = e.clientX, cy = e.clientY;
+      if (wasVisible) {
+        showTipNow(el, cx, cy);
+      } else {
+        showTimer = setTimeout(function () {
+          showTimer = null;
+          if (curEl === el) showTipNow(el, cx, cy);
+        }, 110);
       }
     });
     document.addEventListener("pointermove", function (e) {
-      if (curEl) placeTip(e.clientX, e.clientY);
+      if (curEl && !box.classList.contains("hidden")) {
+        placeTip(e.clientX, e.clientY, curEl);
+      } else if (curEl && showTimer) {
+        // Update pending cursor coordinates on move before reveal
+        var el = curEl;
+        var cx = e.clientX, cy = e.clientY;
+        clearTimeout(showTimer);
+        showTimer = setTimeout(function () {
+          showTimer = null;
+          if (curEl === el) showTipNow(el, cx, cy);
+        }, 110);
+      }
     });
     document.addEventListener("pointerout", function (e) {
       if (curEl && (!e.relatedTarget || !curEl.contains(e.relatedTarget))) {
         var next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest("[data-tip]") : null;
-        if (!next) { curEl = null; box.classList.add("hidden"); }
+        if (!next) hideTip();
       }
     });
-    document.addEventListener("pointerdown", function () {
-      box.classList.add("hidden");
+    document.addEventListener("focusin", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+      if (!el) return;
+      var r = el.getBoundingClientRect();
+      curEl = el;
+      showTipNow(el, r.left + r.width * 0.5, r.bottom + 4);
     });
+    document.addEventListener("focusout", function () { hideTip(); });
+    document.addEventListener("scroll", function () { if (!box.classList.contains("hidden")) hideTip(); }, true);
+    document.addEventListener("pointerdown", function () { hideTip(); });
   }
 
   function showCanvasTip(title, subtitle, x, y) {
@@ -510,22 +1157,178 @@
         showCanvasTip(spec.role + " (" + spec.sub + ")", spec.desc, x, y);
       },
       onSelect: function (node) { renderPopup(node); },
+      onZoomChange: function () { syncNavbarZoom(); },
     });
     state.brain = brain;
     brain.setSettings(state.settings);
+    syncNavbarZoom();
+
+    if (FG.retrace && brain.setRetraceController) {
+      state.retrace = FG.retrace.create(brain, {
+        getBaseUrl: function () { return state.data ? state.data.baseUrl : ""; },
+        onStateChange: function () {
+          syncRetraceControls();
+          renderInternLegend();
+          if ($("retraceDrawer") && !$("retraceDrawer").classList.contains("hidden")) {
+            renderRetraceMemories();
+          }
+        },
+        onStopReached: function () {
+          renderRetraceMemories();
+          syncRetraceControls();
+        },
+        onStepTrace: function (dir) {
+          if (!state.traces.length) return;
+          var idx = state.traces.findIndex(function (t) { return t.recall_id === state.activeTraceId; });
+          var nextIdx = idx < 0 ? 0 : (idx + dir + state.traces.length) % state.traces.length;
+          selectRetraceCall(state.traces[nextIdx], true);
+        },
+        onLoadLatest: function (autoplay) {
+          if (state.traces.length) {
+            selectRetraceCall(state.traces[0], autoplay);
+          } else {
+            loadTraces().then(function (list) {
+              if (list && list.length) selectRetraceCall(list[0], autoplay);
+            });
+          }
+        },
+      });
+      brain.setRetraceController(state.retrace);
+      if (state.settings.defRideSpeed != null) state.retrace.setSpeed(Number(state.settings.defRideSpeed));
+      if (state.settings.defRideCam) state.retrace.setCameraMode(state.settings.defRideCam);
+      if (state.settings.defRideLoop != null) state.retrace.setLoop(!!state.settings.defRideLoop);
+      if (state.settings.defRideLines === false && state.retrace.getStatus().showInternLines) {
+        state.retrace.toggleInternLines();
+      }
+      if (state.settings.defDemoRedact) {
+        FG.demoMode = true;
+        if ($("chkDemoMode")) $("chkDemoMode").checked = true;
+      }
+    }
 
     window.addEventListener("resize", function () { brain.resize(); });
-    $("btnHome").onclick = function () { clearSearchFocusUI(); brain.resetView(); renderPopup(null); };
-    $("btnResetView").onclick = function () { brain.resetView(); renderPopup(null); };
-    if ($("btnClearFocus")) $("btnClearFocus").onclick = clearSearchFocusUI;
+    $("btnHome").onclick = function () {
+      exitRetraceSession();
+      brain.resetView();
+      renderPopup(null);
+    };
+    $("btnResetView").onclick = function () {
+      if (state.retrace) state.retrace.stop();
+      brain.resetView();
+      renderPopup(null);
+    };
+    if ($("btnClearFocus")) $("btnClearFocus").onclick = function () {
+      exitRetraceSession();
+    };
     window.addEventListener("keydown", function (e) {
+      var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+      var typing = tag === "input" || tag === "textarea" || tag === "select";
       if (e.key === "Escape") {
         $("searchResults").classList.add("hidden");
-        clearSearchFocusUI();
+        if ($("brainsModal")) $("brainsModal").classList.add("hidden");
+        if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
+        if ($("helpModal")) $("helpModal").classList.add("hidden");
+        if (state.retrace && state.retrace.hasTrace && state.retrace.hasTrace()) {
+          exitRetraceSession();
+        } else {
+          clearSearchFocusUI();
+        }
+      } else if (!typing && state.retrace && state.retrace.hasTrace()) {
+        if (e.key === " ") {
+          e.preventDefault();
+          state.retrace.togglePlay();
+        } else if (e.key === "[") {
+          state.retrace.setSpeed(Math.max(0.1, state.retrace.getSpeed() * 0.7));
+        } else if (e.key === "]") {
+          state.retrace.setSpeed(Math.min(2.5, state.retrace.getSpeed() * 1.4));
+        } else if (e.key === "ArrowLeft") {
+          var stL = state.retrace.getStatus();
+          state.retrace.jumpToStop(Math.max(0, stL.stopIndex - 1));
+        } else if (e.key === "ArrowRight") {
+          var stR = state.retrace.getStatus();
+          state.retrace.jumpToStop(Math.min(Math.max(0, stR.stopCount - 1), stR.stopIndex + 1));
+        } else if (e.key === "r" || e.key === "R") {
+          if (state.retrace.recenterViewOffset) state.retrace.recenterViewOffset();
+        }
       }
     });
     $("popClose").onclick = function () { renderPopup(null); };
-    $("btnGear").onclick = function () { $("settingsMenu").classList.toggle("hidden"); };
+    function setSettingsTab(tab) {
+      state.settingsTab = tab || "viewer";
+      [
+        ["tabSetViewer", "paneSetViewer", "viewer"],
+        ["tabSetRecall", "paneSetRecall", "recall"],
+        ["tabSetSleep", "paneSetSleep", "sleep"],
+        ["tabSetCuriosity", "paneSetCuriosity", "curiosity"],
+        ["tabSetHarnesses", "paneSetHarnesses", "harnesses"],
+        ["tabSetAlerts", "paneSetAlerts", "alerts"],
+        ["tabSetSystem", "paneSetSystem", "system"],
+      ].forEach(function (t) {
+        if ($(t[0])) $(t[0]).classList.toggle("btn-accent", t[2] === state.settingsTab);
+        if ($(t[1])) $(t[1]).classList.toggle("hidden", t[2] !== state.settingsTab);
+      });
+      if (state.settingsTab === "harnesses" && renderHarnessesPanel) renderHarnessesPanel();
+    }
+    [
+      ["tabSetViewer", "viewer"],
+      ["tabSetRecall", "recall"],
+      ["tabSetSleep", "sleep"],
+      ["tabSetCuriosity", "curiosity"],
+      ["tabSetHarnesses", "harnesses"],
+      ["tabSetAlerts", "alerts"],
+      ["tabSetSystem", "system"],
+    ].forEach(function (t) {
+      if ($(t[0])) $(t[0]).onclick = function () { setSettingsTab(t[1]); };
+    });
+    if ($("btnCloseSettings")) $("btnCloseSettings").onclick = function () { $("settingsMenu").classList.add("hidden"); };
+    $("btnGear").onclick = function () {
+      $("settingsMenu").classList.toggle("hidden");
+      if (!$("settingsMenu").classList.contains("hidden")) {
+        if ($("opsDrawer")) {
+          if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+          $("opsDrawer").classList.add("hidden");
+        }
+        renderPopup(null);
+        setSettingsTab(state.settingsTab);
+        populateHermesProfileSelect(state.savedHermesProfile);
+      }
+    };
+    function setHelpTab(tab) {
+      state.helpTab = tab || "overview";
+      [
+        ["tabHelpOverview", "paneHelpOverview", "overview"],
+        ["tabHelpControls", "paneHelpControls", "controls"],
+        ["tabHelpAttention", "paneHelpAttention", "attention"],
+        ["tabHelpSleep", "paneHelpSleep", "sleep"],
+        ["tabHelpLearning", "paneHelpLearning", "learning"],
+        ["tabHelpHarnesses", "paneHelpHarnesses", "harnesses"],
+      ].forEach(function (t) {
+        if ($(t[0])) $(t[0]).classList.toggle("btn-accent", t[2] === state.helpTab);
+        if ($(t[1])) $(t[1]).classList.toggle("hidden", t[2] !== state.helpTab);
+      });
+    }
+    [
+      ["tabHelpOverview", "overview"],
+      ["tabHelpControls", "controls"],
+      ["tabHelpAttention", "attention"],
+      ["tabHelpSleep", "sleep"],
+      ["tabHelpLearning", "learning"],
+      ["tabHelpHarnesses", "harnesses"],
+    ].forEach(function (t) {
+      if ($(t[0])) $(t[0]).onclick = function () { setHelpTab(t[1]); };
+    });
+    function openHelpModal(tab) {
+      if (!$("helpModal")) return;
+      if (tab) setHelpTab(tab);
+      else setHelpTab(state.helpTab);
+      $("helpModal").classList.remove("hidden");
+    }
+    if ($("btnHelpModal")) $("btnHelpModal").onclick = function () {
+      if ($("helpModal") && !$("helpModal").classList.contains("hidden")) $("helpModal").classList.add("hidden");
+      else openHelpModal();
+    };
+    if ($("btnSettingsHelp")) $("btnSettingsHelp").onclick = function () { openHelpModal(); };
+    if ($("btnCloseHelp")) $("btnCloseHelp").onclick = function () { $("helpModal").classList.add("hidden"); };
     $("btnLayout").onclick = function () {
       var next = brain.getLayoutMode() === "brain" ? "semantic" : "brain";
       brain.setLayoutMode(next);
@@ -536,16 +1339,9 @@
       state.filters.region = e.target.value;
       brain.focusRegion(e.target.value === "all" ? null : e.target.value);
       applyFilters();
-      renderRegionChips();
     };
     $("fType").onchange = function (e) { state.filters.type = e.target.value; applyFilters(); };
     $("fPrivate").onchange = function (e) { state.filters.priv = e.target.checked; loadBrain(state.filters.priv); };
-    $("rbSpeed").onchange = function (e) { state.playbackSpeed = Number(e.target.value) || 1.0; };
-    $("rbHistory").onchange = function (e) {
-      if (e.target.value && state.data && state.data.baseUrl) {
-        FG.api.recall(state.data.baseUrl, e.target.value);
-      }
-    };
 
     $("searchBox").addEventListener("keydown", function (e) {
       var q = e.target.value.trim();
@@ -585,9 +1381,20 @@
 
     function patchStore(patch) {
       if (state.data && state.data.baseUrl) {
-        $("storeSetStatus").textContent = "Saving…";
+        $("storeSetStatus").textContent = "Saving new default…";
         FG.api.saveSettings(state.data.baseUrl, patch).then(function (res) {
-          $("storeSetStatus").textContent = res ? "Saved" : "Save error";
+          if (!res) {
+            $("storeSetStatus").textContent = "Error saving setting";
+            return;
+          }
+          if (patch && patch["media.link_threshold"] != null) {
+            var added = Number(res._links_created || 0);
+            var pruned = Number(res._links_pruned || 0);
+            $("storeSetStatus").textContent = "Saved default · Links updated: +" + added + " / -" + pruned;
+            loadBrain(state.filters.priv);
+          } else {
+            $("storeSetStatus").textContent = "Saved as new default ✓";
+          }
         });
       }
     }
@@ -599,6 +1406,49 @@
     $("setShowEdges").onchange = function (e) { state.settings.showEdges = e.target.checked; saveSettingsLocal(); };
     $("setShowCortex").onchange = function (e) { state.settings.showCortex = e.target.checked; saveSettingsLocal(); };
 
+    if ($("setDefRideSpeed")) {
+      $("setDefRideSpeed").oninput = function (e) {
+        var spd = Number(e.target.value);
+        if ($("valDefRideSpeed")) $("valDefRideSpeed").textContent = spd.toFixed(2);
+        state.settings.defRideSpeed = spd;
+        saveSettingsLocal();
+        if (state.retrace) state.retrace.setSpeed(spd);
+      };
+    }
+    if ($("setDefRideCam")) {
+      $("setDefRideCam").onchange = function (e) {
+        state.settings.defRideCam = e.target.value;
+        saveSettingsLocal();
+        if (state.retrace) state.retrace.setCameraMode(e.target.value);
+      };
+    }
+    if ($("setDefRideLines")) {
+      $("setDefRideLines").onchange = function (e) {
+        state.settings.defRideLines = !!e.target.checked;
+        saveSettingsLocal();
+        if (state.retrace && state.retrace.getStatus().showInternLines !== !!e.target.checked) {
+          state.retrace.toggleInternLines();
+          syncRetraceControls();
+        }
+      };
+    }
+    if ($("setDefRideLoop")) {
+      $("setDefRideLoop").onchange = function (e) {
+        state.settings.defRideLoop = !!e.target.checked;
+        saveSettingsLocal();
+        if (state.retrace) state.retrace.setLoop(!!e.target.checked);
+      };
+    }
+    if ($("setDefDemoRedact")) {
+      $("setDefDemoRedact").onchange = function (e) {
+        state.settings.defDemoRedact = !!e.target.checked;
+        FG.demoMode = !!e.target.checked;
+        if ($("chkDemoMode")) $("chkDemoMode").checked = FG.demoMode;
+        saveSettingsLocal();
+        if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) renderOpsDrawer();
+      };
+    }
+
     [
       ["setIntPerm", "valIntPerm", "interns.permanent"],
       ["setIntVis", "valIntVis", "interns.visual"],
@@ -608,10 +1458,26 @@
       ["setIntHist", "valIntHist", "interns.historian"],
       ["setIntAud", "valIntAud", "interns.auditor"],
       ["setAlphaConv", "valAlphaConv", "recall.alpha_conv"],
+      ["setBetaSpread", "valBetaSpread", "recall.beta_spread"],
+      ["setMmrLambda", "valMmrLambda", "recall.mmr_lambda"],
+      ["setMinRerank", "valMinRerank", "recall.min_rerank_score"],
       ["setNearDup", "valNearDup", "media.near_dup"],
       ["setLinkThresh", "valLinkThresh", "media.link_threshold"],
+      ["setMediaSalience", "valMediaSalience", "media.salience_threshold"],
+      ["setFacesThreshold", "valFacesThresh", "faces.threshold"],
+      ["setSleepTemp", "valSleepTemp", "sleep.temperature"],
+      ["setCuriosityScoreCap", "valCuriosityScoreCap", "curiosity.score_cap"],
+      ["setCuriosityMinSalience", "valCuriosityMinSal", "curiosity.min_salience"],
+      ["setCuriosityInitTrust", "valCuriosityInitTrust", "curiosity.initial_research_trust"],
+      ["setAttThresh", "valAttThresh", "attention.threshold"],
+      ["setAmbSalience", "valAmbSalience", "ambient.min_salience"],
+      ["setMaxFailRatio", "valMaxFailRatio", "mastery.max_failure_ratio"],
+      ["setRsiMaxDrop", "valRsiMaxDrop", "rsi.max_heldout_drop", 3],
+      ["setValueMinScore", "valValueMinScore", "value.min_score"],
     ].forEach(function (tuple) {
-      $(tuple[0]).oninput = function (e) { $(tuple[1]).textContent = Number(e.target.value).toFixed(2); };
+      if (!$(tuple[0])) return;
+      var digits = tuple[3] || 2;
+      $(tuple[0]).oninput = function (e) { if (tuple[1] && $(tuple[1])) $(tuple[1]).textContent = Number(e.target.value).toFixed(digits); };
       $(tuple[0]).onchange = function (e) { var p = {}; p[tuple[2]] = Number(e.target.value); patchStore(p); };
     });
 
@@ -620,10 +1486,378 @@
       ["setMinSess", "mastery.min_distinct_sessions"],
       ["setMinTrust", "mastery.min_trust"],
       ["setQuarThresh", "mastery.quarantine_threshold"],
+      ["setRerankTopN", "recall.rerank_top_n"],
       ["setTokenBudget", "recall.default_token_budget"],
+      ["setMaxPlaybooks", "recall.max_playbooks_packed"],
+      ["setMediaSameEvent", "media.same_event_s"],
+      ["setSleepMaxItems", "sleep.max_items_per_run"],
+      ["setSleepTimeout", "sleep.timeout_secs"],
+      ["setSleepWinStart", "sleep.window_start"],
+      ["setSleepWinEnd", "sleep.window_end"],
+      ["setCuriosityMaxHop", "curiosity.max_hop_depth"],
+      ["setCuriosityMaxStubEdges", "curiosity.max_edges_for_stub"],
+      ["setAttQuietStart", "attention.quiet_start"],
+      ["setAttQuietEnd", "attention.quiet_end"],
+      ["setAttTickSecs", "attention.tick_secs"],
+      ["setAttCadence", "attention.cadence_hours"],
+      ["setAttMaxAttempts", "attention.max_attempts"],
+      ["setAttTimeoutSecs", "attention.dispatch_timeout_secs"],
+      ["setAttMaxPerTick", "attention.max_per_tick"],
+      ["setAttMaxConcurrent", "attention.max_concurrent"],
+      ["setAttIdleMaxConcurrent", "attention.idle_max_concurrent"],
+      ["setProjStallDays", "projects.stall_days"],
+      ["setAmbPoll", "ambient.poll_secs"],
+      ["setRsiLatency", "rsi.latency_budget_ms"],
+      ["setInferTimeout", "inference.timeout_secs"],
+      ["setRetGrace", "retention.ephemeral_grace_hours"],
+      ["setRetYears", "retention.inactive_years"],
+      ["setRetRawDays", "retention.raw_days"],
     ].forEach(function (pair) {
+      if (!$(pair[0])) return;
       $(pair[0]).onchange = function (e) { var p = {}; p[pair[1]] = Number(e.target.value); patchStore(p); };
     });
+
+    [
+      ["setMediaVad", "media.vad_enabled"],
+      ["setFacesAutoLink", "faces.auto_link"],
+      ["setCuriosityIdleOnly", "curiosity.idle_only"],
+      ["setCuriosityDreamInSleep", "curiosity.dream_in_sleep"],
+      ["setAttEnabled", "attention.enabled"],
+      ["setAttHermesDesktop", "attention.hermes_desktop"],
+      ["setAttIgnoreQuiet", "attention.ignore_quiet_hours"],
+      ["setAttDesktopNotify", "attention.desktop_notify"],
+      ["setAmbEnabled", "ambient.enabled"],
+      ["setAmbExtractLessons", "ambient.auto_extract_lessons"],
+      ["setAmbExtractPokes", "ambient.auto_extract_pokes"],
+      ["setAmbExtractSim", "ambient.auto_extract_sim"],
+      ["setRsiEnabled", "rsi.enabled"],
+      ["setRsiAutoSleep", "rsi.auto_tune_recall_in_sleep"],
+      ["setRsiAutoApply", "rsi.auto_apply_cpu_weights"],
+      ["setRsiPromptEvo", "rsi.allow_prompt_evolution"],
+      ["setRsiVerifierSynth", "rsi.allow_verifier_synthesis"],
+    ].forEach(function (pair) {
+      if (!$(pair[0])) return;
+      $(pair[0]).onchange = function (e) { var p = {}; p[pair[1]] = !!e.target.checked; patchStore(p); };
+    });
+
+    [
+      ["setRecallDepth", "recall.default_depth"],
+      ["setCuriosityAutonomy", "curiosity.autonomy"],
+      ["setSleepModel", "sleep.model"],
+      ["setSleepApiBase", "sleep.api_base"],
+      ["setAttExecutor", "attention.executor"],
+      ["setAttHermesProfile", "attention.hermes_profile"],
+      ["setAttHermesSessionMode", "attention.hermes_session_mode"],
+      ["setAttBin", "attention.executor_bin"],
+      ["setAttModel", "attention.executor_model"],
+      ["setAttArgs", "attention.executor_args"],
+      ["setAttAutonomy", "attention.default_autonomy"],
+      ["setAttNotifyCmd", "attention.notify_cmd"],
+      ["setAttWebhook", "attention.webhook_url"],
+      ["setAttCmd", "attention.executor_cmd"],
+      ["setInferProvider", "inference.provider"],
+      ["setInferEmbedModel", "inference.embed_model"],
+      ["setInferRerankModel", "inference.rerank_model"],
+      ["setInferApiBase", "inference.api_base"],
+    ].forEach(function (pair) {
+      if (!$(pair[0])) return;
+      $(pair[0]).onchange = function (e) {
+        var val = e.target.value != null ? String(e.target.value).trim() : "";
+        if (pair[1] === "attention.hermes_profile") state.savedHermesProfile = val;
+        var p = {}; p[pair[1]] = val; patchStore(p);
+        if (pair[1] === "attention.executor" && state.settingsTab === "harnesses") renderHarnessesPanel();
+      };
+    });
+
+    if ($("btnSaveGlobalDefault")) {
+      $("btnSaveGlobalDefault").onclick = function () {
+        saveSettingsLocal();
+        if (!state.data || !state.data.baseUrl) {
+          $("storeSetStatus").textContent = "Viewer defaults saved locally ✓";
+          return;
+        }
+        $("storeSetStatus").textContent = "Saving all settings as global default…";
+        FG.api.saveSettingsAsDefault(state.data.baseUrl).then(function (r) {
+          if (!r || r.error) {
+            $("storeSetStatus").textContent = "Failed to save global default";
+            return;
+          }
+          $("storeSetStatus").textContent = "All settings saved to ~/.locira/config.toml as global default ✓";
+        });
+      };
+    }
+
+    if ($("btnResetDefaults")) {
+      $("btnResetDefaults").onclick = function () {
+        if (!window.confirm("Reset all Locira settings in this project and ~/.locira/config.toml back to factory defaults?")) {
+          return;
+        }
+        localStorage.removeItem(SETTINGS_KEY);
+        state.settings = {
+          autoRotate: true, rotateSpeed: 0.08, showLabels: true, showTeam: true,
+          showEdges: true, showCortex: true, defRideSpeed: 0.5, defRideCam: "ride",
+          defRideLines: true, defRideLoop: false, defDemoRedact: false,
+        };
+        saveSettingsLocal();
+        if (!state.data || !state.data.baseUrl) {
+          syncSettingsUI("");
+          return;
+        }
+        $("storeSetStatus").textContent = "Resetting all settings to factory defaults…";
+        FG.api.resetSettingsDefaults(state.data.baseUrl).then(function (r) {
+          if (!r || r.error) {
+            $("storeSetStatus").textContent = "Failed to reset defaults";
+            return;
+          }
+          $("storeSetStatus").textContent = "Restored factory defaults in project and ~/.locira/config.toml ✓";
+          syncSettingsUI(state.data.baseUrl);
+          loadBrain(state.filters.priv);
+        });
+      };
+    }
+
+    if ($("btnBackupBrain")) {
+      $("btnBackupBrain").onclick = function () {
+        if (!state.data || !state.data.baseUrl) {
+          $("storeSetStatus").textContent = "Demo mode — start the live Locira server to download a backup.";
+          return;
+        }
+        var btn = $("btnBackupBrain");
+        btn.disabled = true;
+        $("storeSetStatus").textContent = "Creating full verified backup archive…";
+        FG.api.exportBackup(state.data.baseUrl, state.settings).then(function (res) {
+          btn.disabled = false;
+          if (!res || res.error || !res.blob) {
+            $("storeSetStatus").textContent = "Backup failed: " + ((res && res.error) || "unknown error");
+            return;
+          }
+          var url = URL.createObjectURL(res.blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = res.filename || "locira-backup.tar.gz";
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () {
+            URL.revokeObjectURL(url);
+            if (a.parentNode) a.parentNode.removeChild(a);
+          }, 1000);
+          $("storeSetStatus").textContent = "Full backup downloaded: " + (res.filename || "locira-backup.tar.gz") + " ✓";
+          setFiringStatus("Full Backup Saved ✓", "active");
+        });
+      };
+    }
+
+    if ($("btnRestoreBrain") && $("restoreBackupInput")) {
+      $("btnRestoreBrain").onclick = function () {
+        $("restoreBackupInput").value = "";
+        $("restoreBackupInput").click();
+      };
+      $("restoreBackupInput").onchange = function (e) {
+        var file = e.target && e.target.files && e.target.files[0];
+        if (!file) return;
+        if (!state.data || !state.data.baseUrl) {
+          $("storeSetStatus").textContent = "Demo mode — start the live Locira server to restore a backup.";
+          return;
+        }
+        if (!window.confirm("Restore brain memories, media, and all settings from '" + file.name + "'?\n\nAn automatic pre-restore safety backup will be saved under ~/.locira/backups/ first.")) {
+          return;
+        }
+        var btn = $("btnRestoreBrain");
+        btn.disabled = true;
+        $("storeSetStatus").textContent = "Verifying archive checksums & restoring brain…";
+        FG.api.restoreBackup(state.data.baseUrl, file).then(function (rep) {
+          btn.disabled = false;
+          if (!rep || rep.error) {
+            $("storeSetStatus").textContent = "Restore failed: " + ((rep && rep.error) || "invalid backup");
+            return;
+          }
+          if (rep.viewer_settings && typeof rep.viewer_settings === "object") {
+            state.settings = Object.assign({}, state.settings, rep.viewer_settings);
+            saveSettingsLocal();
+          }
+          exitRetraceSession();
+          var msg = "Restored " + (rep.permanent_items || 0) + " memories, " +
+            (rep.links || 0) + " tracts, " + (rep.media_files || 0) + " media files & all settings ✓";
+          if (rep.safety_backup_path) msg += " (safety copy saved)";
+          $("storeSetStatus").textContent = msg;
+          setFiringStatus("Brain & Settings Restored ✓", "active");
+          syncSettingsUI(state.data.baseUrl);
+          refreshBrainsList();
+          loadBrain(state.filters.priv);
+        });
+      };
+    }
+
+    function renderHarnessesPanel() {
+      var grid = $("harnessGrid");
+      if (!grid) return;
+      var base = state.data && state.data.baseUrl;
+      if (!base) {
+        grid.innerHTML = '<div class="ops-card-meta">Demo mode — start live Locira server to detect installed CLI harnesses.</div>';
+        return;
+      }
+      grid.innerHTML = '<div class="ops-card-meta">Scanning installed harnesses…</div>';
+      FG.api.listHarnesses(base).then(function (data) {
+        if (!data || !Array.isArray(data.harnesses)) {
+          grid.innerHTML = '<div class="ops-card-meta">Failed to load harnesses.</div>';
+          return;
+        }
+        state.harnessesData = data;
+        if (Array.isArray(data.hermes_profiles)) {
+          state.hermesProfiles = data.hermes_profiles;
+          populateHermesProfileSelect(state.savedHermesProfile);
+        }
+        grid.innerHTML = "";
+        data.harnesses.forEach(function (h) {
+          var card = document.createElement("div");
+          card.className = "harness-card" + (h.active ? " active" : "");
+
+          var head = document.createElement("div");
+          head.className = "harness-head";
+          var title = document.createElement("span");
+          title.textContent = h.name + " (" + h.id + ")";
+          var badge = document.createElement("span");
+          badge.className = "harness-badge " + (h.installed ? "ready" : "missing");
+          badge.textContent = h.installed ? "✓ Ready" : (h.kind === "cli" ? "○ Not found" : "○ Unset");
+          head.appendChild(title);
+          head.appendChild(badge);
+          card.appendChild(head);
+
+          var meta = document.createElement("div");
+          meta.className = "harness-meta";
+          meta.textContent = (h.resolved_bin || h.default_bin || "(requires URL / cmd)") +
+            (h.ambient_dir_exists ? " · sessions found" : "");
+          card.appendChild(meta);
+
+          var acts = document.createElement("div");
+          acts.className = "harness-acts";
+          var bUse = document.createElement("button");
+          bUse.type = "button";
+          bUse.className = "btn btn-sm" + (h.active ? " btn-accent" : "");
+          bUse.textContent = h.active ? "Active ✓" : "Use Executor";
+          bUse.setAttribute("data-tip", "Select Active Harness|Sets " + h.name + " as your saved Executor Agent for proactive dispatches.");
+          bUse.onclick = function () {
+            if ($("setAttExecutor")) $("setAttExecutor").value = h.id;
+            patchStore({ "attention.executor": h.id });
+            renderHarnessesPanel();
+          };
+          acts.appendChild(bUse);
+
+          if (h.ambient_supported) {
+            var lbl = document.createElement("label");
+            lbl.style.cssText = "font-size:11px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;";
+            lbl.setAttribute("data-tip", "Watch Session Transcripts|Toggles background transcript reading for " + h.name + ".|on:Captures lessons, reminders, and failure warnings automatically.|off:Ignores session logs from " + h.name + ".");
+            var cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = !!h.ambient_enabled;
+            cb.onchange = function () {
+              var next = (state.harnessesData.harnesses || [])
+                .filter(function (x) {
+                  return x.ambient_supported && (x.id === h.id ? cb.checked : x.ambient_enabled);
+                })
+                .map(function (x) { return x.id; });
+              patchStore({ "ambient.sources": next });
+              h.ambient_enabled = cb.checked;
+            };
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode("Watch Sessions"));
+            acts.appendChild(lbl);
+          }
+
+          card.appendChild(acts);
+          grid.appendChild(card);
+        });
+      });
+    }
+    if ($("btnRefreshHarnesses")) $("btnRefreshHarnesses").onclick = function () { renderHarnessesPanel(); };
+    if ($("btnCopyMcpSnippet")) {
+      $("btnCopyMcpSnippet").onclick = function () {
+        var box = $("attTestStatus");
+        var activeId = $("setAttExecutor") ? $("setAttExecutor").value : "hermes";
+        var hList = (state.harnessesData && state.harnessesData.harnesses) || [];
+        var found = hList.find(function (x) { return x.id === activeId; }) || hList[0];
+        var snip = found ? found.mcp_snippet : "locira mcp";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(snip).then(function () {
+            if (box) box.textContent = "Copied MCP config for " + (found ? found.id : activeId) + ":\n" + snip;
+          }).catch(function () {
+            if (box) box.textContent = "MCP snippet (" + (found ? found.id : activeId) + "):\n" + snip;
+          });
+        } else if (box) {
+          box.textContent = "MCP snippet (" + (found ? found.id : activeId) + "):\n" + snip;
+        }
+      };
+    }
+
+    function runAttentionTest(mode) {
+      var box = mode === "notify" ? ($("attNotifyStatus") || $("attTestStatus")) : $("attTestStatus");
+      if (!state.data || !state.data.baseUrl) {
+        if (box) box.textContent = "Demo mode — start live Locira server to test notifications or executors.";
+        return;
+      }
+      if (box) box.textContent = "Testing (" + mode + ")…";
+      FG.api.testAttention(state.data.baseUrl, mode).then(function (r) {
+        if (!r) { if (box) box.textContent = "Test request failed."; return; }
+        if (mode === "notify") {
+          if (box) box.textContent = r.ok ? (r.message || "Notification sent ✓") : ("Notify error: " + (r.error || "failed"));
+          if (r.ok) setFiringStatus("Test Notification Sent ✓", "active");
+          return;
+        }
+        if (mode === "live" && r.dispatch_result) {
+          var dr = r.dispatch_result;
+          var txt = (dr.launched ? "Launched ✓ " : "Failed ✗ ") + (dr.command_preview || "");
+          if (dr.output_excerpt) txt += "\nOutput: " + dr.output_excerpt;
+          if (dr.error) txt += "\nError: " + dr.error;
+          if (box) box.textContent = txt;
+          return;
+        }
+        if (mode === "live" && !r.ok) {
+          if (box) box.textContent = r.error || "Live test failed.";
+          return;
+        }
+        var lines = [
+          "Executor: " + (r.executor || "none") +
+            (r.hermes_profile ? (" · profile=" + r.hermes_profile) : "") +
+            (r.hermes_desktop ? " · Hermes Desktop Streaming=ON" : "") +
+            " · Desktop Notifications=" + (r.desktop_notify ? "ON" : "OFF"),
+          "Command: " + (r.command_preview || "(none)"),
+        ];
+        if (r.binary_resolved) {
+          lines.push("Binary: " + r.binary_resolved + (r.binary_exists ? " ✓" : " ✗ NOT FOUND"));
+        }
+        if (r.error) lines.push("Error: " + r.error);
+        if (box) box.textContent = lines.join("\n");
+      });
+    }
+    if ($("btnTestNotify")) $("btnTestNotify").onclick = function () { runAttentionTest("notify"); };
+    if ($("btnTestExecDry")) $("btnTestExecDry").onclick = function () { runAttentionTest("dry_run"); };
+    if ($("btnTestExecLive")) $("btnTestExecLive").onclick = function () { runAttentionTest("live"); };
+    if ($("btnOpenHermesDesktop")) {
+      $("btnOpenHermesDesktop").onclick = function () {
+        var box = $("attTestStatus");
+        if (!state.data || !state.data.baseUrl) {
+          if (box) box.textContent = "Demo mode — start the live Locira server to open Hermes Desktop.";
+          return;
+        }
+        if (box) box.textContent = "Opening Hermes Desktop App…";
+        FG.api.openHermesDesktop(state.data.baseUrl).then(function (r) {
+          if (box) box.textContent = (r && (r.message || r.error)) || "Unable to open Hermes Desktop.";
+        });
+      };
+    }
+    if ($("btnProcessAttentionNow")) {
+      $("btnProcessAttentionNow").onclick = function () {
+        var box = $("attNotifyStatus");
+        if (!state.data || !state.data.baseUrl) {
+          if (box) box.textContent = "Demo mode — start the live Locira server to process pokes.";
+          return;
+        }
+        if (box) box.textContent = "Starting Attention Queue processing…";
+        FG.api.processAttentionQueue(state.data.baseUrl, { ignore_quiet_hours: true }).then(function (r) {
+          if (box) box.textContent = (r && (r.message || r.error)) || "Failed to start Attention processing.";
+        });
+      };
+    }
 
     if ($("setCuriosityEnabled")) {
       $("setCuriosityEnabled").onchange = function (e) { patchStore({ "curiosity.enabled": !!e.target.checked }); };
@@ -659,6 +1893,8 @@
       };
       var maxItems = $("setSleepMaxItems") ? Number($("setSleepMaxItems").value) : 24;
       if (maxItems > 0) patch["sleep.max_items_per_run"] = maxItems;
+      if ($("setSleepTemp")) patch["sleep.temperature"] = Number($("setSleepTemp").value);
+      if ($("setSleepTimeout") && Number($("setSleepTimeout").value) > 0) patch["sleep.timeout_secs"] = Number($("setSleepTimeout").value);
       var typedKey = $("setSleepApiKey") ? $("setSleepApiKey").value.trim() : "";
       if (typedKey) patch["sleep.api_key"] = typedKey;
       return patch;
@@ -690,6 +1926,11 @@
         var isPresetModel = !curModel || curModel === "cpu_default" || Object.keys(SLEEP_PRESETS).some(function (k) { return SLEEP_PRESETS[k].model === curModel; });
         if (isPresetModel) $("setSleepModel").value = preset.model;
         if ($("setSleepModel")) $("setSleepModel").placeholder = preset.model;
+        patchStore({
+          "sleep.provider": prov,
+          "sleep.model": $("setSleepModel") ? $("setSleepModel").value.trim() : preset.model,
+          "sleep.api_base": $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : preset.base,
+        });
       };
     }
 
@@ -774,6 +2015,105 @@
       };
     }
 
+    function invokeCuriosityCycle(opts) {
+      var btnTuner = $("btnRunCuriosity");
+      var btnOps = $("btnOpsInvokeCuriosity");
+      var curBox = $("curiosityRunStatus");
+      var opsSt = $("opsStatus");
+      var seedInp = $("setCuriositySeedInput");
+      var payload = Object.assign({}, opts || {});
+      var usedTunerSeed = false;
+      if (!payload.question && seedInp && seedInp.value.trim()) {
+        payload.question = seedInp.value.trim();
+        usedTunerSeed = true;
+      }
+
+      if (!state.data || !state.data.baseUrl) {
+        var demoItems = (state.data && Array.isArray(state.data.items)) ? state.data.items : [];
+        var demoSrc = demoItems[0] ? demoItems[0].id : null;
+        var demoRel = demoItems.slice(1, 5).map(function (it) { return it.id; });
+        if (state.brain && state.brain.fireCuriosityWave) {
+          state.brain.fireCuriosityWave(demoSrc, demoRel, null);
+        }
+        setFiringStatus("Demo Curiosity Wave…", "curiosity");
+        if (curBox) curBox.textContent = "Demo mode — start live Locira server to scan gaps and persist discoveries.";
+        if (opsSt) opsSt.textContent = "Demo Curiosity Wave fired.";
+        return;
+      }
+
+      [btnTuner, btnOps].forEach(function (b) {
+        if (b) { b.disabled = true; b.textContent = "Running Curiosity…"; }
+      });
+      setFiringStatus("Curiosity Cycle…", "curiosity");
+      if (curBox) curBox.textContent = payload.question ? ("Seeding & exploring: " + payload.question.slice(0, 48)) : "Scanning gaps, recalling context, and researching…";
+      if (opsSt && state.opsTab === "discoveries") opsSt.textContent = "Running curiosity cycle…";
+
+      FG.api.runCuriosity(state.data.baseUrl, payload).then(function (r) {
+        if (btnTuner) { btnTuner.disabled = false; btnTuner.textContent = "✦ Run Curiosity Cycle Now"; }
+        if (btnOps) { btnOps.disabled = false; btnOps.textContent = "✦ Invoke Curiosity Now"; }
+        if (usedTunerSeed && r && seedInp) seedInp.value = "";
+
+        if (!r) {
+          if (curBox) curBox.textContent = "Curiosity run failed — check server logs.";
+          setFiringStatus("Brain Idle", "idle");
+          return;
+        }
+
+        var summary = "";
+        if (r.mode === "empty") {
+          summary = r.message || "No open curiosity gaps found — seed a question or add more memories first.";
+        } else if (r.mode === "sleep_llm" && r.discovery) {
+          summary = "Synthesized: " + r.discovery.title + " (score " + Number(r.discovery.discovery_score || 0).toFixed(2) + ")";
+        } else if (r.mode === "executor" && r.dispatch_result) {
+          var dr = r.dispatch_result;
+          summary = (dr.launched ? "Dispatched via " : "Dispatch failed (") + dr.executor + (dr.launched ? "" : ")") +
+            ": " + ((r.active_poke && r.active_poke.title) || "curiosity gap") +
+            (dr.error ? (" · " + dr.error) : (dr.output_excerpt ? (" · " + dr.output_excerpt.slice(0, 90)) : ""));
+        } else {
+          var gapTitle = (r.active_poke && r.active_poke.title) || "curiosity gap";
+          summary = (r.warning ? (r.warning + " · ") : "") + "Wave fired on: " + gapTitle + " (" + r.active_gap_count + " open gap(s))";
+        }
+        if (curBox) curBox.textContent = summary;
+        if (opsSt && state.opsTab === "discoveries") opsSt.textContent = summary;
+        if (r.mode === "empty") {
+          setFiringStatus("Brain Idle", "idle");
+          return;
+        }
+
+        var srcId = r.active_poke && r.active_poke.source_item_id != null ? r.active_poke.source_item_id : null;
+        var discId = r.discovery && r.discovery.id != null ? r.discovery.id : null;
+        loadBrain(state.filters.priv).then(function () {
+          var neoRel = ((state.data && state.data.items) || [])
+            .filter(function (it) { return it.brain_region === "neocortex" || it.brain_region === "hippocampus"; })
+            .slice(0, 4)
+            .map(function (it) { return it.id; });
+          if (state.brain && state.brain.fireCuriosityWave) {
+            state.brain.fireCuriosityWave(srcId, neoRel, discId);
+          }
+          if (discId != null && state.brain && state.brain.lockInNode) {
+            state.brain.lockInNode(discId, true);
+          }
+          setFiringStatus(discId != null ? ("Discovery Ready: " + (r.discovery.title || "").slice(0, 48)) : "Curiosity Wave Fired", "curiosity");
+        });
+        loadTraces();
+        if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) {
+          renderOpsDrawer();
+        }
+      });
+    }
+
+    if ($("btnRunCuriosity")) {
+      $("btnRunCuriosity").onclick = function () { invokeCuriosityCycle(); };
+    }
+    if ($("setCuriositySeedInput")) {
+      $("setCuriositySeedInput").onkeydown = function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          invokeCuriosityCycle();
+        }
+      };
+    }
+
     $("btnRunSleep").onclick = function () {
       var btn = $("btnRunSleep");
       var sleepBox = $("sleepStatus");
@@ -784,7 +2124,7 @@
       }
       btn.disabled = true;
       btn.textContent = "Consolidating…";
-      $("firingStatus").textContent = "Sleep Consolidation…";
+      setFiringStatus("Sleep Consolidation…", "sleep");
       if (sleepBox) sleepBox.textContent = "Running sleep consolidation across memories…";
       $("storeSetStatus").textContent = "Running sleep consolidation…";
 
@@ -794,21 +2134,22 @@
         if (!r) {
           if (sleepBox) sleepBox.textContent = "Sleep failed — check terminal logs.";
           $("storeSetStatus").textContent = "Sleep failed";
-          $("firingStatus").textContent = "Brain Idle";
+          setFiringStatus("Brain Idle", "idle");
           return;
         }
         var modelTag = r.sleep_provider ? (" (" + r.sleep_provider + "/" + (r.sleep_model || "") + ")") : "";
+        var prunedTxt = (r.links_pruned && r.links_pruned > 0) ? (" / -" + r.links_pruned + " pruned") : "";
         var summary = "Done" + modelTag + ": " +
-          (r.items_reclassified || 0) + " sorted · +" +
-          (r.links_created || 0) + " links · " +
-          (r.llm_items_processed || 0) + " LLM · +" +
+          (r.items_reclassified || 0) + " sorted into lobes · +" +
+          (r.links_created || 0) + " links" + prunedTxt + " · " +
+          (r.llm_items_processed || 0) + " analyzed by language model · +" +
           (r.llm_lessons_extracted || 0) + " lessons · " +
-          (r.duplicates_merged || 0) + " dupes · " +
-          (r.lessons_graduated || 0) + " grad";
+          (r.duplicates_merged || 0) + " duplicates merged · " +
+          (r.lessons_graduated || 0) + " graduated";
         if (r.sleep_warning) summary += " · Warning: " + r.sleep_warning;
         if (sleepBox) sleepBox.textContent = summary;
         $("storeSetStatus").textContent = summary;
-        $("firingStatus").textContent = "Sleep Replay…";
+        setFiringStatus("Sleep Replay…", "sleep");
 
         // Reload brain FIRST so neurons move into their new lobes, THEN run the 3D flash wave!
         loadBrain(state.filters.priv).then(function () {
@@ -823,15 +2164,300 @@
           }, 350);
           setTimeout(function () {
             if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
-            $("firingStatus").textContent = "Sleep Complete";
+            setFiringStatus("Sleep Complete", "sleep");
           }, 950);
         });
       });
     };
 
-    loadBrain(false).then(function () { brain.start(); });
+    loadBrain(false).then(function () {
+      brain.start();
+      refreshBrainsList();
+    });
+
+    function refreshBrainsList() {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) return Promise.resolve(null);
+      return FG.api.listBrains(base).then(function (res) {
+        if (!res || !Array.isArray(res.brains)) return null;
+        state.brains = res.brains;
+        state.hermesProfiles = res.hermes_profiles || [];
+        populateHermesProfileSelect(state.savedHermesProfile);
+        var sel = $("brainSelect");
+        if (sel) {
+          var cur = FG.api.getActiveBrain();
+          var found = false;
+          sel.innerHTML = "";
+          state.brains.forEach(function (b) {
+            var opt = document.createElement("option");
+            opt.value = b.id;
+            var cnt = b.stats ? (" (" + b.stats.items + ")") : "";
+            opt.textContent = (b.name || b.id) + cnt;
+            if (b.id === cur) found = true;
+            sel.appendChild(opt);
+          });
+          if (!found && state.brains.length) {
+            cur = state.brains[0].id;
+            FG.api.setActiveBrain(cur);
+          }
+          sel.value = cur;
+        }
+        if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
+          renderBrainsModal();
+        }
+        return res;
+      });
+    }
+
+    function switchBrain(id) {
+      var nextId = FG.api.setActiveBrain(id);
+      if ($("brainSelect")) $("brainSelect").value = nextId;
+      try {
+        var u = new URL(window.location.href);
+        if (nextId === "core") u.searchParams.delete("brain");
+        else u.searchParams.set("brain", nextId);
+        window.history.replaceState({}, "", u.toString());
+      } catch (_) {}
+      renderPopup(null);
+      exitRetraceSession();
+      return loadBrain(state.filters.priv).then(function () {
+        if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) {
+          renderOpsDrawer();
+        }
+        if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
+          renderBrainsModal();
+        }
+      });
+    }
+
+    function renderProfileCheckboxes(container, selectedSet) {
+      container.innerHTML = "";
+      if (!state.hermesProfiles.length) {
+        container.appendChild(mkEl("span", "ops-card-meta", "No Hermes profiles detected under ~/.hermes."));
+        return;
+      }
+      state.hermesProfiles.forEach(function (p) {
+        var lbl = document.createElement("label");
+        lbl.className = "brain-prof-chip";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = p.name;
+        cb.checked = selectedSet ? selectedSet.has(p.name) : false;
+        var span = document.createElement("span");
+        span.textContent = p.name + (p.assigned_brain_id ? (" [" + p.assigned_brain_id + "]") : "");
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+        container.appendChild(lbl);
+      });
+    }
+
+    function renderBrainsModal() {
+      var listEl = $("brainsList");
+      var newProfsEl = $("newBrainProfiles");
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      var activeId = FG.api.getActiveBrain();
+
+      state.brains.forEach(function (b) {
+        var card = document.createElement("div");
+        card.className = "brain-card" + (b.id === activeId ? " active" : "");
+
+        var head = document.createElement("div");
+        head.className = "brain-card-head";
+        var title = document.createElement("div");
+        title.className = "brain-card-title";
+        title.appendChild(document.createTextNode(b.name || b.id));
+        var badge = document.createElement("span");
+        badge.className = "brain-badge" + (b.isolated ? " priv" : "");
+        badge.textContent = b.isolated ? "Private Folder (Owner Only)" : "Shared Core";
+        title.appendChild(badge);
+        head.appendChild(title);
+
+        var statsText = (b.stats ? (b.stats.items + " memories · " + b.stats.links + " neural tracts · " + b.stats.due_pokes + " attention alerts") : "");
+        head.appendChild(mkEl("span", "ops-card-meta", statsText));
+        card.appendChild(head);
+
+        card.appendChild(mkEl("div", "brain-card-meta", "Path: " + b.path));
+        var agentsTxt = (b.agents && b.agents.length) ? b.agents.join(", ") : "none connected";
+        card.appendChild(mkEl("div", "brain-card-meta", "Agents: " + agentsTxt));
+        if (b.description) card.appendChild(mkEl("div", "brain-card-meta", b.description));
+
+        var acts = document.createElement("div");
+        acts.className = "brain-card-actions";
+
+        var bView = document.createElement("button");
+        bView.className = "btn btn-sm" + (b.id === activeId ? " btn-accent" : "");
+        bView.textContent = b.id === activeId ? "Viewing" : "View Brain";
+        bView.setAttribute("data-tip", "Switch Active Brain|Loads this brain in the 3D Living Brain viewer.");
+        bView.onclick = function () { switchBrain(b.id); };
+        acts.appendChild(bView);
+
+        var bAssign = document.createElement("button");
+        bAssign.className = "btn btn-sm";
+        bAssign.textContent = "Connect Agents";
+        bAssign.setAttribute("data-tip", "Connect Hermes Profiles|Choose which Hermes profiles read from and write to this brain.");
+        bAssign.onclick = function () {
+          state.editingBrainId = state.editingBrainId === b.id ? null : b.id;
+          renderBrainsModal();
+        };
+        acts.appendChild(bAssign);
+
+        var bEnv = document.createElement("button");
+        bEnv.className = "btn btn-sm";
+        bEnv.textContent = "Copy Folder Variable";
+        bEnv.setAttribute("data-tip", "Copy LOCIRA_HOME Variable|Copies the shell variable setting pointing scripts or harnesses at this brain.");
+        bEnv.onclick = function () {
+          var snippet = "LOCIRA_HOME=" + b.path;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(snippet);
+          }
+          if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Copied: " + snippet;
+        };
+        acts.appendChild(bEnv);
+
+        if (b.id !== "core") {
+          var bDel = document.createElement("button");
+          bDel.className = "btn btn-sm";
+          bDel.textContent = "Unregister";
+          bDel.setAttribute("data-tip", "Unregister Brain|Removes this brain from the registry switcher while keeping all database files intact on disk.");
+          bDel.onclick = function () {
+            if (!base) return;
+            FG.api.unregisterBrain(base, b.id).then(function (r) {
+              if (r && r.error) {
+                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + r.error;
+                return;
+              }
+              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Unregistered '" + b.id + "' (files on disk kept intact).";
+              if (FG.api.getActiveBrain() === b.id) {
+                switchBrain("core").then(refreshBrainsList);
+              } else {
+                refreshBrainsList();
+              }
+            });
+          };
+          acts.appendChild(bDel);
+        }
+        card.appendChild(acts);
+
+        if (state.editingBrainId === b.id) {
+          var box = document.createElement("div");
+          box.className = "brain-assign-box";
+          var grid = document.createElement("div");
+          grid.className = "brain-profile-grid";
+          var pre = new Set(
+            state.hermesProfiles
+              .filter(function (p) { return p.assigned_brain_id === b.id; })
+              .map(function (p) { return p.name; })
+          );
+          renderProfileCheckboxes(grid, pre);
+          box.appendChild(grid);
+
+          var foot = document.createElement("div");
+          foot.className = "brain-form-foot";
+          var syncLbl = document.createElement("label");
+          syncLbl.className = "brain-chk";
+          syncLbl.setAttribute("data-tip", "Automatic Conversation Sync|Automatically records conversation turns from connected Hermes agents into this brain.");
+          var syncCb = document.createElement("input");
+          syncCb.type = "checkbox";
+          syncCb.checked = !!b.isolated;
+          syncLbl.appendChild(syncCb);
+          syncLbl.appendChild(document.createTextNode("Automatic Conversation Sync"));
+          foot.appendChild(syncLbl);
+
+          var bSave = document.createElement("button");
+          bSave.className = "btn btn-sm btn-accent";
+          bSave.textContent = "Save Connection";
+          bSave.setAttribute("data-tip", "Save Agent Connections|Applies your selected Hermes profiles and sync preferences to this brain.");
+          bSave.onclick = function () {
+            var picked = Array.from(grid.querySelectorAll("input:checked")).map(function (el) { return el.value; });
+            if (!picked.length) {
+              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Select at least one Hermes profile to wire.";
+              return;
+            }
+            FG.api.assignBrain(base, b.id, { hermes_profiles: picked, sync_turns: !!syncCb.checked }).then(function (r) {
+              if (r && r.error) {
+                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + r.error;
+                return;
+              }
+              state.editingBrainId = null;
+              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Wired " + picked.join(", ") + " -> " + b.id + " (restart hermes-gateway to apply).";
+              refreshBrainsList();
+            });
+          };
+          foot.appendChild(bSave);
+          box.appendChild(foot);
+          card.appendChild(box);
+        }
+
+        listEl.appendChild(card);
+      });
+
+      if (newProfsEl) renderProfileCheckboxes(newProfsEl, null);
+    }
+
+    if ($("brainSelect")) {
+      $("brainSelect").onchange = function (e) { switchBrain(e.target.value); };
+    }
+    if ($("btnBrainsModal")) {
+      $("btnBrainsModal").onclick = function () {
+        var modal = $("brainsModal");
+        if (!modal) return;
+        modal.classList.toggle("hidden");
+        if (!modal.classList.contains("hidden")) {
+          if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "";
+          refreshBrainsList().then(renderBrainsModal);
+        }
+      };
+    }
+    if ($("btnCloseBrainsModal")) {
+      $("btnCloseBrainsModal").onclick = function () { $("brainsModal").classList.add("hidden"); };
+    }
+    if ($("btnCreateBrain")) {
+      $("btnCreateBrain").onclick = function () {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var stEl = $("brainsModalStatus");
+        if (!base) {
+          if (stEl) stEl.textContent = "Demo mode — start live Locira server to create brains.";
+          return;
+        }
+        var rawName = ($("newBrainName") && $("newBrainName").value.trim()) || "";
+        if (!rawName) {
+          if (stEl) stEl.textContent = "Enter a Brain Name / ID first.";
+          return;
+        }
+        var picked = Array.from(($("newBrainProfiles") || document).querySelectorAll("#newBrainProfiles input:checked")).map(function (el) { return el.value; });
+        var payload = {
+          id: rawName,
+          name: rawName,
+          description: ($("newBrainDesc") && $("newBrainDesc").value.trim()) || "",
+          path: ($("newBrainPath") && $("newBrainPath").value.trim()) || null,
+          isolated: $("newBrainIsolated") ? !!$("newBrainIsolated").checked : true,
+          sync_turns: $("newBrainSyncTurns") ? !!$("newBrainSyncTurns").checked : true,
+          hermes_profiles: picked,
+        };
+        FG.api.createBrain(base, payload).then(function (r) {
+          if (r && r.error) {
+            if (stEl) stEl.textContent = "Error: " + r.error;
+            return;
+          }
+          if ($("newBrainName")) $("newBrainName").value = "";
+          if ($("newBrainDesc")) $("newBrainDesc").value = "";
+          if ($("newBrainPath")) $("newBrainPath").value = "";
+          var bid = r && r.brain && r.brain.id;
+          if (stEl) {
+            stEl.textContent = "Created brain '" + bid + "' at " + (r.brain && r.brain.path) +
+              (picked.length ? (" (wired: " + picked.join(", ") + "; restart hermes-gateway to apply)") : "");
+          }
+          refreshBrainsList().then(function () {
+            if (bid) switchBrain(bid);
+          });
+        });
+      };
+    }
 
     function setOpsTabActive(tab) {
+      if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
       state.opsTab = tab;
       [
         ["tabOpsPokes", "pokes"],
@@ -857,61 +2483,244 @@
       var body = $("opsBody");
       var st = $("opsStatus");
       if (!body) return;
+      state.refreshOpsDrawer = renderOpsDrawer;
       var base = state.data && state.data.baseUrl;
       body.innerHTML = "";
       if (!base) {
-        if (st) st.textContent = "Demo mode — start live Locira server for live Attention / SIM / RSI data.";
+        if (st) st.textContent = "Demo mode — start the live Locira server for live Attention, Failure Memory, and Optimizer data.";
         return;
       }
       if (st) st.textContent = "Loading " + state.opsTab + "…";
 
       if (state.opsTab === "pokes") {
-        FG.api.listPokes(base).then(function (res) {
-          var pokes = (res && res.pokes) || [];
-          if (st) st.textContent = pokes.length + " Attention poke(s)";
+        var ATTENTION_KIND_LABELS = {
+          deadline: "Deadline",
+          reminder: "Reminder",
+          birthday: "Birthday",
+          project_stall: "Stalled Project",
+          unresolved_sim: "Unresolved Failure Record",
+          probationary_lesson: "Almost Graduated Lesson",
+          stale_anchor: "Changed Source File Anchor",
+          curiosity_gap: "Curiosity Gap",
+          discovery_share: "Discovery Share",
+        };
+        if (state.opsPollTimer) {
+          clearTimeout(state.opsPollTimer);
+          state.opsPollTimer = null;
+        }
+        Promise.all([FG.api.listPokes(base), FG.api.attentionStatus(base)]).then(function (parts) {
+          var res = parts[0] || {};
+          var attSt = parts[1] || {};
+          var pokes = res.pokes || [];
+          if (st) {
+            if (attSt.running_now) {
+              if (attSt.active_pokes && attSt.active_pokes.length > 1) {
+                st.textContent = "Processing " + attSt.active_pokes.length +
+                  " messages in parallel (up to " + (attSt.active_concurrency || 1) + ")" +
+                  (attSt.hermes_desktop ? " (Watch in Hermes Desktop)" : "");
+              } else {
+                st.textContent = "Processing" + (attSt.current_poke_id ? (" #" + attSt.current_poke_id) : "") +
+                  (attSt.current_poke_title ? (": " + attSt.current_poke_title.slice(0, 32)) : "…") +
+                  (attSt.hermes_desktop ? " (Watch in Hermes Desktop)" : "");
+              }
+            } else {
+              st.textContent = pokes.length + " active Attention message(s)" +
+                (attSt.processed_total ? (" · " + attSt.processed_total + " processed") : "");
+            }
+          }
           body.innerHTML = "";
-          if (!pokes.length) { body.appendChild(mkEl("div", "ops-card-meta", "No active pokes.")); return; }
+
+          var procCard = mkEl("div", "ops-card");
+          var procHead = document.createElement("div");
+          procHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+          procHead.appendChild(mkEl("div", "ops-card-title", "Automatic Queue Processor (" + (attSt.executor || "none") +
+            (attSt.hermes_desktop ? " · Hermes Desktop" : "") + ")"));
+          var bProcNow = mkEl("button", "btn btn-sm btn-accent", attSt.running_now ? "⏳ Processing…" : "▶ Process Queue Now");
+          bProcNow.id = "btnOpsProcessQueue";
+          bProcNow.disabled = !!attSt.running_now;
+          bProcNow.setAttribute("data-tip", "Process Due Messages Now|Immediately dispatches due Attention messages through your active Executor Agent (ignoring Quiet Hours) so you can watch them work.");
+          bProcNow.onclick = function () {
+            bProcNow.disabled = true;
+            bProcNow.textContent = "⏳ Starting…";
+            FG.api.processAttentionQueue(base, { ignore_quiet_hours: true }).then(function (r) {
+              if (st && r) st.textContent = r.message || r.error || "Started";
+              setTimeout(renderOpsDrawer, 900);
+            });
+          };
+          procHead.appendChild(bProcNow);
+          procCard.appendChild(procHead);
+
+          if (attSt.block_reason) {
+            var warn = mkEl("div", "ops-card-meta", "⚠ " + attSt.block_reason);
+            warn.style.color = "#fbbf24";
+            warn.style.marginTop = "4px";
+            procCard.appendChild(warn);
+          } else {
+            var parTxt = attSt.idle_detected
+              ? ("Idle: up to " + (attSt.idle_max_concurrent || 4) + " parallel")
+              : ("Busy: " + (attSt.max_concurrent || 1) + " at a time");
+            var okLine = mkEl("div", "ops-card-meta",
+              "Automatic Processing Ready · Every " + (attSt.tick_secs || 300) + " seconds · Up to " +
+              (attSt.max_per_tick || 4) + " per cycle · " + parTxt +
+              (attSt.last_summary ? (" · " + attSt.last_summary) : ""));
+            okLine.style.color = "#34d399";
+            okLine.style.marginTop = "4px";
+            procCard.appendChild(okLine);
+          }
+
+          var toggleRow = document.createElement("div");
+          toggleRow.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px;";
+
+          var lblAuto = document.createElement("label");
+          lblAuto.style.cssText = "display:inline-flex;align-items:center;gap:5px;cursor:pointer;";
+          lblAuto.setAttribute("data-tip", "Toggle Automatic Processing|Enables or pauses background Attention queue dispatches across cycles.|on:Automatically picks up and runs due Attention messages on schedule.|off:Stops automatic background runs (manual Run buttons still work).");
+          var cbAuto = document.createElement("input");
+          cbAuto.type = "checkbox";
+          cbAuto.checked = attSt.enabled !== false;
+          cbAuto.onchange = function () {
+            FG.api.saveSettings(base, { "attention.enabled": !!cbAuto.checked }).then(function () {
+              syncSettingsUI(base);
+              renderOpsDrawer();
+            });
+          };
+          lblAuto.appendChild(cbAuto);
+          lblAuto.appendChild(document.createTextNode("Automatic Processing"));
+          toggleRow.appendChild(lblAuto);
+
+          var lblQuiet = document.createElement("label");
+          lblQuiet.style.cssText = "display:inline-flex;align-items:center;gap:5px;cursor:pointer;";
+          lblQuiet.setAttribute("data-tip", "Ignore Quiet Hours|Controls whether automatic queue processing runs overnight during Quiet Hours.|on:Runs Attention dispatches 24/7 around the clock.|off:Pauses background runs between your Quiet Hours Start and End hours.");
+          var cbQuiet = document.createElement("input");
+          cbQuiet.type = "checkbox";
+          cbQuiet.checked = !!attSt.ignore_quiet_hours;
+          cbQuiet.onchange = function () {
+            FG.api.saveSettings(base, { "attention.ignore_quiet_hours": !!cbQuiet.checked }).then(function () {
+              syncSettingsUI(base);
+              renderOpsDrawer();
+            });
+          };
+          lblQuiet.appendChild(cbQuiet);
+          lblQuiet.appendChild(document.createTextNode("Ignore Quiet Hours"));
+          toggleRow.appendChild(lblQuiet);
+
+          procCard.appendChild(toggleRow);
+
+          var topBar = mkEl("div", "ops-card-actions");
+          var bOpenDesk = mkEl("button", "btn btn-sm", "🖥 Open Hermes Desktop");
+          bOpenDesk.setAttribute("data-tip", "Open Hermes Desktop Window|Launches Hermes Desktop so live dispatched sessions stream visibly in its sidebar.");
+          bOpenDesk.onclick = function () {
+            FG.api.openHermesDesktop(base).then(function (r) {
+              if (st && r) st.textContent = r.message || r.error || "Hermes Desktop check finished.";
+            });
+          };
+          var bClearAll = mkEl("button", "btn btn-sm", "Clear All Messages");
+          bClearAll.id = "btnClearAllPokes";
+          bClearAll.setAttribute("data-tip", "Clear All Open Attention Messages|Marks every open Attention message below as Done so it is removed from the active inbox.");
+          bClearAll.disabled = !pokes.length;
+          bClearAll.onclick = function () {
+            bClearAll.disabled = true;
+            FG.api.clearPokes(base).then(function (r) {
+              if (st && r) st.textContent = "Cleared " + (r.cleared || 0) + " Attention message(s)";
+              renderOpsDrawer();
+            });
+          };
+          var bRefreshPokes = mkEl("button", "btn btn-sm", "↻ Scan Brain Now");
+          bRefreshPokes.setAttribute("data-tip", "Rescan Attention Sources|Scans deadlines, reminders, stalled projects, changed file anchors, and failure records right now.");
+          bRefreshPokes.onclick = function () { renderOpsDrawer(); };
+          topBar.appendChild(bOpenDesk);
+          topBar.appendChild(bClearAll);
+          topBar.appendChild(bRefreshPokes);
+          procCard.appendChild(topBar);
+          body.appendChild(procCard);
+
+          if (!pokes.length) { body.appendChild(mkEl("div", "ops-card-meta", "No active Attention messages.")); return; }
           pokes.slice(0, 25).forEach(function (p) {
-            var card = mkEl("div", "ops-card");
-            card.appendChild(mkEl("div", "ops-card-title", "#" + p.id + " [" + p.kind + "] " + p.title));
-            card.appendChild(mkEl("div", "ops-card-meta", "status=" + p.status + " · score=" + Number(p.score || 0).toFixed(2) + " · region=" + p.brain_region));
+            var isRunning = p.status === "in_flight";
+            var card = mkEl("div", "ops-card" + (isRunning ? " in-flight" : ""));
+            var kindLbl = ATTENTION_KIND_LABELS[p.kind] || p.kind;
+            var regLbl = (FG.REGIONS && FG.REGIONS[p.brain_region] && FG.REGIONS[p.brain_region].label) || p.brain_region;
+            card.appendChild(mkEl("div", "ops-card-title",
+              "#" + p.id + " [" + kindLbl + "] " + (isRunning ? "⏳ Running in Agent · " : "") + p.title));
+            card.appendChild(mkEl("div", "ops-card-meta",
+              "Status: " + (isRunning ? "Running (waiting on agent)" : p.status) +
+              " · Priority Score: " + Number(p.score || 0).toFixed(2) +
+              " · Region: " + regLbl +
+              (p.attempt_count ? (" · Attempts: " + p.attempt_count) : "")));
             card.appendChild(mkEl("div", "", p.body));
+            if (p.last_dispatch_result) {
+              card.appendChild(mkEl("div", "ops-card-meta", "Last Run: " + String(p.last_dispatch_result).slice(0, 140)));
+            }
             var acts = mkEl("div", "ops-card-actions");
-            var bDone = mkEl("button", "btn btn-sm", "Done");
-            bDone.onclick = function () { FG.api.resolvePoke(base, p.id, "done").then(renderOpsDrawer); };
-            var bSnooze = mkEl("button", "btn btn-sm", "Snooze 24h");
-            bSnooze.onclick = function () { FG.api.resolvePoke(base, p.id, "snoozed", 24).then(renderOpsDrawer); };
-            var bDry = mkEl("button", "btn btn-sm", "Dry-Run");
-            bDry.onclick = function () {
-              FG.api.dispatchPoke(base, p.id, true).then(function (d) {
-                if (st && d) st.textContent = "Dry-Run [" + (d.executor || "none") + "]: " + (d.command_preview || "ok");
+            var bRunOne = mkEl("button", "btn btn-sm btn-accent", isRunning ? "⏳ Running…" : "▶ Run Agent Now");
+            bRunOne.disabled = isRunning;
+            bRunOne.setAttribute("data-tip", "Run Active Agent on This Message|Immediately dispatches this Attention message to your active agent (streaming live inside Hermes Desktop when enabled).");
+            bRunOne.onclick = function () {
+              bRunOne.disabled = true;
+              FG.api.processAttentionQueue(base, { poke_id: p.id, ignore_quiet_hours: true }).then(function (r) {
+                if (st && r) st.textContent = r.message || r.error || "Started #" + p.id;
+                setTimeout(renderOpsDrawer, 1200);
               });
             };
-            acts.appendChild(bDone); acts.appendChild(bSnooze); acts.appendChild(bDry);
+            var bDone = mkEl("button", "btn btn-sm", "Mark Done");
+            bDone.setAttribute("data-tip", "Mark Done|Dismisses this Attention message permanently unless reopened manually.");
+            bDone.onclick = function () { FG.api.resolvePoke(base, p.id, "done").then(renderOpsDrawer); };
+            var bSnooze = mkEl("button", "btn btn-sm", "Snooze 24 Hours");
+            bSnooze.setAttribute("data-tip", "Snooze 24 Hours|Hides this Attention message for one full day.");
+            bSnooze.onclick = function () { FG.api.resolvePoke(base, p.id, "snoozed", 24).then(renderOpsDrawer); };
+            var bDry = mkEl("button", "btn btn-sm", "Preview Command");
+            bDry.setAttribute("data-tip", "Preview Dispatch Command|Shows the exact agent command and prompt that would run without launching anything.");
+            bDry.onclick = function () {
+              FG.api.dispatchPoke(base, p.id, true).then(function (d) {
+                if (st && d) st.textContent = "Preview [" + (d.executor || "none") + "]: " + (d.command_preview || "ready");
+              });
+            };
+            acts.appendChild(bRunOne); acts.appendChild(bDone); acts.appendChild(bSnooze); acts.appendChild(bDry);
             card.appendChild(acts);
             body.appendChild(card);
           });
+
+          if (attSt.running_now && $("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "pokes") {
+            state.opsPollTimer = setTimeout(renderOpsDrawer, 4000);
+          }
         });
       } else if (state.opsTab === "discoveries") {
         Promise.all([FG.api.curiosityStatus(base), FG.api.listDiscoveries(base)]).then(function (parts) {
           var cst = parts[0] || {};
           var discs = (parts[1] && parts[1].discoveries) || [];
           if (st) {
-            st.textContent = (cst.enabled ? "Curiosity ON" : "Curiosity OFF") +
-              " · band=" + (cst.band || "selective") +
-              " · " + (cst.pokes_last_24h || 0) + "/" + (cst.max_pokes_per_day || 2) + " pokes/24h · " +
+            st.textContent = (cst.enabled ? "Curiosity Active" : "Curiosity Paused") +
+              " · Mode: " + (cst.band || "selective") +
+              " · " + (cst.pokes_last_24h || 0) + "/" + (cst.max_pokes_per_day || 2) + " runs per 24 hours · " +
               discs.length + " discovery(ies)";
           }
           body.innerHTML = "";
           var seedBar = mkEl("div", "ops-card");
-          seedBar.appendChild(mkEl("div", "ops-card-title", "Seed Curiosity Question"));
+          var seedHead = document.createElement("div");
+          seedHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+          seedHead.appendChild(mkEl("div", "ops-card-title", "Seed Curiosity Question"));
+          var bInvoke = mkEl("button", "btn btn-sm btn-accent", "✦ Invoke Curiosity Now");
+          bInvoke.id = "btnOpsInvokeCuriosity";
+          bInvoke.setAttribute("data-tip", "Invoke Curiosity Cycle Now|Immediately scans gaps or explores your typed question and animates a live 3D Curiosity Wave.");
+          bInvoke.onclick = function () {
+            var q = inp.value.trim();
+            if (q) {
+              inp.value = "";
+              invokeCuriosityCycle({ question: q });
+            } else {
+              invokeCuriosityCycle();
+            }
+          };
+          seedHead.appendChild(bInvoke);
+          seedBar.appendChild(seedHead);
           var row = document.createElement("div");
           row.style.cssText = "display:flex;gap:6px;margin-top:6px;";
           var inp = document.createElement("input");
           inp.type = "text";
-          inp.placeholder = "e.g. Why do miso and brown butter pair so well?";
+          inp.placeholder = "For example: Why do miso and brown butter pair so well?";
+          inp.setAttribute("data-tip", "Curiosity Question Input|Enter a question to queue or click Invoke Curiosity Now to explore it immediately.");
           inp.style.cssText = "flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.7);color:#e2e8f0;font-size:12px;";
-          var bSeed = mkEl("button", "btn btn-sm btn-accent", "Seed");
+          var bSeed = mkEl("button", "btn btn-sm btn-accent", "Save Question");
+          bSeed.setAttribute("data-tip", "Save Curiosity Question|Queues this question in your Curiosity backlog for exploration.");
           bSeed.onclick = function () {
             var q = inp.value.trim();
             if (!q) return;
@@ -932,28 +2741,30 @@
             var card = mkEl("div", "ops-card");
             card.appendChild(mkEl("div", "ops-card-title", "#" + d.id + " · " + d.title));
             card.appendChild(mkEl("div", "ops-card-meta",
-              "score=" + Number(d.discovery_score || 0).toFixed(2) +
-              " · trust=" + Number(d.trust_score || 0).toFixed(2) +
-              (d.shared ? " · shared" : " · quiet") +
+              "Discovery Score: " + Number(d.discovery_score || 0).toFixed(2) +
+              " · Trust: " + Number(d.trust_score || 0).toFixed(2) +
+              (d.shared ? " · Shared" : " · Quiet") +
               (d.topic_path ? (" · " + d.topic_path) : "")));
             card.appendChild(mkEl("div", "", d.content));
             var acts = mkEl("div", "ops-card-actions");
-            var bLove = mkEl("button", "btn btn-sm btn-accent", "Loved");
+            var bLove = mkEl("button", "btn btn-sm btn-accent", "Mark Loved");
+            bLove.setAttribute("data-tip", "Mark Discovery Loved|Boosts trust, records a positive preference in the Self-Model, and locks this discovery into the main constellation.");
             bLove.onclick = function () {
               FG.api.discoveryFeedback(base, d.id, "loved").then(function () {
                 loadBrain(state.filters.priv).then(function () {
                   if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, true);
-                  if ($("firingStatus")) $("firingStatus").textContent = "Discovery locked into constellation ✓";
+                  setFiringStatus("Discovery locked into constellation ✓", "curiosity");
                 });
                 renderOpsDrawer();
               });
             };
-            var bFlop = mkEl("button", "btn btn-sm", "Flopped");
+            var bFlop = mkEl("button", "btn btn-sm", "Mark Flopped");
+            bFlop.setAttribute("data-tip", "Mark Discovery Flopped|Lowers trust, teaches Locira what to avoid, and moves unhelpful findings to the Amygdala.");
             bFlop.onclick = function () {
               FG.api.discoveryFeedback(base, d.id, "flopped").then(function () {
                 loadBrain(state.filters.priv).then(function () {
                   if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, false);
-                  if ($("firingStatus")) $("firingStatus").textContent = "Discovery quarantined to Amygdala";
+                  setFiringStatus("Discovery quarantined to Amygdala", "frozen");
                 });
                 renderOpsDrawer();
               });
@@ -965,7 +2776,7 @@
         });
       } else if (state.opsTab === "self") {
         FG.api.getSelfProfile(base).then(function (prof) {
-          if (!prof) { if (st) st.textContent = "Unable to load self profile."; return; }
+          if (!prof) { if (st) st.textContent = "Unable to load Self-Model profile."; return; }
           if (st) {
             st.textContent = "Temperament: " + (prof.base_temperament || "curious") +
               " · " + (prof.likes || []).length + " likes · " +
@@ -982,12 +2793,13 @@
               var card = mkEl("div", "ops-card");
               card.appendChild(mkEl("div", "ops-card-title", "[" + (badge || tr.predicate) + "] " + tr.object_val));
               card.appendChild(mkEl("div", "ops-card-meta",
-                "valence=" + Number(tr.valence || 0).toFixed(2) +
-                " · conf=" + Number(tr.confidence || 0).toFixed(2) +
-                " · evidence=" + (tr.evidence_count || 1)));
+                "Valence: " + Number(tr.valence || 0).toFixed(2) +
+                " · Confidence: " + Number(tr.confidence || 0).toFixed(2) +
+                " · Evidence Count: " + (tr.evidence_count || 1)));
               if (tr.rationale) card.appendChild(mkEl("div", "", tr.rationale));
               var acts = mkEl("div", "ops-card-actions");
-              var bPrune = mkEl("button", "btn btn-sm", "✕ Prune");
+              var bPrune = mkEl("button", "btn btn-sm", "✕ Remove Trait");
+              bPrune.setAttribute("data-tip", "Remove Self-Model Trait|Deletes this preference or curiosity trait from Locira's Self-Model.");
               bPrune.onclick = function () {
                 FG.api.pruneSelfTrait(base, tr.id).then(renderOpsDrawer);
               };
@@ -1000,26 +2812,26 @@
           renderGroup("EARNED LIKES", prof.likes, "likes");
           renderGroup("EARNED DISLIKES (AMYGDALA)", prof.dislikes, "dislikes");
           renderGroup("CURRENTLY CURIOUS ABOUT", prof.curious_about, "curious");
-          renderGroup("CHANGED MY MIND (SUPERSEDED)", prof.mind_changes, "evolved");
+          renderGroup("CHANGED MIND (SUPERSEDED)", prof.mind_changes, "evolved");
           if (!(prof.temperament || []).length && !(prof.likes || []).length && !(prof.dislikes || []).length && !(prof.curious_about || []).length) {
-            body.appendChild(mkEl("div", "ops-card-meta", "Self-model is currently blank. Enable Emergent Self-Model in Tuner or record discovery feedback."));
+            body.appendChild(mkEl("div", "ops-card-meta", "Self-Model is currently blank. Enable Emergent Self-Model in Settings or rate Curiosity Discoveries."));
           }
         });
       } else if (state.opsTab === "sim") {
         FG.api.listSim(base).then(function (res) {
           var probs = (res && res.problems) || [];
-          if (st) st.textContent = probs.length + " SIM problem record(s)";
+          if (st) st.textContent = probs.length + " Failure Memory record(s)";
           body.innerHTML = "";
-          if (!probs.length) { body.appendChild(mkEl("div", "ops-card-meta", "No SIM problems logged yet.")); return; }
+          if (!probs.length) { body.appendChild(mkEl("div", "ops-card-meta", "No Failure Memory records logged yet.")); return; }
           probs.forEach(function (rec) {
             var p = rec.problem || {};
             var atts = rec.attempts || [];
             var card = mkEl("div", "ops-card");
             card.appendChild(mkEl("div", "ops-card-title", p.code + " [" + p.status + " | " + (p.failure_class || "unknown") + "]"));
             card.appendChild(mkEl("div", "", p.root_cause));
-            card.appendChild(mkEl("div", "ops-card-meta", atts.length + " attempt(s)" + (rec.aliases && rec.aliases.length ? " · aliases: " + rec.aliases.join(",") : "")));
+            card.appendChild(mkEl("div", "ops-card-meta", atts.length + " verification attempt(s)" + (rec.aliases && rec.aliases.length ? " · aliases: " + rec.aliases.join(", ") : "")));
             atts.slice(-2).forEach(function (a) {
-              card.appendChild(mkEl("div", "ops-card-meta", "• " + (a.model_id || "model") + ": " + a.what + " (" + a.passed + "/" + a.total + ", missed=" + (a.missed || []).length + ")"));
+              card.appendChild(mkEl("div", "ops-card-meta", "• " + (a.model_id || "model") + ": " + a.what + " (" + a.passed + "/" + a.total + " passed, missed=" + (a.missed || []).length + ")"));
             });
             body.appendChild(card);
           });
@@ -1028,23 +2840,26 @@
         FG.api.rsiStatus(base).then(function (res) {
           var runs = (res && res.runs) || [];
           var profs = (res && res.profiles) || [];
-          if (st) st.textContent = profs.length + " profile(s), " + runs.length + " RSI run(s)";
+          if (st) st.textContent = profs.length + " tuning profile(s), " + runs.length + " optimization run(s)";
           body.innerHTML = "";
           var ctrl = mkEl("div", "ops-card-actions");
-          var bShadow = mkEl("button", "btn btn-sm", "CPU Tune (Shadow)");
+          var bShadow = mkEl("button", "btn btn-sm", "Run Dry-Run Tune");
+          bShadow.setAttribute("data-tip", "Run Dry-Run Optimizer|Tests candidate brain region weight improvements without modifying your live settings.");
           bShadow.onclick = function () { FG.api.rsiTuneCpu(base, false).then(renderOpsDrawer); };
-          var bApply = mkEl("button", "btn btn-sm btn-accent", "CPU Tune & Apply");
+          var bApply = mkEl("button", "btn btn-sm btn-accent", "Tune and Apply");
+          bApply.setAttribute("data-tip", "Run Tune and Apply|Evaluates improved weights and applies them automatically only if all 5 safety gates pass.");
           bApply.onclick = function () { FG.api.rsiTuneCpu(base, true).then(renderOpsDrawer); };
           ctrl.appendChild(bShadow); ctrl.appendChild(bApply);
           body.appendChild(ctrl);
 
           runs.forEach(function (r) {
             var card = mkEl("div", "ops-card");
-            card.appendChild(mkEl("div", "ops-card-title", "Run #" + r.id + " [" + r.status + "] · " + r.mode));
-            card.appendChild(mkEl("div", "ops-card-meta", r.target_model_id + " · score " + Number(r.baseline_score).toFixed(3) + " → " + Number(r.final_score).toFixed(3)));
+            card.appendChild(mkEl("div", "ops-card-title", "Optimization Run #" + r.id + " [" + r.status + "] · " + r.mode));
+            card.appendChild(mkEl("div", "ops-card-meta", r.target_model_id + " · Score: " + Number(r.baseline_score).toFixed(3) + " → " + Number(r.final_score).toFixed(3)));
             if (r.base_profile_id && r.status === "completed") {
               var acts = mkEl("div", "ops-card-actions");
-              var bRb = mkEl("button", "btn btn-sm", "Rollback");
+              var bRb = mkEl("button", "btn btn-sm", "Roll Back Run");
+              bRb.setAttribute("data-tip", "Roll Back Optimization|Restores the exact brain region weights active before this optimization run.");
               bRb.onclick = function () { FG.api.rsiRollback(base, r.id).then(renderOpsDrawer); };
               acts.appendChild(bRb);
               card.appendChild(acts);
@@ -1060,8 +2875,8 @@
         if (!FG.recorder) return;
         FG.recorder.toggle($("universeCanvas"), 15, function (recording, msg) {
           $("btnRecordDemo").classList.toggle("recording", recording);
-          $("btnRecordDemo").textContent = recording ? "■ Stop" : "● Record";
-          if (msg) $("firingStatus").textContent = msg;
+          $("btnRecordDemo").textContent = recording ? "■ Stop Video" : "● Record Video";
+          if (msg) setFiringStatus(msg, recording ? "active" : "idle");
         });
       };
     }
@@ -1069,10 +2884,20 @@
     if ($("btnOpsDrawer")) {
       $("btnOpsDrawer").onclick = function () {
         $("opsDrawer").classList.toggle("hidden");
-        if (!$("opsDrawer").classList.contains("hidden")) renderOpsDrawer();
+        if (!$("opsDrawer").classList.contains("hidden")) {
+          if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
+          renderPopup(null);
+          renderOpsDrawer();
+        } else if (state.opsPollTimer) {
+          clearTimeout(state.opsPollTimer);
+          state.opsPollTimer = null;
+        }
       };
     }
-    if ($("btnCloseOps")) $("btnCloseOps").onclick = function () { $("opsDrawer").classList.add("hidden"); };
+    if ($("btnCloseOps")) $("btnCloseOps").onclick = function () {
+      if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+      $("opsDrawer").classList.add("hidden");
+    };
     if ($("tabOpsPokes")) $("tabOpsPokes").onclick = function () { setOpsTabActive("pokes"); };
     if ($("tabOpsDiscoveries")) $("tabOpsDiscoveries").onclick = function () { setOpsTabActive("discoveries"); };
     if ($("tabOpsSelf")) $("tabOpsSelf").onclick = function () { setOpsTabActive("self"); };
@@ -1081,6 +2906,9 @@
     if ($("chkDemoMode")) {
       $("chkDemoMode").onchange = function () {
         FG.demoMode = !!$("chkDemoMode").checked;
+        state.settings.defDemoRedact = FG.demoMode;
+        if ($("setDefDemoRedact")) $("setDefDemoRedact").checked = FG.demoMode;
+        saveSettingsLocal();
         if (!$("opsDrawer").classList.contains("hidden")) renderOpsDrawer();
       };
     }
@@ -1104,6 +2932,117 @@
         if ($("fAsOf")) $("fAsOf").value = "";
         $("btnClearAsOf").classList.add("hidden");
         loadBrain(state.filters.priv);
+      };
+    }
+
+    // Retrace Drawer & Unified Cinema Bar wiring
+    if ($("btnRetraceDrawer")) {
+      $("btnRetraceDrawer").onclick = function () {
+        $("retraceDrawer").classList.toggle("hidden");
+        if (!$("retraceDrawer").classList.contains("hidden")) {
+          var hasTrace = !!(state.retrace && state.retrace.hasTrace && state.retrace.hasTrace());
+          setRetraceDrawerView(hasTrace ? "detail" : "list");
+          loadTraces();
+        }
+      };
+    }
+    if ($("btnCloseRetrace")) {
+      $("btnCloseRetrace").onclick = function () { $("retraceDrawer").classList.add("hidden"); };
+    }
+    if ($("btnRetraceBack")) {
+      $("btnRetraceBack").onclick = function () { setRetraceDrawerView("list"); };
+    }
+    if ($("btnRetraceResumeDetail")) {
+      $("btnRetraceResumeDetail").onclick = function () { setRetraceDrawerView("detail"); };
+    }
+    if ($("btnRetraceClear")) {
+      $("btnRetraceClear").onclick = function () { exitRetraceSession(); };
+    }
+    if ($("btnRefreshTraces")) {
+      $("btnRefreshTraces").onclick = function () { loadTraces(); };
+    }
+    if ($("rtFilter")) {
+      $("rtFilter").oninput = function () { renderRetraceList(); };
+    }
+    function toggleRidePlay() {
+      if (!state.retrace) return;
+      if (!state.retrace.hasTrace()) {
+        if (state.traces.length) selectRetraceCall(state.traces[0], true);
+        return;
+      }
+      state.retrace.togglePlay();
+    }
+    if ($("rtBarPlay")) $("rtBarPlay").onclick = toggleRidePlay;
+    if ($("rtBarStop")) {
+      $("rtBarStop").onclick = function () {
+        if (state.retrace) state.retrace.stop();
+      };
+    }
+    if ($("rtBarCam")) {
+      $("rtBarCam").onclick = function () {
+        if (!state.retrace) return;
+        var st = state.retrace.getStatus();
+        state.retrace.setCameraMode(st.cameraMode === "ride" ? "orbit" : "ride");
+      };
+    }
+    if ($("rtBarLines")) {
+      $("rtBarLines").onclick = function () {
+        if (!state.retrace) return;
+        state.retrace.toggleInternLines();
+        syncRetraceControls();
+      };
+    }
+    if ($("rtBarLoop")) {
+      $("rtBarLoop").onclick = function () {
+        if (!state.retrace) return;
+        state.retrace.setLoop(!state.retrace.getStatus().loop);
+      };
+    }
+    if ($("rtBarMute")) {
+      $("rtBarMute").onclick = function () {
+        if (!state.retrace) return;
+        state.retrace.setMuted(!state.retrace.getStatus().muted);
+      };
+    }
+    if ($("rtBarDrawer")) {
+      $("rtBarDrawer").onclick = function () {
+        if (!$("retraceDrawer")) return;
+        $("retraceDrawer").classList.toggle("hidden");
+        if (!$("retraceDrawer").classList.contains("hidden")) {
+          var hasTrace = !!(state.retrace && state.retrace.hasTrace && state.retrace.hasTrace());
+          setRetraceDrawerView(hasTrace ? "detail" : "list");
+          loadTraces();
+        }
+      };
+    }
+    if ($("rtBarExit")) {
+      $("rtBarExit").onclick = function () { exitRetraceSession(); };
+    }
+    if ($("rtScrub")) {
+      $("rtScrub").oninput = function (e) {
+        if (state.retrace) state.retrace.seek(Number(e.target.value) / 1000);
+      };
+    }
+    if ($("rtSpeedSlider")) {
+      $("rtSpeedSlider").oninput = function (e) {
+        if (state.retrace) state.retrace.setSpeed(Number(e.target.value));
+      };
+    }
+    if ($("rtBarCenter")) {
+      $("rtBarCenter").onclick = function () {
+        if (state.retrace && state.retrace.recenterViewOffset) state.retrace.recenterViewOffset();
+      };
+    }
+    if ($("navZoomSlider")) {
+      $("navZoomSlider").oninput = function (e) {
+        var pct = Number(e.target.value) / 100.0;
+        if (state.retrace && state.retrace.isDrivingDesktopCamera && state.retrace.isDrivingDesktopCamera()) {
+          var bo = 0.45 + pct * (4.5 - 0.45);
+          state.retrace.setRideBackoff(bo);
+        } else if (brain && brain.setZoomNorm) {
+          brain.setZoomNorm(pct);
+        }
+        syncNavbarZoom();
       };
     }
   }

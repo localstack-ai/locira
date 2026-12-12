@@ -3,8 +3,26 @@
   "use strict";
   var FG = (window.FG = window.FG || {});
 
-  function getJSON(base, path) {
-    return fetch(base + path, { headers: { Accept: "application/json" } }).then(function (r) {
+  var ACTIVE_BRAIN_KEY = "locira-active-brain";
+  var activeBrain = (function () {
+    try {
+      var p = new URLSearchParams(window.location.search).get("brain");
+      if (p && p.trim()) return p.trim();
+      var saved = localStorage.getItem(ACTIVE_BRAIN_KEY);
+      if (saved && saved.trim()) return saved.trim();
+    } catch (_) {}
+    return "core";
+  })();
+
+  function brainHeaders(extra) {
+    var h = Object.assign({}, extra || {});
+    if (activeBrain) h["X-Locira-Brain"] = activeBrain;
+    return h;
+  }
+
+  function getJSON(base, path, skipBrainHeader) {
+    var headers = skipBrainHeader ? { Accept: "application/json" } : brainHeaders({ Accept: "application/json" });
+    return fetch(base + path, { headers: headers }).then(function (r) {
       if (!r.ok) {
         return r.json().catch(function () { return { error: "HTTP " + r.status }; })
           .then(function (body) { throw new Error("GET " + path + " -> " + r.status + " " + (body.error || "")); });
@@ -22,10 +40,11 @@
       { id: 3, uid: "demo-3", kind: "playbook", brain_region: "basal_ganglia", title: "Verify API schema before UI edit", text: "Trigger: editing frontend. Procedure: read backend JSON keys first. Avoid guessing keys.", tier: "core", pinned: 1, ephemeral: 0, trust_score: 0.96, lesson_stage: "graduated", success_count: 4, failure_count: 0, sensitivity: "normal", ts: now - 10 * day, last_accessed: now - 120 },
       { id: 4, uid: "demo-4", kind: "lesson", brain_region: "hippocampus", title: "Use WAL + RO pool for concurrent interns", text: "Probationary 2/3 lesson waiting for one more distinct session win.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 0.81, lesson_stage: "probationary", success_count: 2, failure_count: 0, sensitivity: "normal", ts: now - 1 * day, last_accessed: now - 600 },
       { id: 5, uid: "demo-5", kind: "project_ref", brain_region: "neocortex", title: "Project Ref: UniverseViewer", text: "3D WebGL2 + Meta Quest WebXR renderer located at ~/Projects/UniverseViewer.", tier: "core", pinned: 1, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 14 * day, last_accessed: now - 4000 },
-      { id: 6, uid: "demo-6", kind: "image", brain_region: "occipital", title: "System Architecture Whiteboard", text: "Diagram showing Lead Researcher + 7 Specialist Interns fan-out.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 3 * day, last_accessed: now - 900 },
+      { id: 6, uid: "demo-6", kind: "image", brain_region: "occipital", title: "System Architecture Whiteboard", text: "Diagram showing Prefrontal Cortex + 7 Brain Regions fan-out.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 3 * day, last_accessed: now - 900 },
       { id: 7, uid: "demo-7", kind: "audio", brain_region: "temporal", title: "Design Voice Memo", text: "Whisper transcript: focus on human-like memory and Mastery Gate.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 1.0, sensitivity: "normal", ts: now - 2 * day, last_accessed: now - 1200 },
       { id: 8, uid: "demo-8", kind: "warning", brain_region: "amygdala", title: "Quarantined: Skip CSRF check", text: "Caused regression twice; quarantined in Amygdala.", tier: "decaying", pinned: 0, ephemeral: 0, trust_score: 0.24, lesson_stage: "demoted", success_count: 1, failure_count: 3, decay: 0.75, sensitivity: "normal", ts: now - 6 * day, last_accessed: now - 6 * day },
       { id: 9, uid: "demo-9", kind: "fact", origin: "self_researched", brain_region: "neocortex", title: "Hypothesis: White miso + lemon pan glaze", text: "Provisional self-researched pairing waiting for real-world tasting validation.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 0.65, sensitivity: "normal", ts: now - 3600, last_accessed: now - 3600 },
+      { id: 10, uid: "demo-10", kind: "video", brain_region: "occipital", title: "Neural Trace Flythrough Clip", text: "Recorded walkthrough of a whole-brain recall wave lighting up Occipital and Hippocampus lobes.", tier: "active", pinned: 0, ephemeral: 0, trust_score: 0.98, sensitivity: "normal", ts: now - 1800, last_accessed: now - 100 },
     ];
     var edges = [
       { src: 1, dst: 3, strength: 0.92, rel: "supports" },
@@ -34,6 +53,8 @@
       { src: 6, dst: 7, strength: 0.82, rel: "depicts" },
       { src: 8, dst: 3, strength: 0.65, rel: "contradicts" },
       { src: 9, dst: 5, strength: 0.74, rel: "supports" },
+      { src: 10, dst: 6, strength: 0.86, rel: "depicts" },
+      { src: 10, dst: 4, strength: 0.79, rel: "supports" },
     ];
     return {
       source: "demo",
@@ -41,8 +62,103 @@
       items: items,
       totalItems: items.length,
       edges: edges,
-      stats: { items: items.length, chunks: items.length, links: edges.length, topics: 4, by_tier: { hot: 3, warm: 4, cold: 1 }, by_region: {} },
+      stats: { items: items.length, chunks: items.length, links: edges.length, topics: 4, by_tier: { hot: 3, warm: 5, cold: 1 }, by_region: {} },
     };
+  }
+
+  function makeDemoTraces() {
+    var now = Math.floor(Date.now() / 1000);
+    return [
+      {
+        recall_id: "demo-trace-multimodal",
+        query: "system architecture diagram audio memo & flythrough",
+        intent: "visual_media",
+        source: "mcp",
+        created_at: now - 180,
+        total_ms: 4.6,
+        item_count: 4,
+        intern_hits: [
+          { intern: "visual", color: "#2dd4bf", node_ids: [6, 10], t_offset_ms: 1 },
+          { intern: "archivist", color: "#fb923c", node_ids: [7, 5, 6], t_offset_ms: 2 },
+          { intern: "connector", color: "#34d399", node_ids: [10, 6, 7], t_offset_ms: 3 },
+          { intern: "associator", color: "#a855f7", node_ids: [4, 7], t_offset_ms: 3 },
+        ],
+        spreading_edges: [[10, 6], [6, 7], [10, 4]],
+        convergence_ids: [6, 7, 10],
+        selected_ids: [6, 7, 10, 4],
+        scores: {
+          "6": { rerank: 0.94, vec_text: 0.88, bm25: 0.72, convergence: 0.25, final_score: 0.952 },
+          "7": { rerank: 0.89, vec_text: 0.81, bm25: 0.69, convergence: 0.25, final_score: 0.914 },
+          "10": { rerank: 0.91, vec_text: 0.84, bm25: 0.64, convergence: 0.25, final_score: 0.928 },
+          "4": { rerank: 0.74, vec_text: 0.71, bm25: 0.45, convergence: 0.12, final_score: 0.761 },
+        },
+      },
+      {
+        recall_id: "demo-trace-playbook",
+        query: "verify API schema and fast local CPU rules",
+        intent: "how_to",
+        source: "brain_ui",
+        created_at: now - 620,
+        total_ms: 2.8,
+        item_count: 4,
+        intern_hits: [
+          { intern: "permanent", color: "#60a5fa", node_ids: [1, 3, 5], t_offset_ms: 1 },
+          { intern: "connector", color: "#34d399", node_ids: [3, 5, 4], t_offset_ms: 2 },
+          { intern: "auditor", color: "#f43f5e", node_ids: [1, 8], t_offset_ms: 2 },
+        ],
+        spreading_edges: [[1, 3], [3, 5], [4, 3]],
+        convergence_ids: [1, 3, 5],
+        selected_ids: [3, 1, 5, 4],
+        scores: {
+          "3": { rerank: 0.97, vec_text: 0.91, bm25: 0.84, convergence: 0.25, final_score: 0.968 },
+          "1": { rerank: 0.92, vec_text: 0.85, bm25: 0.76, convergence: 0.25, final_score: 0.915 },
+          "5": { rerank: 0.83, vec_text: 0.79, bm25: 0.58, convergence: 0.25, final_score: 0.842 },
+          "4": { rerank: 0.76, vec_text: 0.74, bm25: 0.49, convergence: 0.0, final_score: 0.754 },
+        },
+      },
+      {
+        recall_id: "demo-trace-deadline",
+        query: "Locira v1 release milestone & warnings",
+        intent: "timeline_alert",
+        source: "cli",
+        created_at: now - 1400,
+        total_ms: 3.1,
+        item_count: 3,
+        intern_hits: [
+          { intern: "historian", color: "#facc15", node_ids: [2, 4], t_offset_ms: 1 },
+          { intern: "auditor", color: "#f43f5e", node_ids: [8, 1], t_offset_ms: 2 },
+        ],
+        spreading_edges: [[8, 3], [4, 3]],
+        convergence_ids: [2, 8],
+        selected_ids: [2, 8, 1],
+        scores: {
+          "2": { rerank: 0.93, vec_text: 0.87, bm25: 0.80, convergence: 0.15, final_score: 0.921 },
+          "8": { rerank: 0.81, vec_text: 0.65, bm25: 0.62, convergence: 0.10, final_score: 0.788 },
+          "1": { rerank: 0.77, vec_text: 0.72, bm25: 0.51, convergence: 0.0, final_score: 0.742 },
+        },
+      },
+      {
+        recall_id: "demo-trace-curiosity",
+        query: "provisional self-researched glaze & UniverseViewer",
+        intent: "broad_recall",
+        source: "curiosity",
+        created_at: now - 3600,
+        total_ms: 5.2,
+        item_count: 3,
+        intern_hits: [
+          { intern: "associator", color: "#a855f7", node_ids: [9, 5], t_offset_ms: 2 },
+          { intern: "visual", color: "#2dd4bf", node_ids: [6, 10], t_offset_ms: 3 },
+        ],
+        spreading_edges: [[9, 5], [10, 6]],
+        convergence_ids: [5, 6],
+        selected_ids: [9, 5, 6],
+        scores: {
+          "9": { rerank: 0.86, vec_text: 0.83, bm25: 0.71, convergence: 0.10, final_score: 0.855 },
+          "5": { rerank: 0.82, vec_text: 0.78, bm25: 0.65, convergence: 0.10, final_score: 0.812 },
+          "6": { rerank: 0.79, vec_text: 0.75, bm25: 0.54, convergence: 0.10, final_score: 0.782 },
+        },
+      },
+    ];
   }
 
   FG.api = {
@@ -89,9 +205,17 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/recall", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ query: query, depth: "fast", token_budget: 1500, source_label: "brain_ui" }),
       }).then(function (r) { return r.ok ? r.json() : null; });
+    },
+
+    loadTraces: function (base, limit) {
+      if (!base) return Promise.resolve({ traces: makeDemoTraces() });
+      var cap = Math.max(1, Math.min(200, limit || 50));
+      return getJSON(base, "/v1/viewer/traces?limit=" + cap).catch(function () {
+        return { traces: [] };
+      });
     },
 
     loadSettings: function (base) {
@@ -103,14 +227,64 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/settings", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(patch || {}),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
+    saveSettingsAsDefault: function (base) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/settings/save-default", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    resetSettingsDefaults: function (base) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/settings/reset", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    exportBackup: function (base, viewerSettings) {
+      if (!base) return Promise.resolve({ error: "Demo mode — start the live Locira server to export a backup." });
+      return fetch(base + "/v1/backup/export", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ viewer_settings: viewerSettings || null }),
+      }).then(function (r) {
+        if (!r.ok) {
+          return r.json().catch(function () { return { error: "HTTP " + r.status }; });
+        }
+        var fname = r.headers.get("X-Locira-Backup-Filename") || "locira-backup.tar.gz";
+        var disp = r.headers.get("Content-Disposition") || "";
+        var m = disp.match(/filename="([^"]+)"/);
+        if (m && m[1]) fname = m[1];
+        return r.blob().then(function (blob) { return { blob: blob, filename: fname }; });
+      }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    restoreBackup: function (base, file) {
+      if (!base) return Promise.resolve({ error: "Demo mode — start the live Locira server to restore a backup." });
+      return fetch(base + "/v1/backup/restore", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/gzip" }),
+        body: file,
+      }).then(function (r) {
+        return r.json().catch(function () { return { error: "HTTP " + r.status }; }).then(function (body) {
+          if (!r.ok && (!body || !body.error)) return { error: "HTTP " + r.status };
+          return body;
+        });
+      }).catch(function (err) { return { error: String(err) }; });
+    },
+
     runSleep: function (base) {
       if (!base) return Promise.resolve(null);
-      return fetch(base + "/v1/sleep", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      return fetch(base + "/v1/sleep", { method: "POST", headers: brainHeaders({ "Content-Type": "application/json" }), body: "{}" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; });
     },
@@ -119,7 +293,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/sleep/test", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(overrides || {}),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -128,7 +302,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/sleep/models", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(overrides || {}),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -137,7 +311,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/mcp", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           jsonrpc: "2.0", id: 1, method: "tools/call",
           params: { name: "locira_report_outcome", arguments: { item_id: itemId, outcome: outcome, session_id: "brain_ui" } },
@@ -147,14 +321,23 @@
 
     listPokes: function (base) {
       if (!base) return Promise.resolve({ pokes: [] });
-      return getJSON(base, "/v1/attention/pokes?scan=1&status=all&limit=40").catch(function () { return { pokes: [] }; });
+      return getJSON(base, "/v1/attention/pokes?scan=1&status=active&limit=50").catch(function () { return { pokes: [] }; });
+    },
+
+    clearPokes: function (base) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/clear", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
     resolvePoke: function (base, id, status, snoozeHours) {
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/attention/pokes/" + id + "/resolve", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ status: status, snooze_hours: snoozeHours || null, note: "Resolved via 3D HUD" }),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -163,9 +346,46 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/attention/dispatch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ poke_id: id || null, dry_run: dryRun !== false }),
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: id || null, dry_run: dryRun !== false }),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    testAttention: function (base, mode) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/test", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ mode: mode || "dry_run" }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    attentionStatus: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/attention/status").catch(function () { return null; });
+    },
+
+    processAttentionQueue: function (base, opts) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/process", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(opts || {}),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    openHermesDesktop: function (base) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/attention/open-desktop", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    listHarnesses: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/harnesses").catch(function () { return null; });
     },
 
     listSim: function (base) {
@@ -182,7 +402,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/rsi/tune-recall", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ apply: !!apply }),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -191,7 +411,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/rsi/rollback/" + runId, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: "{}",
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -210,8 +430,17 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/curiosity/seed", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ question: question, topic_path: topicPath || null }),
+      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    runCuriosity: function (base, opts) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/curiosity/run", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(opts || {}),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
@@ -219,7 +448,7 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/curiosity/discoveries/" + id + "/feedback", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ outcome: outcome, note: note || null, session_id: "brain_ui" }),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
@@ -233,7 +462,48 @@
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/self/traits/" + id, {
         method: "DELETE",
+        headers: brainHeaders(),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    },
+
+    getActiveBrain: function () {
+      return activeBrain;
+    },
+
+    setActiveBrain: function (id) {
+      activeBrain = (id && String(id).trim()) || "core";
+      try { localStorage.setItem(ACTIVE_BRAIN_KEY, activeBrain); } catch (_) {}
+      return activeBrain;
+    },
+
+    listBrains: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/brains", true).catch(function () { return null; });
+    },
+
+    createBrain: function (base, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    assignBrain: function (base, id, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + "/assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    unregisterBrain: function (base, id) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id), {
+        method: "DELETE",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
     },
   };
 })();

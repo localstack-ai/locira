@@ -124,10 +124,11 @@ impl DualBrainStore {
                 i64,
                 i64,
                 Option<String>,
+                i64,
             );
             let time_rows: Vec<TimeRow> = db.read(|conn| {
                 let mut stmt = conn.prepare(
-                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid
+                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid, ephemeral
                      FROM items
                      WHERE deleted_at IS NULL AND quarantined = 0 AND valid_until IS NULL
                        AND COALESCE(agent_id, '') != 'locira_self'
@@ -147,6 +148,7 @@ impl DualBrainStore {
                             r.get(7)?,
                             r.get(8)?,
                             r.get(9)?,
+                            r.get(10)?,
                         ))
                     })?
                     .filter_map(|r| r.ok())
@@ -154,7 +156,7 @@ impl DualBrainStore {
 
                 // Also scan recent reminders / rules / notes for explicit date/reminder text
                 let mut stmt2 = conn.prepare(
-                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid
+                    "SELECT id, kind, title, content, pinned, event_time, salience_score, last_accessed, created_at, project_uid, ephemeral
                      FROM items
                      WHERE deleted_at IS NULL AND quarantined = 0 AND valid_until IS NULL
                        AND COALESCE(agent_id, '') != 'locira_self'
@@ -174,6 +176,7 @@ impl DualBrainStore {
                             r.get(7)?,
                             r.get(8)?,
                             r.get(9)?,
+                            r.get(10)?,
                         ))
                     })?
                     .filter_map(|r| r.ok())
@@ -186,11 +189,35 @@ impl DualBrainStore {
                 Ok(out)
             })?;
 
-            for (item_id, _k, title, content_opt, pinned_i, event_time, sal, last_acc, created_at, p_uid) in time_rows {
+            for (item_id, item_kind, title, content_opt, pinned_i, event_time, sal, last_acc, created_at, p_uid, ephemeral_i) in time_rows {
                 let text_all = format!("{title} {}", content_opt.as_deref().unwrap_or(""));
+                let upper = text_all.to_ascii_uppercase();
+                if upper.contains("[LOCIRA ATTENTION POKE")
+                    || upper.contains("[LOCIRA CURIOSITY")
+                    || upper.contains("[LOCIRA DISCOVERY")
+                {
+                    continue;
+                }
                 let is_bday = attention::is_birthday(&text_all);
                 let is_rem = attention::is_explicit_reminder(&text_all);
-                let due_at = event_time.or_else(|| attention::parse_due_date(&text_all, created_at));
+                let is_comet = item_kind == "comet" || ephemeral_i != 0;
+                let has_cue = attention::has_deadline_cue(&text_all);
+                if !is_comet && !is_bday && !is_rem && !has_cue {
+                    continue;
+                }
+                let due_at = if is_comet || is_bday {
+                    event_time.or_else(|| attention::parse_due_date(&text_all, created_at))
+                } else {
+                    attention::parse_due_date(&text_all, created_at)
+                        .or(if has_cue { event_time } else { None })
+                };
+                if !is_comet && !is_bday {
+                    if let Some(d) = due_at {
+                        if d < now - 7 * 86_400 {
+                            continue;
+                        }
+                    }
+                }
                 if due_at.is_none() && !is_rem && !is_bday {
                     continue;
                 }
@@ -422,7 +449,12 @@ impl DualBrainStore {
                                    last_poked_at, snoozed_until, attempt_count, last_dispatch_result,
                                    created_at, updated_at
                             FROM attention_items";
-            if let Some(st) = status_filter.filter(|s| !s.trim().is_empty() && *s != "all") {
+            if st_eq_active(status_filter) {
+                let mut stmt = conn.prepare(&format!("{base_sql} WHERE status IN ('in_flight', 'open') ORDER BY CASE status WHEN 'in_flight' THEN 0 ELSE 1 END, score DESC, updated_at DESC LIMIT ?1"))?;
+                for r in stmt.query_map(params![limit as i64], Self::row_to_attention_item)?.flatten() {
+                    rows.push(r);
+                }
+            } else if let Some(st) = status_filter.filter(|s| !s.trim().is_empty() && *s != "all") {
                 let mut stmt = conn.prepare(&format!("{base_sql} WHERE status = ?1 ORDER BY score DESC, updated_at DESC LIMIT ?2"))?;
                 for r in stmt.query_map(params![st, limit as i64], Self::row_to_attention_item)?.flatten() {
                     rows.push(r);
@@ -433,6 +465,26 @@ impl DualBrainStore {
                     rows.push(r);
                 }
             }
+            Ok(rows)
+        })
+    }
+
+    pub fn list_open_curiosity_pokes(&self, limit: usize) -> Result<Vec<AttentionItem>> {
+        self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, dedupe_key, kind, brain_region, title, body, project_uid, project_root,
+                        source_store, source_item_id, due_at, score, status, autonomy,
+                        last_poked_at, snoozed_until, attempt_count, last_dispatch_result,
+                        created_at, updated_at
+                 FROM attention_items
+                 WHERE kind = 'curiosity_gap' AND status = 'open'
+                 ORDER BY updated_at DESC, score DESC
+                 LIMIT ?1",
+            )?;
+            let rows: Vec<AttentionItem> = stmt
+                .query_map(params![limit.max(1) as i64], Self::row_to_attention_item)?
+                .flatten()
+                .collect();
             Ok(rows)
         })
     }
@@ -582,6 +634,19 @@ impl DualBrainStore {
         Ok(item)
     }
 
+    pub fn clear_attention_pokes(&self) -> Result<usize> {
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE attention_items
+                 SET status = 'done', updated_at = ?1, last_dispatch_result = COALESCE(last_dispatch_result, 'Cleared via HUD')
+                 WHERE status IN ('open', 'in_flight', 'snoozed')",
+                params![now],
+            )?;
+            Ok(changed)
+        })
+    }
+
     pub fn mark_attention_in_flight(&self, id: i64) -> Result<bool> {
         let now = Utc::now().timestamp();
         let max_attempts = self.config.read().attention.max_attempts.max(1) as i64;
@@ -646,4 +711,24 @@ impl DualBrainStore {
         })
     }
 
+    /// Re-open any `in_flight` pokes left behind if the server restarted mid-run.
+    pub fn recover_stale_in_flight_pokes(&self) -> Result<usize> {
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE attention_items
+                 SET status = 'open',
+                     last_dispatch_result = 'Recovered after server restart',
+                     updated_at = ?1
+                 WHERE status = 'in_flight'",
+                params![now],
+            )?;
+            Ok(changed)
+        })
+    }
+
+}
+
+fn st_eq_active(status_filter: Option<&str>) -> bool {
+    status_filter.is_some_and(|s| s.trim().eq_ignore_ascii_case("active"))
 }

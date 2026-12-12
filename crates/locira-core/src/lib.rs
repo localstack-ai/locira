@@ -1,6 +1,7 @@
 pub mod ambient;
 pub mod attention;
 pub mod belief;
+pub mod brains;
 pub mod config;
 pub mod mastery;
 pub mod region;

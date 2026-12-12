@@ -376,7 +376,24 @@ class LociraMemoryProvider:
         if self._agent_context != "primary" or self._closed or not self._sync_turns:
             return
         text = str(user_content or "").strip()
-        if not text or len(text) < 16 or _is_trivial(text) or not messages:
+        low = text.lower()
+        _skip_markers = (
+            "[locira attention poke",
+            "[locira curiosity",
+            "[locira discovery",
+            "[cronjob ",
+            "[async delegation",
+            "[important:",
+            "a background fan-out unit",
+            "[the user sent an image",
+        )
+        if (
+            not text
+            or len(text) < 16
+            or _is_trivial(text)
+            or not messages
+            or any(m in low for m in _skip_markers)
+        ):
             return
         sid = session_id or self._session_id or "hermes"
         title = f"Turn {sid[:24]}: {text[:48]}"

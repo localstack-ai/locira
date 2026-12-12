@@ -15,13 +15,25 @@ pub fn discover_transcript_files(
     let enabled: std::collections::HashSet<String> =
         sources.iter().map(|s| s.trim().to_ascii_lowercase()).collect();
 
-    let candidates: [(&str, PathBuf, &[&str]); 5] = [
+    let mut candidates: Vec<(&str, PathBuf, &[&str])> = vec![
         ("claude-code", home_dir.join(".claude/projects"), &["jsonl"]),
         ("codex", home_dir.join(".codex/sessions"), &["jsonl"]),
         ("gemini-cli", home_dir.join(".gemini/tmp"), &["json"]),
         ("opencode", home_dir.join(".local/share/opencode"), &["json", "jsonl"]),
         ("hermes", home_dir.join(".hermes/sessions"), &["jsonl", "json"]),
+        ("pi", home_dir.join(".pi"), &["jsonl", "json"]),
+        ("antigravity", home_dir.join(".gemini/antigravity/brain"), &["jsonl", "json"]),
+        ("openclaw", home_dir.join(".openclaw"), &["jsonl", "json"]),
     ];
+
+    if let Ok(entries) = std::fs::read_dir(home_dir.join(".hermes/profiles")) {
+        for ent in entries.flatten() {
+            let p = ent.path().join("sessions");
+            if p.is_dir() {
+                candidates.push(("hermes", p, &["jsonl", "json"]));
+            }
+        }
+    }
 
     for (agent, root, exts) in candidates {
         if !enabled.is_empty() && !enabled.contains(agent) {
