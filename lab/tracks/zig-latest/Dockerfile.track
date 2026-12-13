@@ -1,0 +1,62 @@
+FROM locira-hermes-lab-base:latest
+
+USER root
+
+# Download and verify the latest stable Zig release for x86_64-linux
+RUN python3 - <<'PY'
+import hashlib, json, re, subprocess, tarfile, urllib.request
+from pathlib import Path
+
+with urllib.request.urlopen("https://ziglang.org/download/index.json", timeout=30) as r:
+    index = json.loads(r.read().decode("utf-8"))
+
+def ver_key(v: str):
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", v)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+candidates = []
+for k, info in index.items():
+    vk = ver_key(k)
+    if vk and isinstance(info, dict) and "x86_64-linux" in info:
+        candidates.append((vk, k, info["x86_64-linux"]))
+
+if not candidates:
+    raise RuntimeError("No stable x86_64-linux Zig release found in download index")
+
+candidates.sort(reverse=True)
+_, version, meta = candidates[0]
+url = meta["tarball"]
+expected_sha = meta["shasum"]
+print(f"Installing latest stable Zig {version} from {url}")
+
+tgz_path = Path("/tmp/zig.tar.xz")
+urllib.request.urlretrieve(url, tgz_path)
+
+actual_sha = hashlib.sha256(tgz_path.read_bytes()).hexdigest()
+if actual_sha != expected_sha:
+    raise RuntimeError(f"SHA256 mismatch: {actual_sha} != {expected_sha}")
+
+extract_tmp = Path("/tmp/zig-extract")
+extract_tmp.mkdir(parents=True, exist_ok=True)
+subprocess.run(["tar", "-xJf", str(tgz_path), "-C", str(extract_tmp)], check=True)
+inner_dirs = [p for p in extract_tmp.iterdir() if p.is_dir()]
+if len(inner_dirs) != 1:
+    raise RuntimeError(f"Unexpected archive layout: {inner_dirs}")
+
+zig_dir = Path("/opt/zig")
+if zig_dir.exists():
+    import shutil
+    shutil.rmtree(zig_dir)
+inner_dirs[0].rename(zig_dir)
+tgz_path.unlink()
+extract_tmp.rmdir()
+(zig_dir / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+PY
+
+RUN ln -sf /opt/zig/zig /usr/local/bin/zig && zig version
+
+COPY track.json seeds.json practice_tasks.json verify.py /opt/track/
+RUN chmod +x /opt/track/verify.py && chown -R labuser:labuser /opt/track
+
+USER labuser
+WORKDIR /home/labuser

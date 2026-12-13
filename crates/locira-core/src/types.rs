@@ -930,6 +930,12 @@ pub struct DiscoveryItem {
     pub sources: Vec<serde_json::Value>,
     pub curiosity_depth: u8,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback_outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -944,6 +950,12 @@ pub struct CuriosityStatus {
     pub open_curiosity_pokes: usize,
     pub queued_seeds: usize,
     pub discoveries_count: usize,
+    #[serde(default)]
+    pub pending_discoveries: usize,
+    #[serde(default)]
+    pub verified_discoveries: usize,
+    #[serde(default)]
+    pub debunked_discoveries: usize,
     pub base_temperament: String,
     pub self_model_enabled: bool,
 }

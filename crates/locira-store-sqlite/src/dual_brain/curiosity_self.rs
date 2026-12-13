@@ -13,10 +13,67 @@ impl DualBrainStore {
     }
 
 
+    pub(super) fn infer_empirical_verdict(
+        title: &str,
+        content: &str,
+        meta: &Value,
+    ) -> Option<bool> {
+        if let Some(b) = meta.get("validated").and_then(|v| v.as_bool()) {
+            return Some(b);
+        }
+        if let Some(v) = meta.get("verdict").and_then(|s| s.as_str()) {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "verified" | "confirmed" | "loved" | "success" => return Some(true),
+                "refuted" | "debunked" | "disproved" | "flopped" | "failure" => return Some(false),
+                "partial" | "pending" | "unverified" => return None,
+                _ => {}
+            }
+        }
+        let combined = format!("{title}\n{content}");
+        let upper = combined.to_ascii_uppercase();
+        if upper.contains("VERDICT: REFUTED")
+            || upper.contains("VERDICT: DEBUNKED")
+            || upper.contains("[REFUTED]")
+            || upper.contains("[DEBUNKED]")
+        {
+            return Some(false);
+        }
+        let has_positive = combined.contains("VERDICT: VERIFIED")
+            || combined.contains("[VERIFIED]")
+            || combined.contains("VERIFIED empirically")
+            || combined.contains("VERIFIED:")
+            || combined.to_ascii_lowercase().contains("empirically verified")
+            || combined.to_ascii_lowercase().contains("empirically tested")
+            || title.trim_start().to_ascii_uppercase().starts_with("VERIFIED ")
+            || content.trim_start().to_ascii_uppercase().starts_with("VERIFIED ");
+        if has_positive
+            && !upper.contains("UNVERIFIED")
+            && !upper.contains("NOT VERIFIED")
+            && !upper.contains("PARTIAL")
+            && !upper.contains("REFUTED")
+            && !upper.contains("DEBUNKED")
+        {
+            return Some(true);
+        }
+        None
+    }
+
+    pub(super) fn close_discovery_share_poke(&self, target: StoreTarget, item_id: i64, now: i64) {
+        let ds_key = format!("discovery_share:{}:{item_id}", target.as_str());
+        let _ = self.permanent_db.write(|conn| {
+            conn.execute(
+                "UPDATE attention_items SET status = 'done', updated_at = ?1 WHERE dedupe_key = ?2",
+                params![now, ds_key],
+            )?;
+            Ok(())
+        });
+    }
+
     pub(super) fn evaluate_discovery_share(
         &self,
         target: StoreTarget,
         item_id: i64,
+        item_kind: ItemKind,
         title: &str,
         content: &str,
         meta_json: &str,
@@ -48,6 +105,64 @@ impl DualBrainStore {
                 .is_some_and(|b| b > 0.0);
 
         let discovery_score = attention::score_discovery(novelty, relevance, cross_bridge);
+        let empirical_verdict = Self::infer_empirical_verdict(title, content, &meta_val);
+
+        if matches!(empirical_verdict, Some(true))
+            || (empirical_verdict == Some(false) && item_kind == ItemKind::Warning)
+        {
+            if let Some(obj) = meta_val.as_object_mut() {
+                obj.insert("discovery_score".into(), serde_json::json!(discovery_score));
+                obj.insert("discovery_shared".into(), serde_json::json!(false));
+                obj.insert("validated".into(), serde_json::json!(true));
+                obj.insert("validation_source".into(), serde_json::json!("auto_empirical"));
+                obj.insert("feedback_outcome".into(), serde_json::json!("verified"));
+                if !obj.contains_key("curiosity_depth") {
+                    obj.insert("curiosity_depth".into(), serde_json::json!(1));
+                }
+            }
+            let updated_meta = meta_val.to_string();
+            db.write(|conn| {
+                conn.execute(
+                    "UPDATE items
+                     SET trust_score = MIN(0.95, MAX(trust_score + 0.15, 0.85)),
+                         salience_score = MIN(1.0, salience_score + 0.10),
+                         metadata_json = ?1,
+                         updated_at = ?2
+                     WHERE id = ?3",
+                    params![updated_meta, now, item_id],
+                )?;
+                Ok(())
+            })?;
+            return Ok(false);
+        }
+
+        if empirical_verdict == Some(false) && item_kind != ItemKind::Warning {
+            if let Some(obj) = meta_val.as_object_mut() {
+                obj.insert("discovery_score".into(), serde_json::json!(discovery_score));
+                obj.insert("discovery_shared".into(), serde_json::json!(false));
+                obj.insert("validated".into(), serde_json::json!(false));
+                obj.insert("validation_source".into(), serde_json::json!("auto_empirical"));
+                obj.insert("feedback_outcome".into(), serde_json::json!("debunked"));
+                if !obj.contains_key("curiosity_depth") {
+                    obj.insert("curiosity_depth".into(), serde_json::json!(1));
+                }
+            }
+            let updated_meta = meta_val.to_string();
+            db.write(|conn| {
+                conn.execute(
+                    "UPDATE items
+                     SET trust_score = 0.20,
+                         metadata_json = ?1,
+                         updated_at = ?2
+                     WHERE id = ?3",
+                    params![updated_meta, now, item_id],
+                )?;
+                Ok(())
+            })?;
+            let _ = self.set_quarantine(target, item_id, true);
+            return Ok(false);
+        }
+
         let share_thresh = if cfg.enabled {
             cfg.share_threshold()
         } else {
@@ -787,6 +902,16 @@ impl DualBrainStore {
         unshared_only: bool,
         topic_path: Option<&str>,
     ) -> Result<Vec<DiscoveryItem>> {
+        self.list_discoveries_filtered(limit, unshared_only, topic_path, false)
+    }
+
+    pub fn list_discoveries_filtered(
+        &self,
+        limit: usize,
+        unshared_only: bool,
+        topic_path: Option<&str>,
+        include_resolved: bool,
+    ) -> Result<Vec<DiscoveryItem>> {
         let mut out = Vec::new();
         let mut seen_uids = HashSet::new();
         let mut stores = vec![self.permanent_db.clone()];
@@ -796,17 +921,17 @@ impl DualBrainStore {
         let topic_filter = topic_path.map(|t| t.trim().trim_matches('/').to_ascii_lowercase());
 
         for db in stores {
-            let rows: Vec<DiscoveryItem> = db.read(|conn| {
+            let rows: Vec<(DiscoveryItem, i64)> = db.read(|conn| {
                 let mut stmt = conn.prepare(
                     "SELECT i.id, i.uid, i.title, COALESCE(i.content, ''), t.path,
-                            i.brain_region, i.trust_score, i.metadata_json, i.created_at
+                            i.brain_region, i.trust_score, i.metadata_json, i.created_at, i.quarantined
                      FROM items i
                      LEFT JOIN topics t ON t.id = i.topic_id
                      WHERE i.deleted_at IS NULL AND i.origin = 'self_researched'
                      ORDER BY i.created_at DESC
                      LIMIT ?1",
                 )?;
-                let mapped = stmt.query_map(params![limit.max(1) as i64 * 2], |r| {
+                let mapped = stmt.query_map(params![limit.max(1) as i64 * 4], |r| {
                     let meta_s: String = r.get(7)?;
                     let meta: Value = serde_json::from_str(&meta_s).unwrap_or(Value::Null);
                     let disc_score = meta
@@ -826,27 +951,46 @@ impl DualBrainStore {
                         .and_then(|v| v.as_array())
                         .cloned()
                         .unwrap_or_default();
+                    let validated = meta.get("validated").and_then(|v| v.as_bool());
+                    let validation_source = meta
+                        .get("validation_source")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let feedback_outcome = meta
+                        .get("feedback_outcome")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
                     let reg_s: String = r.get(5)?;
-                    Ok(DiscoveryItem {
-                        id: r.get(0)?,
-                        uid: r.get(1)?,
-                        title: r.get(2)?,
-                        content: r.get(3)?,
-                        topic_path: r.get(4)?,
-                        brain_region: BrainRegion::from_str(&reg_s).unwrap_or(BrainRegion::Neocortex),
-                        trust_score: r.get(6)?,
-                        discovery_score: disc_score,
-                        shared,
-                        sources,
-                        curiosity_depth: depth,
-                        created_at: r.get(8)?,
-                    })
+                    let quarantined: i64 = r.get(9)?;
+                    Ok((
+                        DiscoveryItem {
+                            id: r.get(0)?,
+                            uid: r.get(1)?,
+                            title: r.get(2)?,
+                            content: r.get(3)?,
+                            topic_path: r.get(4)?,
+                            brain_region: BrainRegion::from_str(&reg_s).unwrap_or(BrainRegion::Neocortex),
+                            trust_score: r.get(6)?,
+                            discovery_score: disc_score,
+                            shared,
+                            sources,
+                            curiosity_depth: depth,
+                            created_at: r.get(8)?,
+                            validated,
+                            validation_source,
+                            feedback_outcome,
+                        },
+                        quarantined,
+                    ))
                 })?;
                 Ok(mapped.filter_map(|r| r.ok()).collect())
             })?;
 
-            for d in rows {
+            for (d, quar) in rows {
                 if !seen_uids.insert(d.uid.clone()) {
+                    continue;
+                }
+                if !include_resolved && (d.validated.is_some() || quar != 0) {
                     continue;
                 }
                 if unshared_only && d.shared {
@@ -870,6 +1014,155 @@ impl DualBrainStore {
         Ok(out)
     }
 
+    pub fn auto_validate_discoveries(&self, target: StoreTarget) -> Result<(usize, usize)> {
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp();
+
+        let pending_rows: Vec<(i64, String, String, String, f64, i64, i64, String)> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, kind, title, COALESCE(content, ''), trust_score, quarantined, access_count, metadata_json
+                 FROM items
+                 WHERE deleted_at IS NULL
+                   AND origin = 'self_researched'
+                   AND (NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.validated') IS NULL)",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })?;
+            Ok(mapped.filter_map(|r| r.ok()).collect())
+        })?;
+
+        let mut verified = 0usize;
+        let mut debunked = 0usize;
+
+        for (id, kind_str, title, content, trust_score, quarantined, access_count, meta_s) in pending_rows {
+            let (lesson_info, has_strong_contradiction): (Option<(String, i64, i64)>, bool) = db.read(|conn| {
+                let l_opt: Option<(String, i64, i64)> = conn
+                    .query_row(
+                        "SELECT stage, success_count, failure_count FROM lessons WHERE item_id = ?1",
+                        params![id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                let contra: bool = conn
+                    .query_row(
+                        "SELECT 1 FROM edges e
+                         JOIN items src ON src.id = e.src_id
+                         WHERE e.dst_id = ?1 AND e.rel = 'contradicts' AND e.valid_until IS NULL
+                           AND src.deleted_at IS NULL AND src.trust_score >= 0.85
+                         LIMIT 1",
+                        params![id],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                Ok((l_opt, contra))
+            })?;
+
+            let mut meta_val: Value =
+                serde_json::from_str(&meta_s).unwrap_or_else(|_| serde_json::json!({}));
+            let verdict = Self::infer_empirical_verdict(&title, &content, &meta_val);
+
+            let debunk_src: Option<&'static str> = if quarantined != 0 {
+                Some("auto_quarantine")
+            } else if trust_score <= 0.35 {
+                Some("auto_low_trust")
+            } else if has_strong_contradiction {
+                Some("auto_contradiction")
+            } else if kind_str != "warning" && verdict == Some(false) {
+                Some("auto_empirical")
+            } else {
+                None
+            };
+
+            if let Some(src) = debunk_src {
+                if let Some(obj) = meta_val.as_object_mut() {
+                    obj.insert("validated".into(), serde_json::json!(false));
+                    obj.insert("validation_source".into(), serde_json::json!(src));
+                    obj.insert("feedback_outcome".into(), serde_json::json!("debunked"));
+                }
+                let updated_meta = meta_val.to_string();
+                db.write(|conn| {
+                    conn.execute(
+                        "UPDATE items
+                         SET trust_score = MIN(trust_score, 0.25),
+                             metadata_json = ?1,
+                             updated_at = ?2
+                         WHERE id = ?3",
+                        params![updated_meta, now, id],
+                    )?;
+                    Ok(())
+                })?;
+                let _ = self.set_quarantine(target, id, true);
+                self.close_discovery_share_poke(target, id, now);
+                debunked += 1;
+                continue;
+            }
+
+            let mastery_ok = lesson_info.as_ref().is_some_and(|(stage, succ, fail)| {
+                matches!(stage.as_str(), "probationary" | "graduated")
+                    || (*succ >= 2 && *fail == 0)
+            });
+            let verify_src: Option<&'static str> = if mastery_ok {
+                Some("auto_mastery")
+            } else if access_count >= 2 && trust_score >= 0.65 {
+                Some("auto_usage")
+            } else if verdict == Some(true) || (kind_str == "warning" && verdict == Some(false)) {
+                Some("auto_empirical")
+            } else {
+                None
+            };
+
+            if let Some(src) = verify_src {
+                if let Some(obj) = meta_val.as_object_mut() {
+                    obj.insert("validated".into(), serde_json::json!(true));
+                    obj.insert("validation_source".into(), serde_json::json!(src));
+                    obj.insert("feedback_outcome".into(), serde_json::json!("verified"));
+                }
+                let updated_meta = meta_val.to_string();
+                db.write(|conn| {
+                    conn.execute(
+                        "UPDATE items
+                         SET trust_score = MIN(0.95, MAX(trust_score + 0.15, 0.85)),
+                             salience_score = MIN(1.0, salience_score + 0.10),
+                             metadata_json = ?1,
+                             updated_at = ?2
+                         WHERE id = ?3",
+                        params![updated_meta, now, id],
+                    )?;
+                    Ok(())
+                })?;
+                self.close_discovery_share_poke(target, id, now);
+                verified += 1;
+            }
+        }
+
+        Ok((verified, debunked))
+    }
+
+    pub fn auto_validate_all_discoveries(&self) -> Result<(usize, usize)> {
+        let mut total_verified = 0usize;
+        let mut total_debunked = 0usize;
+        if self.project_db.is_some() {
+            let (v, d) = self.auto_validate_discoveries(StoreTarget::Project)?;
+            total_verified += v;
+            total_debunked += d;
+        }
+        let (v, d) = self.auto_validate_discoveries(StoreTarget::Permanent)?;
+        total_verified += v;
+        total_debunked += d;
+        Ok((total_verified, total_debunked))
+    }
+
     pub fn curiosity_status(&self) -> Result<CuriosityStatus> {
         let cur = self.config.read().curiosity.clone();
         let now = Utc::now().timestamp();
@@ -890,12 +1183,15 @@ impl DualBrainStore {
 
         let mut queued_seeds = 0usize;
         let mut discoveries_count = 0usize;
+        let mut pending_discoveries = 0usize;
+        let mut verified_discoveries = 0usize;
+        let mut debunked_discoveries = 0usize;
         let mut stores = vec![self.permanent_db.clone()];
         if let Some(ref p) = self.project_db {
             stores.push(p.clone());
         }
         for db in stores {
-            let (s_cnt, d_cnt): (usize, usize) = db.read(|conn| {
+            let (s_cnt, d_cnt, p_cnt, v_cnt, b_cnt): (usize, usize, usize, usize, usize) = db.read(|conn| {
                 let s: i64 = conn.query_row(
                     "SELECT COUNT(*) FROM items
                      WHERE deleted_at IS NULL AND json_valid(metadata_json)
@@ -909,10 +1205,42 @@ impl DualBrainStore {
                     [],
                     |r| r.get(0),
                 )?;
-                Ok((s.max(0) as usize, d.max(0) as usize))
+                let p: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM items
+                     WHERE deleted_at IS NULL AND origin = 'self_researched'
+                       AND quarantined = 0
+                       AND (NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.validated') IS NULL)",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let v: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM items
+                     WHERE deleted_at IS NULL AND origin = 'self_researched'
+                       AND quarantined = 0
+                       AND json_valid(metadata_json) AND json_extract(metadata_json, '$.validated') = 1",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let b: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM items
+                     WHERE deleted_at IS NULL AND origin = 'self_researched'
+                       AND (quarantined = 1 OR (json_valid(metadata_json) AND json_extract(metadata_json, '$.validated') = 0))",
+                    [],
+                    |r| r.get(0),
+                )?;
+                Ok((
+                    s.max(0) as usize,
+                    d.max(0) as usize,
+                    p.max(0) as usize,
+                    v.max(0) as usize,
+                    b.max(0) as usize,
+                ))
             })?;
             queued_seeds += s_cnt;
             discoveries_count += d_cnt;
+            pending_discoveries += p_cnt;
+            verified_discoveries += v_cnt;
+            debunked_discoveries += b_cnt;
         }
 
         Ok(CuriosityStatus {
@@ -925,6 +1253,9 @@ impl DualBrainStore {
             open_curiosity_pokes,
             queued_seeds,
             discoveries_count,
+            pending_discoveries,
+            verified_discoveries,
+            debunked_discoveries,
             base_temperament: cur.base_temperament,
             self_model_enabled: cur.self_model_enabled,
         })
@@ -978,12 +1309,23 @@ impl DualBrainStore {
         let mut meta_val: Value =
             serde_json::from_str(&meta_str).unwrap_or_else(|_| serde_json::json!({}));
 
+        let validation_source = if matches!(session_id, "brain_ui" | "http_ui") {
+            "manual"
+        } else {
+            "auto_agent"
+        };
         let mut taste_event: Option<(String, String, f64)> = None;
         match norm.as_str() {
-            "loved" | "success" | "liked" => {
+            "loved" | "success" | "liked" | "verified" | "confirmed" => {
+                let fb_outcome = if matches!(norm.as_str(), "verified" | "confirmed") {
+                    "verified"
+                } else {
+                    "loved"
+                };
                 if let Some(obj) = meta_val.as_object_mut() {
                     obj.insert("validated".into(), serde_json::json!(true));
-                    obj.insert("feedback_outcome".into(), serde_json::json!("loved"));
+                    obj.insert("validation_source".into(), serde_json::json!(validation_source));
+                    obj.insert("feedback_outcome".into(), serde_json::json!(fb_outcome));
                     if let Some(n) = note {
                         obj.insert("feedback_note".into(), serde_json::json!(scrub_secrets(n)));
                     }
@@ -1024,10 +1366,16 @@ impl DualBrainStore {
                     taste_event = Some(("likes".into(), found_title.clone(), 0.85));
                 }
             }
-            "flopped" | "failure" | "disliked" => {
+            "flopped" | "failure" | "disliked" | "debunked" | "refuted" => {
+                let fb_outcome = if matches!(norm.as_str(), "debunked" | "refuted") {
+                    "debunked"
+                } else {
+                    "flopped"
+                };
                 if let Some(obj) = meta_val.as_object_mut() {
                     obj.insert("validated".into(), serde_json::json!(false));
-                    obj.insert("feedback_outcome".into(), serde_json::json!("flopped"));
+                    obj.insert("validation_source".into(), serde_json::json!(validation_source));
+                    obj.insert("feedback_outcome".into(), serde_json::json!(fb_outcome));
                     if let Some(n) = note {
                         obj.insert("feedback_note".into(), serde_json::json!(scrub_secrets(n)));
                     }
@@ -1085,15 +1433,7 @@ impl DualBrainStore {
             }
         }
 
-        // Also mark any matching discovery_share poke as Done
-        let ds_key = format!("discovery_share:{}:{item_id}", target.as_str());
-        let _ = self.permanent_db.write(|conn| {
-            conn.execute(
-                "UPDATE attention_items SET status = 'done', updated_at = ?1 WHERE dedupe_key = ?2",
-                params![now, ds_key],
-            )?;
-            Ok(())
-        });
+        self.close_discovery_share_poke(target, item_id, now);
 
         Ok(serde_json::json!({
             "item_id": item_id,

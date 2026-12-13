@@ -1,0 +1,98 @@
+[
+  {
+    "id": "lt1_rev_acc",
+    "tier": 1,
+    "topic": "lean4/induction-generalization",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include these exact definitions and prove `revAcc_eq` without `sorry`:\n```lean\ndef revSlow {α : Type} : List α → List α\n  | [] => []\n  | x :: xs => revSlow xs ++ [x]\n\ndef revAcc {α : Type} : List α → List α → List α\n  | [], acc => acc\n  | x :: xs, acc => revAcc xs (x :: acc)\n\ntheorem revAcc_eq {α : Type} (xs : List α) : revAcc xs [] = revSlow xs := by\n  ...\n```",
+    "harness": "import solution\nexample : revAcc [1, 2, 3] [] = [3, 2, 1] := rfl\nexample : ∀ {α : Type} (xs : List α), revAcc xs [] = revSlow xs := @revAcc_eq\n#print axioms revAcc_eq\n"
+  },
+  {
+    "id": "lt2_tree_inorder_mirror",
+    "tier": 1,
+    "topic": "lean4/list-and-simp-lemmas",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include these exact definitions and prove `inorder_mirror` without `sorry`:\n```lean\ninductive BTree (α : Type) where\n  | leaf : BTree α\n  | node : BTree α → α → BTree α → BTree α\n\ndef mirror {α : Type} : BTree α → BTree α\n  | .leaf => .leaf\n  | .node l v r => .node (mirror r) v (mirror l)\n\ndef inorder {α : Type} : BTree α → List α\n  | .leaf => []\n  | .node l v r => inorder l ++ [v] ++ inorder r\n\ntheorem inorder_mirror {α : Type} (t : BTree α) :\n    inorder (mirror t) = (inorder t).reverse := by\n  ...\n```",
+    "harness": "import solution\nexample : inorder (mirror (BTree.node (BTree.node .leaf 1 .leaf) 2 (BTree.node .leaf 3 .leaf))) = [3, 2, 1] := rfl\nexample : ∀ {α : Type} (t : BTree α), inorder (mirror t) = (inorder t).reverse := @inorder_mirror\n#print axioms inorder_mirror\n"
+  },
+  {
+    "id": "lt3_sum_squares",
+    "tier": 1,
+    "topic": "lean4/nonlinear-arith",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `sumSq` and prove `sumSq_formula` without `sorry`:\n```lean\ndef sumSq : Nat → Nat\n  | 0 => 0\n  | n + 1 => sumSq n + (n + 1) * (n + 1)\n\ntheorem sumSq_formula (n : Nat) : 6 * sumSq n = n * (n + 1) * (2 * n + 1) := by\n  ...\n```",
+    "harness": "import solution\nexample : sumSq 4 = 30 := rfl\nexample : ∀ n : Nat, 6 * sumSq n = n * (n + 1) * (2 * n + 1) := @sumSq_formula\n#print axioms sumSq_formula\n"
+  },
+  {
+    "id": "lt4_filter_length",
+    "tier": 1,
+    "topic": "lean4/list-and-simp-lemmas",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `myFilter` and prove `myFilter_length_le` without `sorry`:\n```lean\ndef myFilter {α : Type} (p : α → Bool) : List α → List α\n  | [] => []\n  | x :: xs => if p x then x :: myFilter p xs else myFilter p xs\n\ntheorem myFilter_length_le {α : Type} (p : α → Bool) (xs : List α) :\n    (myFilter p xs).length ≤ xs.length := by\n  ...\n```",
+    "harness": "import solution\nexample : myFilter (fun x => x > 2) [1, 3, 2, 5] = [3, 5] := rfl\nexample : ∀ {α : Type} (p : α → Bool) (xs : List α), (myFilter p xs).length ≤ xs.length := @myFilter_length_le\n#print axioms myFilter_length_le\n"
+  },
+  {
+    "id": "lt5_cantor",
+    "tier": 2,
+    "topic": "lean4/core-tactics",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, define `Surjective` and prove Cantor's theorem `cantor_not_surjective` without `sorry`:\n```lean\ndef Surjective {α β : Type} (f : α → β) : Prop :=\n  ∀ b : β, ∃ a : α, f a = b\n\ntheorem cantor_not_surjective {α : Type} (f : α → (α → Bool)) :\n    ¬ Surjective f := by\n  ...\n```",
+    "harness": "import solution\nexample : ∀ {α : Type} (f : α → (α → Bool)), ¬ Surjective f := @cantor_not_surjective\n#print axioms cantor_not_surjective\n"
+  },
+  {
+    "id": "lt6_insertion_sort_sorted",
+    "tier": 2,
+    "topic": "lean4/sorting-invariants",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include these exact definitions and prove `insertionSort_sorted` without `sorry`:\n```lean\ndef insertNat (x : Nat) : List Nat → List Nat\n  | [] => [x]\n  | y :: ys => if x ≤ y then x :: y :: ys else y :: insertNat x ys\n\ndef insertionSort : List Nat → List Nat\n  | [] => []\n  | x :: xs => insertNat x (insertionSort xs)\n\ninductive Sorted : List Nat → Prop where\n  | nil : Sorted []\n  | single (x : Nat) : Sorted [x]\n  | cons {x y : Nat} {ys : List Nat} : x ≤ y → Sorted (y :: ys) → Sorted (x :: y :: ys)\n\ntheorem insertionSort_sorted (xs : List Nat) : Sorted (insertionSort xs) := by\n  ...\n```",
+    "harness": "import solution\nexample : insertionSort [3, 1, 4, 1, 5] = [1, 1, 3, 4, 5] := rfl\nexample : ∀ xs : List Nat, Sorted (insertionSort xs) := @insertionSort_sorted\n#print axioms insertionSort_sorted\n"
+  },
+  {
+    "id": "lt7_insertion_sort_count",
+    "tier": 2,
+    "topic": "lean4/sorting-invariants",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include these exact definitions and prove `insertionSort_count` without `sorry`:\n```lean\ndef insertNat (x : Nat) : List Nat → List Nat\n  | [] => [x]\n  | y :: ys => if x ≤ y then x :: y :: ys else y :: insertNat x ys\n\ndef insertionSort : List Nat → List Nat\n  | [] => []\n  | x :: xs => insertNat x (insertionSort xs)\n\ndef countNat (k : Nat) : List Nat → Nat\n  | [] => 0\n  | x :: xs => (if x = k then 1 else 0) + countNat k xs\n\ntheorem insertionSort_count (k : Nat) (xs : List Nat) :\n    countNat k (insertionSort xs) = countNat k xs := by\n  ...\n```",
+    "harness": "import solution\nexample : countNat 1 (insertionSort [3, 1, 2, 1]) = 2 := rfl\nexample : ∀ k : Nat, ∀ xs : List Nat, countNat k (insertionSort xs) = countNat k xs := @insertionSort_count\n#print axioms insertionSort_count\n"
+  },
+  {
+    "id": "lt8_vect_append_toList",
+    "tier": 2,
+    "topic": "lean4/dependent-types-vec",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include length-indexed `Vec`, `vappend`, and `toList`, and prove `toList_vappend` without `sorry`:\n```lean\ninductive Vec (α : Type) : Nat → Type where\n  | nil : Vec α 0\n  | cons : {n : Nat} → α → Vec α n → Vec α (n + 1)\n\ndef vappend {α : Type} : {m n : Nat} → Vec α m → Vec α n → Vec α (m + n)\n  | 0, n, .nil, ys => (Nat.zero_add n).symm ▸ ys\n  | m' + 1, n, .cons x xs, ys => (Nat.add_right_comm m' 1 n).symm ▸ Vec.cons x (vappend xs ys)\n\ndef toList {α : Type} : {n : Nat} → Vec α n → List α\n  | _, .nil => []\n  | _, .cons x xs => x :: toList xs\n\ntheorem toList_vappend {α : Type} {m n : Nat} (xs : Vec α m) (ys : Vec α n) :\n    toList (vappend xs ys) = toList xs ++ toList ys := by\n  ...\n```",
+    "harness": "import solution\nexample : toList (vappend (Vec.cons 1 (Vec.cons 2 Vec.nil)) (Vec.cons 3 Vec.nil)) = [1, 2, 3] := rfl\nexample : ∀ {α : Type} {m n : Nat} (xs : Vec α m) (ys : Vec α n), toList (vappend xs ys) = toList xs ++ toList ys := @toList_vappend\n#print axioms toList_vappend\n"
+  },
+  {
+    "id": "lt9_expr_compiler_correct",
+    "tier": 3,
+    "topic": "lean4/verified-compiler",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this arithmetic expression language & stack machine and prove `compile_correct` without `sorry`:\n```lean\ninductive Expr where\n  | lit : Nat → Expr\n  | add : Expr → Expr → Expr\n  | mul : Expr → Expr → Expr\n\ndef eval : Expr → Nat\n  | .lit n => n\n  | .add a b => eval a + eval b\n  | .mul a b => eval a * eval b\n\ninductive Instr where\n  | push : Nat → Instr\n  | add : Instr\n  | mul : Instr\n\ndef run : List Instr → List Nat → List Nat\n  | [], stk => stk\n  | .push n :: prog, stk => run prog (n :: stk)\n  | .add :: prog, b :: a :: stk => run prog ((a + b) :: stk)\n  | .add :: prog, stk => run prog stk\n  | .mul :: prog, b :: a :: stk => run prog ((a * b) :: stk)\n  | .mul :: prog, stk => run prog stk\n\ndef compile : Expr → List Instr\n  | .lit n => [.push n]\n  | .add a b => compile a ++ compile b ++ [.add]\n  | .mul a b => compile a ++ compile b ++ [.mul]\n\ntheorem compile_correct (e : Expr) : run (compile e) [] = [eval e] := by\n  ...\n```",
+    "harness": "import solution\nexample : run (compile (Expr.mul (Expr.add (.lit 2) (.lit 3)) (.lit 4))) [] = [20] := rfl\nexample : ∀ e : Expr, run (compile e) [] = [eval e] := @compile_correct\n#print axioms compile_correct\n"
+  },
+  {
+    "id": "lt10_fib_add",
+    "tier": 3,
+    "topic": "lean4/nonlinear-arith",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `fib` and prove d'Ocagne's addition identity `fib_add` without `sorry`:\n```lean\ndef fib : Nat → Nat\n  | 0 => 0\n  | 1 => 1\n  | n + 2 => fib (n + 1) + fib n\n\ntheorem fib_add (m n : Nat) :\n    fib (m + n + 1) = fib (m + 1) * fib (n + 1) + fib m * fib n := by\n  ...\n```",
+    "harness": "import solution\nexample : fib 7 = 13 := rfl\nexample : ∀ m n : Nat, fib (m + n + 1) = fib (m + 1) * fib (n + 1) + fib m * fib n := @fib_add\n#print axioms fib_add\n"
+  },
+  {
+    "id": "lt11_bst_insert_correct",
+    "tier": 3,
+    "topic": "lean4/bst-invariants",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this BST specification and prove BOTH `bstInsert_mem` and `bstInsert_bst` without `sorry`:\n```lean\ninductive BSTTree where\n  | leaf : BSTTree\n  | node : BSTTree → Nat → BSTTree → BSTTree\n\ndef bstMem (x : Nat) : BSTTree → Bool\n  | .leaf => false\n  | .node l v r => if x == v then true else if x < v then bstMem x l else bstMem x r\n\ndef bstInsert (x : Nat) : BSTTree → BSTTree\n  | .leaf => .node .leaf x .leaf\n  | .node l v r => if x < v then .node (bstInsert x l) v r else if v < x then .node l v (bstInsert x r) else .node l v r\n\ndef AllTree (P : Nat → Prop) : BSTTree → Prop\n  | .leaf => True\n  | .node l v r => AllTree P l ∧ P v ∧ AllTree P r\n\ninductive IsBST : BSTTree → Prop where\n  | leaf : IsBST .leaf\n  | node {l r : BSTTree} {v : Nat} :\n      AllTree (· < v) l → AllTree (v < ·) r → IsBST l → IsBST r → IsBST (.node l v r)\n\ntheorem bstInsert_bst (x : Nat) (t : BSTTree) (h : IsBST t) : IsBST (bstInsert x t) := by\n  ...\n\ntheorem bstInsert_mem (x y : Nat) (t : BSTTree) (h : IsBST t) :\n    bstMem y (bstInsert x t) = (y == x || bstMem y t) := by\n  ...\n```",
+    "harness": "import solution\nexample : bstMem 5 (bstInsert 5 (bstInsert 3 .leaf)) = true := rfl\nexample : ∀ x t, IsBST t → IsBST (bstInsert x t) := @bstInsert_bst\nexample : ∀ x y t, IsBST t → bstMem y (bstInsert x t) = (y == x || bstMem y t) := @bstInsert_mem\n#print axioms bstInsert_bst\n#print axioms bstInsert_mem\n"
+  },
+  {
+    "id": "lt12_gcd_dvd",
+    "tier": 3,
+    "topic": "lean4/termination-wf",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `myGcd` and prove `myGcd_dvd_left`, `myGcd_dvd_right`, and `dvd_myGcd` without `sorry`:\n```lean\ndef myGcd (a b : Nat) : Nat :=\n  if hb : b = 0 then a else myGcd b (a % b)\ntermination_by b\ndecreasing_by exact Nat.mod_lt a (Nat.pos_of_ne_zero hb)\n\ntheorem myGcd_dvd_left (a b : Nat) : myGcd a b ∣ a := by\n  ...\n\ntheorem myGcd_dvd_right (a b : Nat) : myGcd a b ∣ b := by\n  ...\n\ntheorem dvd_myGcd {d a b : Nat} (ha : d ∣ a) (hb : d ∣ b) : d ∣ myGcd a b := by\n  ...\n```",
+    "harness": "import solution\nexample : myGcd 48 18 = 6 := by simp [myGcd]\nexample : ∀ a b, myGcd a b ∣ a := @myGcd_dvd_left\nexample : ∀ a b, myGcd a b ∣ b := @myGcd_dvd_right\nexample : ∀ {d a b}, d ∣ a → d ∣ b → d ∣ myGcd a b := @dvd_myGcd\n#print axioms myGcd_dvd_left\n#print axioms myGcd_dvd_right\n#print axioms dvd_myGcd\n"
+  }
+]

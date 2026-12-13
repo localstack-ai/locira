@@ -1,0 +1,8 @@
+{
+  "id": "lean4",
+  "name": "Lean 4 Formal Theorem Proving",
+  "description": "Zero-tolerance Lean 4 proof kernel verification across induction, dependent types, sorting invariants, verified compilers, and number theory.",
+  "solution_file": "solution.lean",
+  "compiler_version_cmd": ["lean", "--version"],
+  "practice_test_hint": "lean solution.lean"
+}

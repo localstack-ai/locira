@@ -2,6 +2,19 @@
 
 All notable changes to Locira are documented in this file. The workspace version in [Cargo.toml](./Cargo.toml) is indexed on every push/release.
 
+## [1.1.0] - 2026-12-12
+
+### Added
+- **Multi-Brain Layer ON/OFF Toggles & Layer-Scoped Ops** (`crates/locira-server/src/lib.rs`, `ui/`, `crates/locira-store-sqlite/src/dual_brain/mod.rs`): added independent ON/OFF layer toggles for Permanent Brain and each registered Project Brain (`X-Locira-Layers`), scoping Sleep, Attention, Curiosity, and Recall to enabled layers, plus automatic overnight sleep across all registered project brains and clean startup-project reporting in `GET /v1/projects`.
+- **Autonomous Discovery Self-Validation & Pending-Only Inbox** (`crates/locira-store-sqlite/src/dual_brain/curiosity_self.rs`, `mod.rs`, `crates/locira-mcp`, `crates/locira-cli`, `plugins/hermes/locira/__init__.py`): self-researched discoveries now auto-verify or auto-debunk via explicit empirical verdicts (`VERDICT: VERIFIED` / `VERDICT: REFUTED`), Mastery Gate lesson evidence, repeated helpful recall usage, and Sleep consolidation (`locira_discovery_verify`, `memory_discovery_verify`, `locira curiosity verify|auto-validate`). Resolved discoveries are removed from the default pending list while surfacing `pending · verified · debunked` counts in the UI.
+- **Live Streaming Dispatch Logs, Pop-Out Window & Target-Brain Isolation** (`crates/locira-core/src/attention.rs`, `crates/locira-server/src/lib.rs`, `ui/js/hud.js`, `crates/locira-cli/src/main.rs`): added real-time dispatch streaming inside poke cards, `⤢ Expand` modal, and `↗ Pop Out Window`, persisted `logs/poke-<id>.log` history, tail-prioritized failure excerpts, orphan `in_flight` recovery, and `LOCIRA_HOME_OVERRIDE` / `LOCIRA_PROJECT_ROOT_OVERRIDE` target-brain isolation.
+- **Explicit Hermes YOLO Mode Toggle (`--yolo`)** (`crates/locira-core/src/config.rs`, `attention.rs`, `ui/`): added `attention.hermes_yolo` (safe `false` default on host) with toggles in Settings → Agent Harnesses and the Attention Ops drawer.
+- **Sandboxed Self-Improvement Arena (`lab/`)** (`lab/`): Dockerized side-by-side & Locira-only autonomous benchmark harness with persistent Control Center (`:8790`), live charts/tooltips, containerized 3D Brain Viewer (`:8791`), and Lean 4 + Zig tracks (`58/60` across 5 exams, `-19.6%` turns, `-22.5%` tool calls, `-12.8%` tokens vs. stock baseline, `8` graduated playbooks).
+
+### Fixed
+- Prevented `setup_hermes.py` from overwriting `[project]` identity (`name` / `uid`) inside `.locira/config.toml`, avoiding duplicate project rows when mounting workspaces into Docker.
+- Removed `-Q` from dispatched `hermes chat` commands and set `NO_COLOR=1` so live attention/curiosity logs stream cleanly into the terminal UI.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

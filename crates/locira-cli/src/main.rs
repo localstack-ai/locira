@@ -3,7 +3,7 @@ mod ferro_import;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use locira_core::ambient::{discover_transcript_files, extract_ambient_signals};
-use locira_core::attention::{build_poke_prompt, dispatch_poke};
+use locira_core::attention::{build_poke_prompt, dispatch_poke_with_log_and_env};
 use locira_core::belief::parse_as_of_timestamp;
 use locira_core::rsi::evaluate_verification_check;
 use locira_core::types::{
@@ -301,7 +301,17 @@ enum CuriosityCmd {
         limit: usize,
         #[arg(long)]
         unshared: bool,
+        #[arg(long)]
+        include_resolved: bool,
     },
+    Verify {
+        id: i64,
+        #[arg(long)]
+        outcome: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    AutoValidate,
 }
 
 #[derive(Subcommand)]
@@ -1363,7 +1373,24 @@ async fn main() -> Result<()> {
                     if !dry_run && !store.mark_attention_in_flight(item.id)? {
                         anyhow::bail!("Poke #{} is already in_flight or reached max_attempts", item.id);
                     }
-                    let res = dispatch_poke(&item, &att_cfg, dry_run).await;
+                    let home_str = store.locira_home.to_string_lossy().into_owned();
+                    let mut extra_env = vec![
+                        ("LOCIRA_HOME".to_string(), home_str.clone()),
+                        ("LOCIRA_HOME_OVERRIDE".to_string(), home_str),
+                    ];
+                    if let Some(ref pdir) = store.project_dir {
+                        let proot = if pdir.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+                            pdir.parent().unwrap_or(pdir)
+                        } else {
+                            pdir.as_path()
+                        };
+                        let pstr = proot.to_string_lossy().into_owned();
+                        extra_env.push(("LOCIRA_PROJECT_ROOT".to_string(), pstr.clone()));
+                        extra_env.push(("LOCIRA_PROJECT_ROOT_OVERRIDE".to_string(), pstr));
+                    }
+                    let res =
+                        dispatch_poke_with_log_and_env(&item, &att_cfg, dry_run, None, Some(&extra_env))
+                            .await;
                     if !dry_run {
                         let _ = store.finish_attention_dispatch(item.id, &res);
                     }
@@ -2035,12 +2062,16 @@ async fn main() -> Result<()> {
                         }
                     }
                 }
-                CuriosityCmd::Discoveries { limit, unshared } => {
-                    let items = store.list_discoveries(limit, unshared, None)?;
+                CuriosityCmd::Discoveries {
+                    limit,
+                    unshared,
+                    include_resolved,
+                } => {
+                    let items = store.list_discoveries_filtered(limit, unshared, None, include_resolved)?;
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&items)?);
                     } else if items.is_empty() {
-                        println!("No self-researched discoveries yet.");
+                        println!("No pending self-researched discoveries.");
                     } else {
                         for d in items {
                             println!(
@@ -2052,6 +2083,30 @@ async fn main() -> Result<()> {
                                 d.title
                             );
                         }
+                    }
+                }
+                CuriosityCmd::Verify { id, outcome, note } => {
+                    let res = store
+                        .record_discovery_feedback(id, &outcome, note.as_deref(), "cli_agent")
+                        .await?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        println!("Discovery #{id} recorded as '{outcome}'.");
+                    }
+                }
+                CuriosityCmd::AutoValidate => {
+                    let (verified, debunked) = store.auto_validate_all_discoveries()?;
+                    if cli.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "verified": verified,
+                                "debunked": debunked
+                            }))?
+                        );
+                    } else {
+                        println!("Auto-validated discoveries: verified={verified}, debunked={debunked}");
                     }
                 }
             }

@@ -437,6 +437,22 @@ impl DualBrainStore {
         })
     }
 
+    pub fn get_attention_poke(&self, id: i64) -> Result<Option<AttentionItem>> {
+        self.permanent_db.read(|conn| {
+            conn.query_row(
+                "SELECT id, dedupe_key, kind, brain_region, title, body, project_uid, project_root,
+                        source_store, source_item_id, due_at, score, status, autonomy,
+                        last_poked_at, snoozed_until, attempt_count, last_dispatch_result,
+                        created_at, updated_at
+                 FROM attention_items WHERE id = ?1",
+                params![id],
+                Self::row_to_attention_item,
+            )
+            .optional()
+            .map_err(Into::into)
+        })
+    }
+
     pub fn list_attention_pokes(
         &self,
         status_filter: Option<&str>,
@@ -559,6 +575,35 @@ impl DualBrainStore {
         Ok(due)
     }
 
+    /// Return all open (and expired-snoozed) items currently in the Attention queue,
+    /// bypassing `attention.enabled`, score threshold, cadence cooldown, and quiet hours.
+    pub fn queued_attention_pokes(&self, limit: usize) -> Result<Vec<AttentionItem>> {
+        let now = Utc::now().timestamp();
+        let all = self.list_attention_pokes(None, 200)?;
+        let mut queued: Vec<AttentionItem> = Vec::new();
+        for mut item in all {
+            match item.status {
+                AttentionStatus::Done | AttentionStatus::InFlight => continue,
+                AttentionStatus::Snoozed => {
+                    if item.snoozed_until.is_some_and(|u| u > now) {
+                        continue;
+                    }
+                    item.status = AttentionStatus::Open;
+                }
+                AttentionStatus::Open => {}
+            }
+            queued.push(item);
+        }
+        queued.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        queued.truncate(limit.max(1));
+        Ok(queued)
+    }
+
     pub fn resolve_attention_poke(
         &self,
         id: i64,
@@ -598,40 +643,47 @@ impl DualBrainStore {
         })?;
 
         if status == AttentionStatus::Done && item.kind == AttentionKind::CuriosityGap {
-            if let (Some(store_lbl), Some(src_id)) = (&item.source_store, item.source_item_id) {
-                let target = if store_lbl == "project" && self.project_db.is_some() {
-                    StoreTarget::Project
-                } else {
-                    StoreTarget::Permanent
-                };
-                if let Ok(db) = self.target_db(target) {
-                    let _ = db.write(|conn| {
-                        let meta_s: Option<String> = conn
-                            .query_row(
-                                "SELECT metadata_json FROM items WHERE id = ?1",
-                                params![src_id],
-                                |r| r.get(0),
-                            )
-                            .optional()?;
-                        if let Some(ms) = meta_s {
-                            let mut val: Value =
-                                serde_json::from_str(&ms).unwrap_or_else(|_| serde_json::json!({}));
-                            if let Some(obj) = val.as_object_mut() {
-                                obj.insert("curiosity_resolved".into(), serde_json::json!(true));
-                                obj.insert("curiosity_resolved_at".into(), serde_json::json!(now));
-                            }
-                            conn.execute(
-                                "UPDATE items SET metadata_json = ?1, updated_at = ?2 WHERE id = ?3",
-                                params![val.to_string(), now, src_id],
-                            )?;
-                        }
-                        Ok(())
-                    });
-                }
-            }
+            self.mark_curiosity_source_resolved(&item, now);
         }
 
         Ok(item)
+    }
+
+    fn mark_curiosity_source_resolved(&self, item: &AttentionItem, now: i64) {
+        if item.kind != AttentionKind::CuriosityGap {
+            return;
+        }
+        if let (Some(store_lbl), Some(src_id)) = (&item.source_store, item.source_item_id) {
+            let target = if store_lbl == "project" && self.project_db.is_some() {
+                StoreTarget::Project
+            } else {
+                StoreTarget::Permanent
+            };
+            if let Ok(db) = self.target_db(target) {
+                let _ = db.write(|conn| {
+                    let meta_s: Option<String> = conn
+                        .query_row(
+                            "SELECT metadata_json FROM items WHERE id = ?1",
+                            params![src_id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if let Some(ms) = meta_s {
+                        let mut val: Value =
+                            serde_json::from_str(&ms).unwrap_or_else(|_| serde_json::json!({}));
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("curiosity_resolved".into(), serde_json::json!(true));
+                            obj.insert("curiosity_resolved_at".into(), serde_json::json!(now));
+                        }
+                        conn.execute(
+                            "UPDATE items SET metadata_json = ?1, updated_at = ?2 WHERE id = ?3",
+                            params![val.to_string(), now, src_id],
+                        )?;
+                    }
+                    Ok(())
+                });
+            }
+        }
     }
 
     pub fn clear_attention_pokes(&self) -> Result<usize> {
@@ -648,21 +700,39 @@ impl DualBrainStore {
     }
 
     pub fn mark_attention_in_flight(&self, id: i64) -> Result<bool> {
+        self.mark_attention_in_flight_with_options(id, false)
+    }
+
+    pub fn mark_attention_in_flight_with_options(
+        &self,
+        id: i64,
+        ignore_max_attempts: bool,
+    ) -> Result<bool> {
         let now = Utc::now().timestamp();
         let max_attempts = self.config.read().attention.max_attempts.max(1) as i64;
         self.permanent_db.write(|conn| {
-            let changed = conn.execute(
-                "UPDATE attention_items
-                 SET status = 'in_flight', attempt_count = attempt_count + 1, updated_at = ?1
-                 WHERE id = ?2 AND status = 'open' AND attempt_count < ?3",
-                params![now, id, max_attempts],
-            )?;
+            let changed = if ignore_max_attempts {
+                conn.execute(
+                    "UPDATE attention_items
+                     SET status = 'in_flight', attempt_count = attempt_count + 1, updated_at = ?1
+                     WHERE id = ?2 AND status IN ('open', 'snoozed')",
+                    params![now, id],
+                )?
+            } else {
+                conn.execute(
+                    "UPDATE attention_items
+                     SET status = 'in_flight', attempt_count = attempt_count + 1, updated_at = ?1
+                     WHERE id = ?2 AND status = 'open' AND attempt_count < ?3",
+                    params![now, id, max_attempts],
+                )?
+            };
             Ok(changed == 1)
         })
     }
 
     pub fn finish_attention_dispatch(&self, id: i64, result: &AttentionDispatchResult) -> Result<()> {
         let now = Utc::now().timestamp();
+        let auto_done = !result.dry_run && result.launched && result.error.is_none();
         let summary = if let Some(ref err) = result.error {
             format!("{}: error: {err}", result.executor)
         } else {
@@ -674,18 +744,36 @@ impl DualBrainStore {
                 result.output_excerpt.as_deref().unwrap_or(&result.command_preview)
             )
         };
+        let status_sql = if auto_done {
+            "UPDATE attention_items
+             SET status = CASE WHEN status IN ('snoozed', 'dismissed') THEN status ELSE 'done' END,
+                 last_poked_at = CASE WHEN ?1 = 0 THEN ?2 ELSE last_poked_at END,
+                 last_dispatch_result = ?3,
+                 updated_at = ?2
+             WHERE id = ?4"
+        } else {
+            "UPDATE attention_items
+             SET status = CASE WHEN status IN ('done', 'snoozed', 'dismissed') THEN status ELSE 'open' END,
+                 last_poked_at = CASE WHEN ?1 = 0 THEN ?2 ELSE last_poked_at END,
+                 last_dispatch_result = ?3,
+                 updated_at = ?2
+             WHERE id = ?4"
+        };
         self.permanent_db.write(|conn| {
             conn.execute(
-                "UPDATE attention_items
-                 SET status = CASE WHEN status IN ('done', 'snoozed', 'dismissed') THEN status ELSE 'open' END,
-                     last_poked_at = CASE WHEN ?1 = 0 THEN ?2 ELSE last_poked_at END,
-                     last_dispatch_result = ?3,
-                     updated_at = ?2
-                 WHERE id = ?4",
+                status_sql,
                 params![if result.dry_run { 1i64 } else { 0i64 }, now, summary, id],
             )?;
             Ok(())
-        })
+        })?;
+        if auto_done {
+            if let Ok(Some(item)) = self.get_attention_poke(id) {
+                if item.status == AttentionStatus::Done && item.kind == AttentionKind::CuriosityGap {
+                    self.mark_curiosity_source_resolved(&item, now);
+                }
+            }
+        }
+        Ok(())
     }
 
 
@@ -713,16 +801,43 @@ impl DualBrainStore {
 
     /// Re-open any `in_flight` pokes left behind if the server restarted mid-run.
     pub fn recover_stale_in_flight_pokes(&self) -> Result<usize> {
+        self.recover_orphaned_in_flight_pokes(&[], 0)
+    }
+
+    /// Re-open `in_flight` pokes whose IDs are no longer active and whose `updated_at`
+    /// is at least `min_age_secs` old.
+    pub fn recover_orphaned_in_flight_pokes(
+        &self,
+        active_ids: &[i64],
+        min_age_secs: i64,
+    ) -> Result<usize> {
         let now = Utc::now().timestamp();
+        let cutoff = now - min_age_secs.max(0);
+        let active_set: HashSet<i64> = active_ids.iter().copied().collect();
         self.permanent_db.write(|conn| {
-            let changed = conn.execute(
-                "UPDATE attention_items
-                 SET status = 'open',
-                     last_dispatch_result = 'Recovered after server restart',
-                     updated_at = ?1
-                 WHERE status = 'in_flight'",
-                params![now],
-            )?;
+            let stale_ids: Vec<i64> = {
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM attention_items
+                     WHERE status = 'in_flight' AND updated_at <= ?1",
+                )?;
+                let rows = stmt
+                    .query_map(params![cutoff], |r| r.get::<_, i64>(0))?
+                    .filter_map(|r| r.ok())
+                    .filter(|id| !active_set.contains(id))
+                    .collect();
+                rows
+            };
+            let mut changed = 0usize;
+            for id in stale_ids {
+                changed += conn.execute(
+                    "UPDATE attention_items
+                     SET status = 'open',
+                         last_dispatch_result = COALESCE(last_dispatch_result, 'Interrupted by server restart — ready to run'),
+                         updated_at = ?1
+                     WHERE id = ?2 AND status = 'in_flight'",
+                    params![now, id],
+                )?;
+            }
             Ok(changed)
         })
     }

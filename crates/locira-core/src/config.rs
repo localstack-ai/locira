@@ -226,7 +226,7 @@ fn default_hermes_session_mode() -> String {
 }
 
 fn default_max_concurrent() -> usize {
-    1
+    4
 }
 
 fn default_idle_max_concurrent() -> usize {
@@ -244,6 +244,8 @@ pub struct AttentionSection {
     pub executor: String,
     pub hermes_profile: String,
     pub hermes_desktop: bool,
+    #[serde(default)]
+    pub hermes_yolo: bool,
     #[serde(default = "default_hermes_session_mode")]
     pub hermes_session_mode: String,
     pub executor_bin: String,
@@ -651,6 +653,7 @@ impl Default for AttentionSection {
             executor: "none".into(),
             hermes_profile: String::new(),
             hermes_desktop: true,
+            hermes_yolo: false,
             hermes_session_mode: default_hermes_session_mode(),
             executor_bin: String::new(),
             executor_model: String::new(),
@@ -807,6 +810,10 @@ impl LociraConfig {
         m.insert(
             "attention.hermes_desktop".into(),
             serde_json::json!(self.attention.hermes_desktop),
+        );
+        m.insert(
+            "attention.hermes_yolo".into(),
+            serde_json::json!(self.attention.hermes_yolo),
         );
         m.insert(
             "attention.hermes_session_mode".into(),
@@ -1238,6 +1245,11 @@ impl LociraConfig {
                 "attention.hermes_desktop" => {
                     if let Some(b) = v.as_bool() {
                         self.attention.hermes_desktop = b;
+                    }
+                }
+                "attention.hermes_yolo" => {
+                    if let Some(b) = v.as_bool() {
+                        self.attention.hermes_yolo = b;
                     }
                 }
                 "attention.hermes_session_mode" => {
@@ -1708,7 +1720,7 @@ mod tests {
 
         let mut att_patch = HashMap::new();
         assert_eq!(cfg.to_settings_map()["attention.hermes_session_mode"], serde_json::json!("per_poke"));
-        assert_eq!(cfg.to_settings_map()["attention.max_concurrent"], serde_json::json!(1));
+        assert_eq!(cfg.to_settings_map()["attention.max_concurrent"], serde_json::json!(4));
         assert_eq!(cfg.to_settings_map()["attention.idle_max_concurrent"], serde_json::json!(4));
         att_patch.insert("attention.executor".into(), serde_json::json!("hermes"));
         att_patch.insert("attention.hermes_profile".into(), serde_json::json!("boss"));

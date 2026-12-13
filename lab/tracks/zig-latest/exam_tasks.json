@@ -1,0 +1,98 @@
+[
+  {
+    "id": "t1_ring_format",
+    "tier": 1,
+    "topic": "zig/io-writer-format",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn RingBuffer(comptime T: type, comptime cap: usize) type` in `solution.zig`.\nMethods required:\n- `pub fn init() @This()`\n- `pub fn push(self: *@This(), val: T) void` (overwrites oldest element when full)\n- `pub fn pop(self: *@This()) ?T`\n- `pub fn len(self: *const @This()) usize`\n- `pub fn format(self: @This(), writer: *std.Io.Writer) std.Io.Writer.Error!void` (if Zig 0.15+, formatting elements oldest-to-newest as `[a, b, c]`, e.g. `[]` when empty, `[1, 2, 3]` for integers, testable via `std.fmt.allocPrint(alloc, \"{f}\", .{rb})`).",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t1_ring_format\" {\n    const a = std.testing.allocator;\n    var rb = sol.RingBuffer(i32, 3).init();\n    const s0 = try std.fmt.allocPrint(a, \"{f}\", .{rb});\n    defer a.free(s0);\n    try std.testing.expectEqualStrings(\"[]\", s0);\n\n    rb.push(1);\n    rb.push(2);\n    rb.push(3);\n    rb.push(4);\n    try std.testing.expectEqual(@as(usize, 3), rb.len());\n    const s1 = try std.fmt.allocPrint(a, \"{f}\", .{rb});\n    defer a.free(s1);\n    try std.testing.expectEqualStrings(\"[2, 3, 4]\", s1);\n\n    try std.testing.expectEqual(@as(?i32, 2), rb.pop());\n    try std.testing.expectEqual(@as(?i32, 3), rb.pop());\n    try std.testing.expectEqual(@as(?i32, 4), rb.pop());\n    try std.testing.expectEqual(@as(?i32, null), rb.pop());\n}\n"
+  },
+  {
+    "id": "t1_word_freq",
+    "tier": 1,
+    "topic": "zig/unmanaged-containers",
+    "solution_file": "solution.zig",
+    "prompt": "Implement in `solution.zig`:\n- `pub const WordCount = struct { word: []u8, count: usize };`\n- `pub fn freeWordCounts(allocator: std.mem.Allocator, items: []WordCount) void`\n- `pub fn topKWords(allocator: std.mem.Allocator, text: []const u8, k: usize) ![]WordCount`\nSplit `text` on non-alphanumeric ASCII characters, lowercase ASCII letters, count occurrences, sort by `count` descending (tie-break lexicographically ascending on `word`), and return at most `k` items with owned `word` strings. Zero leaks under `std.testing.allocator`.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t1_word_freq\" {\n    const a = std.testing.allocator;\n    const res = try sol.topKWords(a, \"Zig is fast! zig, ZIG; rust is cool. fast?\", 3);\n    defer sol.freeWordCounts(a, res);\n    try std.testing.expectEqual(@as(usize, 3), res.len);\n    try std.testing.expectEqualStrings(\"zig\", res[0].word);\n    try std.testing.expectEqual(@as(usize, 3), res[0].count);\n    try std.testing.expectEqualStrings(\"fast\", res[1].word);\n    try std.testing.expectEqual(@as(usize, 2), res[1].count);\n    try std.testing.expectEqualStrings(\"is\", res[2].word);\n    try std.testing.expectEqual(@as(usize, 2), res[2].count);\n}\n"
+  },
+  {
+    "id": "t1_json_transform",
+    "tier": 1,
+    "topic": "zig/json-stdlib",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn summarizeActiveUsers(allocator: std.mem.Allocator, raw_json: []const u8) ![]u8` in `solution.zig`.\nParse input JSON of shape `{\"users\":[{\"name\":\"a\",\"active\":true,\"score\":10}, ...]}` using `std.json.parseFromSlice`, count active users and sum their scores, and return an owned JSON string `{\"active_count\":N,\"total_score\":S}` with zero memory leaks.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t1_json_transform\" {\n    const a = std.testing.allocator;\n    const input = \"{\\\"users\\\":[{\\\"name\\\":\\\"ada\\\",\\\"active\\\":true,\\\"score\\\":15},{\\\"name\\\":\\\"bob\\\",\\\"active\\\":false,\\\"score\\\":99},{\\\"name\\\":\\\"lin\\\",\\\"active\\\":true,\\\"score\\\":27}]}\";\n    const out = try sol.summarizeActiveUsers(a, input);\n    defer a.free(out);\n\n    const Summary = struct { active_count: usize, total_score: i64 };\n    const parsed = try std.json.parseFromSlice(Summary, a, out, .{});\n    defer parsed.deinit();\n    try std.testing.expectEqual(@as(usize, 2), parsed.value.active_count);\n    try std.testing.expectEqual(@as(i64, 42), parsed.value.total_score);\n}\n"
+  },
+  {
+    "id": "t1_csv_writer",
+    "tier": 1,
+    "topic": "zig/io-writer-format",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn encodeCsvRow(allocator: std.mem.Allocator, fields: []const []const u8) ![]u8` in `solution.zig`.\nFormat RFC-4180 CSV row (no trailing newline): fields containing `,`, `\"`, `\\n`, or `\\r` must be enclosed in double quotes with internal `\"` doubled (`\"\"`). Zero leaks under `std.testing.allocator`.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t1_csv_writer\" {\n    const a = std.testing.allocator;\n    const r1 = try sol.encodeCsvRow(a, &.{ \"plain\", \"a,b\", \"say \\\"hi\\\"\", \"line1\\nline2\" });\n    defer a.free(r1);\n    try std.testing.expectEqualStrings(\"plain,\\\"a,b\\\",\\\"say \\\"\\\"hi\\\"\\\"\\\",\\\"line1\\nline2\\\"\", r1);\n\n    const r0 = try sol.encodeCsvRow(a, &.{});\n    defer a.free(r0);\n    try std.testing.expectEqualStrings(\"\", r0);\n}\n"
+  },
+  {
+    "id": "t2_comptime_soa",
+    "tier": 2,
+    "topic": "zig/comptime-reflection",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn SoA(comptime T: type) type` in `solution.zig`.\nUse `@typeInfo(T)` and comptime struct reification (`@Struct(...)` in Zig 0.17+) to create a Struct-of-Arrays container holding one unmanaged `std.ArrayList(FieldType)` per struct field of `T`.\nRequired methods:\n- `pub fn init() @This()`\n- `pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void`\n- `pub fn append(self: *@This(), allocator: std.mem.Allocator, item: T) !void`\n- `pub fn get(self: *const @This(), idx: usize) T`\n- `pub fn len(self: *const @This()) usize`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t2_comptime_soa\" {\n    const a = std.testing.allocator;\n    const Particle = struct { x: f32, y: f32, mass: u32, alive: bool };\n    var list = sol.SoA(Particle).init();\n    defer list.deinit(a);\n\n    try list.append(a, .{ .x = 1.5, .y = -2.0, .mass = 10, .alive = true });\n    try list.append(a, .{ .x = 3.0, .y = 4.5, .mass = 25, .alive = false });\n    try std.testing.expectEqual(@as(usize, 2), list.len());\n\n    const p0 = list.get(0);\n    const p1 = list.get(1);\n    try std.testing.expectEqual(@as(f32, 1.5), p0.x);\n    try std.testing.expectEqual(@as(u32, 25), p1.mass);\n    try std.testing.expect(!p1.alive);\n}\n"
+  },
+  {
+    "id": "t2_errdefer_graph",
+    "tier": 2,
+    "topic": "zig/allocators-errdefer",
+    "solution_file": "solution.zig",
+    "prompt": "Implement in `solution.zig`:\n- `pub const Edge = struct { from: usize, to: usize };`\n- `pub const AdjGraph = struct { ... }` with:\n  - `pub fn initEdges(allocator: std.mem.Allocator, num_nodes: usize, edges: []const Edge) !AdjGraph` (ignores out-of-range edges or returns `error.InvalidNode`; let's require returning `error.InvalidNode` if `from >= num_nodes or to >= num_nodes`)\n  - `pub fn neighbors(self: *const AdjGraph, node: usize) []const usize`\n  - `pub fn deinit(self: *AdjGraph, allocator: std.mem.Allocator) void`\nMust unwind every already-allocated adjacency list cleanly with `errdefer` so `std.testing.FailingAllocator` reports zero leaks at any OOM point.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t2_errdefer_graph\" {\n    const edges = [_]sol.Edge{\n        .{ .from = 0, .to = 1 },\n        .{ .from = 0, .to = 2 },\n        .{ .from = 2, .to = 3 },\n    };\n    var g = try sol.AdjGraph.initEdges(std.testing.allocator, 4, &edges);\n    defer g.deinit(std.testing.allocator);\n    try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, g.neighbors(0));\n    try std.testing.expectEqualSlices(usize, &.{3}, g.neighbors(2));\n    try std.testing.expectEqualSlices(usize, &.{}, g.neighbors(3));\n\n    try std.testing.expectError(error.InvalidNode, sol.AdjGraph.initEdges(std.testing.allocator, 2, &edges));\n\n    var fail_idx: usize = 0;\n    while (fail_idx < 12) : (fail_idx += 1) {\n        var fa = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_idx });\n        if (sol.AdjGraph.initEdges(fa.allocator(), 4, &edges)) |*g_val| {\n            var g2 = g_val.*;\n            g2.deinit(fa.allocator());\n            break;\n        } else |_| {}\n    }\n}\n"
+  },
+  {
+    "id": "t2_packed_protocol",
+    "tier": 2,
+    "topic": "zig/packed-endian",
+    "solution_file": "solution.zig",
+    "prompt": "Implement binary framing in `solution.zig`:\n- `pub const FrameMeta = packed struct(u8) { kind: u4, flags: u4 };`\n- `pub const DecodedFrame = struct { seq: u16, meta: FrameMeta, payload: []const u8 };` (payload borrows slice from `frame`)\n- `pub fn encodeFrame(allocator: std.mem.Allocator, seq: u16, meta: FrameMeta, payload: []const u8) ![]u8`\n  Layout: `[2B big-endian seq][1B meta (@bitCast)][2B big-endian payload.len][payload][4B big-endian IEEE CRC32 over all preceding bytes]`.\n- `pub fn decodeFrame(frame: []const u8) error{InvalidFrame,BadChecksum}!DecodedFrame`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t2_packed_protocol\" {\n    const a = std.testing.allocator;\n    const meta = sol.FrameMeta{ .kind = 5, .flags = 0xC };\n    const raw = try sol.encodeFrame(a, 0x1234, meta, \"hello-zig\");\n    defer a.free(raw);\n\n    const dec = try sol.decodeFrame(raw);\n    try std.testing.expectEqual(@as(u16, 0x1234), dec.seq);\n    try std.testing.expectEqual(@as(u4, 5), dec.meta.kind);\n    try std.testing.expectEqual(@as(u4, 0xC), dec.meta.flags);\n    try std.testing.expectEqualStrings(\"hello-zig\", dec.payload);\n\n    raw[raw.len - 1] ^= 0xFF;\n    try std.testing.expectError(error.BadChecksum, sol.decodeFrame(raw));\n    try std.testing.expectError(error.InvalidFrame, sol.decodeFrame(&.{ 1, 2, 3 }));\n}\n"
+  },
+  {
+    "id": "t2_labeled_lexer",
+    "tier": 2,
+    "topic": "zig/labeled-switch-fsm",
+    "solution_file": "solution.zig",
+    "prompt": "Implement an expression lexer using a state machine (labeled `switch` encouraged) in `solution.zig`:\n- `pub const TokenKind = enum { number, ident, plus, minus, star, slash, lparen, rparen };`\n- `pub const Token = struct { kind: TokenKind, lexeme: []const u8 };` (lexeme slices into `src`)\n- `pub fn tokenize(allocator: std.mem.Allocator, src: []const u8) ![]Token`\nSkip whitespace (` `, `\\t`, `\\r`, `\\n`) and `#...` line comments up to `\\n`. Numbers are `[0-9]+(\\.[0-9]+)?`. Identifiers start with `[a-zA-Z_]` followed by `[a-zA-Z0-9_]*`. Return `error.UnexpectedChar` on invalid characters with zero leaks.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t2_labeled_lexer\" {\n    const a = std.testing.allocator;\n    const expr = \"foo_2 + 3.14 * (bar - 7) # comment\\n / 2\";\n    const toks = try sol.tokenize(a, expr);\n    defer a.free(toks);\n    try std.testing.expectEqual(@as(usize, 11), toks.len);\n    try std.testing.expectEqual(sol.TokenKind.ident, toks[0].kind);\n    try std.testing.expectEqualStrings(\"foo_2\", toks[0].lexeme);\n    try std.testing.expectEqual(sol.TokenKind.number, toks[2].kind);\n    try std.testing.expectEqualStrings(\"3.14\", toks[2].lexeme);\n    try std.testing.expectEqual(sol.TokenKind.slash, toks[9].kind);\n    try std.testing.expectEqualStrings(\"2\", toks[10].lexeme);\n    try std.testing.expectError(error.UnexpectedChar, sol.tokenize(a, \"a @ b\"));\n}\n"
+  },
+  {
+    "id": "t3_simd_dot_norm",
+    "tier": 3,
+    "topic": "zig/simd-vectors",
+    "solution_file": "solution.zig",
+    "prompt": "Implement in `solution.zig` using `@Vector` SIMD lanes + scalar tail:\n- `pub fn dotProduct(a: []const f32, b: []const f32) error{LengthMismatch}!f64`\n- `pub fn cosineSimilarity(a: []const f32, b: []const f32) error{LengthMismatch,ZeroNorm}!f64`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t3_simd_dot_norm\" {\n    const a = [_]f32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };\n    const b = [_]f32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };\n    const dot = try sol.dotProduct(&a, &b);\n    try std.testing.expectApproxEqAbs(@as(f64, 506.0), dot, 1e-4);\n    const cos = try sol.cosineSimilarity(&a, &b);\n    try std.testing.expectApproxEqAbs(@as(f64, 1.0), cos, 1e-6);\n\n    const ortho_a = [_]f32{ 1, 0, 0, 0, 0, 0, 0, 0, 0 };\n    const ortho_b = [_]f32{ 0, 1, 0, 0, 0, 0, 0, 0, 0 };\n    try std.testing.expectApproxEqAbs(@as(f64, 0.0), try sol.cosineSimilarity(&ortho_a, &ortho_b), 1e-6);\n    try std.testing.expectError(error.LengthMismatch, sol.dotProduct(&.{1}, &.{ 1, 2 }));\n    try std.testing.expectError(error.ZeroNorm, sol.cosineSimilarity(&.{ 0, 0 }, &.{ 1, 2 }));\n}\n"
+  },
+  {
+    "id": "t3_arena_bump",
+    "tier": 3,
+    "topic": "zig/allocators-errdefer",
+    "solution_file": "solution.zig",
+    "prompt": "Implement a custom `std.mem.Allocator` in `solution.zig`:\n`pub const FixedBumpAllocator = struct { ... }`\nRequired methods:\n- `pub fn init(buffer: []u8) FixedBumpAllocator`\n- `pub fn reset(self: *FixedBumpAllocator) void`\n- `pub fn allocator(self: *FixedBumpAllocator) std.mem.Allocator`\nMust implement `std.mem.Allocator.VTable` (`alloc`, `resize`, `remap`, `free` with exact current Zig `std.mem.Alignment` signatures!) accurately enough to power `std.ArrayList(i32)` and `std.StringHashMapUnmanaged(u32)` without crashing or corrupting alignment.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t3_arena_bump\" {\n    var backing: [4096]u8 = undefined;\n    var bump = sol.FixedBumpAllocator.init(&backing);\n    const a = bump.allocator();\n\n    var list: std.ArrayList(i32) = .empty;\n    var i: i32 = 0;\n    while (i < 50) : (i += 1) {\n        try list.append(a, i * 2);\n    }\n    try std.testing.expectEqual(@as(usize, 50), list.items.len);\n    try std.testing.expectEqual(@as(i32, 98), list.items[49]);\n\n    var map: std.StringHashMapUnmanaged(u32) = .empty;\n    try map.put(a, \"one\", 1);\n    try map.put(a, \"two\", 2);\n    try std.testing.expectEqual(@as(?u32, 2), map.get(\"two\"));\n\n    bump.reset();\n    const big = try a.alloc(u64, 16);\n    try std.testing.expect(@intFromPtr(big.ptr) % @alignOf(u64) == 0);\n}\n"
+  },
+  {
+    "id": "t3_comptime_printf",
+    "tier": 3,
+    "topic": "zig/comptime-reflection",
+    "solution_file": "solution.zig",
+    "prompt": "Implement comptime format-string checking & formatting in `solution.zig`:\n- `pub fn countPlaceholders(comptime fmt: []const u8) usize`: counts `{}` placeholders at comptime while treating `{{` and `}}` as escaped literal braces.\n- `pub fn formatTuple(allocator: std.mem.Allocator, comptime fmt: []const u8, args: anytype) ![]u8`: validates at comptime that `args` is a tuple/struct with length equal to `countPlaceholders(fmt)` (`@compileError` if mismatched), substitutes each `{}` with `{any}` (or decimal/string formatting matching `std.fmt`), and converts `{{`/`}}` to `{`/`}`.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t3_comptime_printf\" {\n    const a = std.testing.allocator;\n    try std.testing.expectEqual(@as(usize, 2), comptime sol.countPlaceholders(\"x={} {{ok}} y={}\"));\n    const s = try sol.formatTuple(a, \"id={} status={{ok}} val={}\", .{ 42, true });\n    defer a.free(s);\n    try std.testing.expectEqualStrings(\"id=42 status={ok} val=true\", s);\n}\n"
+  },
+  {
+    "id": "t3_lru_cache",
+    "tier": 3,
+    "topic": "zig/intrusive-datastructures",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn LruCache(comptime K: type, comptime V: type) type` in `solution.zig` with O(1) `get`/`put`/eviction.\nRequired methods:\n- `pub fn init(capacity: usize) @This()`\n- `pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void`\n- `pub fn put(self: *@This(), allocator: std.mem.Allocator, key: K, val: V) !void`\n- `pub fn get(self: *@This(), key: K) ?V` (marks key as most-recently used)\n- `pub fn len(self: *const @This()) usize`\nMust pass `std.testing.allocator` with zero memory leaks.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"t3_lru_cache\" {\n    const a = std.testing.allocator;\n    var cache = sol.LruCache(u32, u64).init(2);\n    defer cache.deinit(a);\n\n    try cache.put(a, 1, 100);\n    try cache.put(a, 2, 200);\n    try std.testing.expectEqual(@as(?u64, 100), cache.get(1));\n    try cache.put(a, 3, 300); // evicts key 2\n    try std.testing.expectEqual(@as(?u64, null), cache.get(2));\n    try std.testing.expectEqual(@as(?u64, 100), cache.get(1));\n    try std.testing.expectEqual(@as(?u64, 300), cache.get(3));\n    try cache.put(a, 1, 111); // update existing\n    try std.testing.expectEqual(@as(?u64, 111), cache.get(1));\n    try std.testing.expectEqual(@as(usize, 2), cache.len());\n}\n"
+  }
+]

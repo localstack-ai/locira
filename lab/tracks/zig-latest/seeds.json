@@ -1,0 +1,42 @@
+[
+  {
+    "topic": "zig/io-writer-format",
+    "question": "In the latest stable Zig (0.15+), how did std.Io.Writer, ArrayList writers, and custom struct format methods ({f} vs {any} vs format signatures) change compared to Zig 0.13/0.14?"
+  },
+  {
+    "topic": "zig/unmanaged-containers",
+    "question": "In latest stable Zig, how do unmanaged std.ArrayList and std.StringHashMapUnmanaged work (.empty, passing allocator to append/deinit/toOwnedSlice, and avoiding removed managed APIs)?"
+  },
+  {
+    "topic": "zig/allocators-errdefer",
+    "question": "In latest stable Zig, how does std.mem.Allocator.VTable work (including std.mem.Alignment in alloc/resize/remap/free) and what are the exact errdefer patterns tested by std.testing.FailingAllocator?"
+  },
+  {
+    "topic": "zig/comptime-reflection",
+    "question": "In Zig 0.17.x, how did @typeInfo Struct reflection (std.lang.Type.Struct: field_names, field_types, field_attrs) and @Struct(...) reification replace the older @Type(.{ .@\"struct\" = ... }) and info.fields APIs?"
+  },
+  {
+    "topic": "zig/json-stdlib",
+    "question": "In latest stable Zig, what are the exact std.json.parseFromSlice, Arena/Parsed cleanup, and std.json.Stringify / fmt formatting APIs?"
+  },
+  {
+    "topic": "zig/packed-endian",
+    "question": "In latest stable Zig, how do packed structs, @bitCast, std.mem.readInt/writeInt, and std.hash.Crc32 work cleanly without alignment or bit-order bugs?"
+  },
+  {
+    "topic": "zig/labeled-switch-fsm",
+    "question": "In latest stable Zig, how do labeled switch statements (sw: switch (...) { ... continue :sw ... }) work for building fast lexers and state machines?"
+  },
+  {
+    "topic": "zig/simd-vectors",
+    "question": "In latest stable Zig, how do @Vector, @splat, @reduce, @select, and scalar tail loops work cleanly for numerical kernels?"
+  },
+  {
+    "topic": "zig/testing-leaks",
+    "question": "In latest stable Zig, how does std.testing.allocator catch memory leaks and double frees, and how should nested owned slices/maps be freed cleanly?"
+  },
+  {
+    "topic": "zig/intrusive-datastructures",
+    "question": "In latest stable Zig, how did std.DoublyLinkedList or intrusive node APIs and AutoHashMapUnmanaged work in current stdlib?"
+  }
+]

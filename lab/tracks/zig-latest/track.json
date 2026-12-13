@@ -1,0 +1,8 @@
+{
+  "id": "zig-latest",
+  "name": "Modern Zig (Latest Stable)",
+  "description": "Breaking post-0.14/0.15 stdlib APIs, unmanaged containers, comptime reflection, allocator/errdefer safety, and SIMD verified with zig test.",
+  "solution_file": "solution.zig",
+  "compiler_version_cmd": ["zig", "version"],
+  "practice_test_hint": "zig test solution.zig"
+}

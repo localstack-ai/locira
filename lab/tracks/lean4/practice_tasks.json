@@ -1,0 +1,82 @@
+[
+  {
+    "id": "lp1_nat_sum_gauss",
+    "tier": 1,
+    "topic": "lean4/nonlinear-arith",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include these exact definitions and prove `sumTo_gauss` without `sorry`:\n```lean\ndef sumTo : Nat → Nat\n  | 0 => 0\n  | n + 1 => sumTo n + (n + 1)\n\ntheorem sumTo_gauss (n : Nat) : 2 * sumTo n = n * (n + 1) := by\n  ...\n```",
+    "harness": "import solution\nexample : sumTo 5 = 15 := rfl\nexample : ∀ n : Nat, 2 * sumTo n = n * (n + 1) := @sumTo_gauss\n#print axioms sumTo_gauss\n"
+  },
+  {
+    "id": "lp2_list_rev_rev",
+    "tier": 1,
+    "topic": "lean4/list-and-simp-lemmas",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this exact definition and prove `myRev_myRev` without `sorry`:\n```lean\ndef myRev {α : Type} : List α → List α\n  | [] => []\n  | x :: xs => myRev xs ++ [x]\n\ntheorem myRev_myRev {α : Type} (xs : List α) : myRev (myRev xs) = xs := by\n  ...\n```",
+    "harness": "import solution\nexample : myRev [1, 2, 3] = [3, 2, 1] := rfl\nexample : ∀ {α : Type} (xs : List α), myRev (myRev xs) = xs := @myRev_myRev\n#print axioms myRev_myRev\n"
+  },
+  {
+    "id": "lp3_tree_mirror_invol",
+    "tier": 1,
+    "topic": "lean4/inductive-relations",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this exact `Tree` / `mirror` and prove `mirror_mirror` without `sorry`:\n```lean\ninductive Tree (α : Type) where\n  | leaf : Tree α\n  | node : Tree α → α → Tree α → Tree α\n\ndef mirror {α : Type} : Tree α → Tree α\n  | .leaf => .leaf\n  | .node l v r => .node (mirror r) v (mirror l)\n\ntheorem mirror_mirror {α : Type} (t : Tree α) : mirror (mirror t) = t := by\n  ...\n```",
+    "harness": "import solution\nexample : mirror (Tree.node .leaf 1 (Tree.node .leaf 2 .leaf)) = Tree.node (Tree.node .leaf 2 .leaf) 1 .leaf := rfl\nexample : ∀ {α : Type} (t : Tree α), mirror (mirror t) = t := @mirror_mirror\n#print axioms mirror_mirror\n"
+  },
+  {
+    "id": "lp4_even_add",
+    "tier": 1,
+    "topic": "lean4/inductive-relations",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this exact inductive `Even` predicate and prove `even_add` without `sorry`:\n```lean\ninductive Even : Nat → Prop where\n  | zero : Even 0\n  | succ2 : {n : Nat} → Even n → Even (n + 2)\n\ntheorem even_add {a b : Nat} (ha : Even a) (hb : Even b) : Even (a + b) := by\n  ...\n```",
+    "harness": "import solution\nexample : Even 4 := Even.succ2 (Even.succ2 Even.zero)\nexample : ∀ {a b : Nat}, Even a → Even b → Even (a + b) := @even_add\n#print axioms even_add\n"
+  },
+  {
+    "id": "lp5_foldl_append",
+    "tier": 2,
+    "topic": "lean4/induction-generalization",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include this exact `myFoldl` and prove `myFoldl_append` without `sorry`:\n```lean\ndef myFoldl {α β : Type} (f : β → α → β) (init : β) : List α → β\n  | [] => init\n  | x :: xs => myFoldl f (f init x) xs\n\ntheorem myFoldl_append {α β : Type} (f : β → α → β) (init : β) (xs ys : List α) :\n    myFoldl f init (xs ++ ys) = myFoldl f (myFoldl f init xs) ys := by\n  ...\n```",
+    "harness": "import solution\nexample : myFoldl (· + ·) 0 [1, 2, 3] = 6 := rfl\nexample : ∀ {α β : Type} (f : β → α → β) (init : β) (xs ys : List α), myFoldl f init (xs ++ ys) = myFoldl f (myFoldl f init xs) ys := @myFoldl_append\n#print axioms myFoldl_append\n"
+  },
+  {
+    "id": "lp6_inj_comp",
+    "tier": 1,
+    "topic": "lean4/core-tactics",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, define `Injective` and prove `injective_comp` without `sorry`:\n```lean\ndef Injective {α β : Type} (f : α → β) : Prop :=\n  ∀ x y : α, f x = f y → x = y\n\ntheorem injective_comp {α β γ : Type} {f : α → β} {g : β → γ}\n    (hf : Injective f) (hg : Injective g) : Injective (fun x => g (f x)) := by\n  ...\n```",
+    "harness": "import solution\nexample : ∀ {α β γ : Type} {f : α → β} {g : β → γ}, Injective f → Injective g → Injective (fun x => g (f x)) := @injective_comp\n#print axioms injective_comp\n"
+  },
+  {
+    "id": "lp7_map_append",
+    "tier": 1,
+    "topic": "lean4/list-and-simp-lemmas",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `myMap` and prove `myMap_append` without `sorry`:\n```lean\ndef myMap {α β : Type} (f : α → β) : List α → List β\n  | [] => []\n  | x :: xs => f x :: myMap f xs\n\ntheorem myMap_append {α β : Type} (f : α → β) (xs ys : List α) :\n    myMap f (xs ++ ys) = myMap f xs ++ myMap f ys := by\n  ...\n```",
+    "harness": "import solution\nexample : myMap (· + 1) [1, 2] = [2, 3] := rfl\nexample : ∀ {α β : Type} (f : α → β) (xs ys : List α), myMap f (xs ++ ys) = myMap f xs ++ myMap f ys := @myMap_append\n#print axioms myMap_append\n"
+  },
+  {
+    "id": "lp8_pow2_gt",
+    "tier": 2,
+    "topic": "lean4/nonlinear-arith",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, prove `pow2_gt` without `sorry`:\n```lean\ntheorem pow2_gt (n : Nat) : 2 ^ n > n := by\n  ...\n```",
+    "harness": "import solution\nexample : ∀ n : Nat, 2 ^ n > n := @pow2_gt\n#print axioms pow2_gt\n"
+  },
+  {
+    "id": "lp9_option_monad_assoc",
+    "tier": 2,
+    "topic": "lean4/core-tactics",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `optBind` and prove `optBind_assoc` without `sorry`:\n```lean\ndef optBind {α β : Type} : Option α → (α → Option β) → Option β\n  | none, _ => none\n  | some a, f => f a\n\ntheorem optBind_assoc {α β γ : Type} (x : Option α) (f : α → Option β) (g : β → Option γ) :\n    optBind (optBind x f) g = optBind x (fun a => optBind (f a) g) := by\n  ...\n```",
+    "harness": "import solution\nexample : optBind (some 2) (fun x => some (x + 3)) = some 5 := rfl\nexample : ∀ {α β γ : Type} (x : Option α) (f : α → Option β) (g : β → Option γ), optBind (optBind x f) g = optBind x (fun a => optBind (f a) g) := @optBind_assoc\n#print axioms optBind_assoc\n"
+  },
+  {
+    "id": "lp10_rtc_trans",
+    "tier": 2,
+    "topic": "lean4/inductive-relations",
+    "solution_file": "solution.lean",
+    "prompt": "In `solution.lean`, include `RTC` (reflexive-transitive closure) and prove `rtc_trans` without `sorry`:\n```lean\ninductive RTC {α : Type} (R : α → α → Prop) : α → α → Prop where\n  | refl (a : α) : RTC R a a\n  | step {a b c : α} : R a b → RTC R b c → RTC R a c\n\ntheorem rtc_trans {α : Type} {R : α → α → Prop} {a b c : α}\n    (hab : RTC R a b) (hbc : RTC R b c) : RTC R a c := by\n  ...\n```",
+    "harness": "import solution\nexample : ∀ {α : Type} {R : α → α → Prop} {a b c : α}, RTC R a b → RTC R b c → RTC R a c := @rtc_trans\n#print axioms rtc_trans\n"
+  }
+]

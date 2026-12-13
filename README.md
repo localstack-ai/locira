@@ -3,18 +3,26 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-emerald.svg" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-emerald.svg" alt="Version v1.1.0" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
 </p>
 
-**A local-first, CPU-native Rust cognitive memory engine that learns across sessions without cloud dependencies.**
+**A model-agnostic, CPU-native Rust cognitive memory engine that works with any cloud or local AI model and learns across sessions with no cloud dependencies required.**
 
 > **Work in Progress:** Locira is under active development — internal schemas, APIs, and retrieval heuristics continue to evolve.
 
 Locira pairs an always-on **Permanent Brain** (`~/.locira/permanent/`) with isolated **Per-Project Brains** (`<project>/.locira/`), retrieves via **7 parallel CPU specialist interns + quantized local ONNX**, enforces a **Mastery Gate** before skills become permanent, and renders live synaptic recall in an embedded **3D WebGL2/WebXR Brain Atlas**.
 
 ---
+
+## What's New in v1.1.0
+
+- **Multi-Brain Layer ON/OFF Toggles & Layer-Scoped Ops:** Independently toggle the Permanent Brain and individual Project Brains ON or OFF inside the 3D Brain Viewer (`X-Locira-Layers`), scoping Sleep Consolidation, Attention, Curiosity, and Recall strictly to the enabled layers — plus automatic overnight sleep across all registered project brains.
+- **Autonomous Discovery Self-Validation & Pending-Only Inbox:** Self-researched discoveries now auto-verify or auto-debunk from explicit empirical verdicts (`VERDICT: VERIFIED` / `VERDICT: REFUTED`), Mastery Gate lesson evidence, repeated helpful recall usage, and Sleep consolidation (`locira_discovery_verify`, `memory_discovery_verify`, `locira curiosity verify|auto-validate`). Resolved items automatically clear out of the Discoveries tab while displaying live `pending · verified · debunked` counts.
+- **Live Streaming Dispatch Terminal, Pop-Out Window & Target-Brain Isolation:** Stream Attention and Curiosity runs live inside the HUD card, **⤢ Expand** modal, or standalone **↗ Pop Out Window** backed by persisted disk logs (`logs/poke-<id>.log`), tail-prioritized failure excerpts, orphan `in_flight` recovery, and strict target-brain override isolation (`LOCIRA_HOME_OVERRIDE` / `LOCIRA_PROJECT_ROOT_OVERRIDE`).
+- **Explicit Hermes YOLO Mode Toggle (`--yolo`):** Safe `false` factory default on the host with one-click toggle checkboxes in **⚙ Settings → Agent Harnesses** and the **Attention Ops** drawer (`attention.hermes_yolo`), alongside disposable Docker Lab sandboxes running with `hermes_yolo = true`.
+- **Sandboxed Self-Improvement Arena (`lab/`):** Dockerized side-by-side and Locira-only autonomous benchmark harness ([lab/README.md](./lab/README.md)) with persistent Control Center (`:8790`), live charts & tooltips, containerized 3D Brain Viewer (`:8791`), and Lean 4 + Zig tracks.
 
 ## What's New in v1.0.0
 
@@ -32,7 +40,7 @@ Fresh installs and releases ship with conservative, **100% offline factory defau
 
 - **Inference & Sleep:** Built-in local host-CPU quantized ONNX embeddings/reranking (`inference.provider = "cpu_builtin"`) and CPU-only Sleep consolidation (`sleep.provider = "cpu_default"`, zero external endpoints configured until you pick one).
 - **Attention & Curiosity:** `attention.default_autonomy = "notify"` and `attention.executor = "none"` (inbox/desktop notifications only), while `curiosity.enabled = false`, `ambient.enabled = false`, and `rsi.auto_apply_cpu_weights = false` remain opt-in.
-- **Parallel Concurrency:** `attention.max_concurrent = 1` when busy, scaling to `attention.idle_max_concurrent = 4` when idle.
+- **Parallel Concurrency & YOLO:** `attention.max_concurrent = 4` / `attention.idle_max_concurrent = 4`, with `attention.hermes_yolo = false` (safe on the host; toggleable anytime in Settings or the Attention Ops drawer).
 
 Every brain region weight, similarity/duplicate threshold, autonomy mode, sleep model, harness profile, and viewer option can be tuned to your liking inside **⚙ Settings**:
 
@@ -97,6 +105,7 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 | **Real Hermes CLI Autonomous Poke E2E (`hermes chat -Q --oneshot`)** | `Qwen4-35B-A3B-Unbound` + `Hermes v1.0.2` | — | **`3` discoveries saved (`4/7` checks)** | Live `hermes` -> `locira mcp` saved `3` `self_researched` discoveries (`0.65`) + queued `discovery_share`; hit `max_turns=20` before `locira_poke_resolve` ([Hermes E2E](./benchmarks/HERMES_LIVE_POKE_RESULTS.md)) |
 | **Warm Persistent ONNX vs. Cold CLI (`500` items)** | Host CPU + ONNX (`bge-small` + `MiniLM`) | Cold CLI `150.97 ms` p50 | **`11.01 ms` p50 / `13.27 ms` p95** | Persistent `locira ui` / `locira mcp` in-memory ONNX (`10.41 ms` internal engine `p50`; [Latency JSON](./benchmarks/warm_onnx_latency.json)) |
 | **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks, ONNX default)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `0–2` reflections), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~150 ms` ONNX recall |
+| **Sandboxed Lean 4 Self-Improvement Arena (`5` full 12-task exams, `R11–R12`)** | `Inkling-2-Mini-IQ4R` (`max` reasoning, open-book web) | Hermes Stock `12/12` (`16.67` turns, `197` tools, `171.1s`/task, `1.02M` tok) | **`58/60` (`96.7%`, `3×` `12/12`) · `13.40` turns (`12.92` best)** | **`-19.6%` turns, `-22.5%` tool calls (`152.6`), `-11.7%` time (`151.1s`, best `129.9s`), `-12.8%` tokens (`887k`, best `797k`), `8` autonomously graduated playbooks** ([Arena README](./lab/README.md)) |
 | **Fresh 11-Harness Container Install (`ubuntu:26.04`)** | Real fresh installs (`Hermes`, `OpenCode`, `Pi`, `Codex`, `Claude`, `Gemini`) | — | **`11/11` harnesses** | `opencode mcp list` live connected, native Hermes `MemoryProvider`, backups + sibling preservation ([Matrix](./benchmarks/HARNESS_INSTALL_RESULTS.md)) |
 | **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
 
@@ -109,7 +118,7 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 - **Bi-Temporal Time Travel & Bounded CRSI:** `belief_triples` tracks versioned state transitions (`--as-of`), while 5-gate CRSI verifies self-improvements against held-out regressions with `~6 ms` rollback.
 - **Proactive Curiosity, Sleep Dreaming & Emergent Self-Model:** Opt-in awake idle gap-research via read-only Option-2 Pokes (`score <= 0.62`), a continuous `0.0..=1.0` Proactivity Slider (`silent` / `selective` / `eager`), overnight Dreaming inside `locira sleep`, and an emergent `curious` temperament (`locira_self`) tracking likes, dislikes, and bi-temporal `supersedes` mind-changes with user `prune` (auto-omitted under `--small-model`).
 - **Multimodal & Attention Dispatch:** Local CPU thumbnails/`dHash` for images (`Occipital`), secret-scrubbed document/transcript ingestion (`Temporal`), proactive `Attention` reminders, and `Session --delta` token deduplication (`-75%+` multi-turn tokens).
-- **Universal Interfaces:** Single native binary with CLI (`--json`), stdio + HTTP MCP server (`20` tools + `4` resources), WebSocket telemetry, and embedded 3D WebGL2/WebXR Brain UI.
+- **Universal Interfaces:** Single native binary with CLI (`--json`), stdio + HTTP MCP server (`21` tools + `4` resources), WebSocket telemetry, and embedded 3D WebGL2/WebXR Brain UI.
 
 ```mermaid
 flowchart LR
@@ -138,6 +147,32 @@ flowchart LR
 
 ---
 
+## Portable Trained Brains & Scaling Local Models
+
+Because a Locira brain is pure portable data (`SQLite` + `JSONL`, `.ctxpack`, and full `.tar.gz` backups) rather than model-specific LoRA weights, it separates **crystallized intelligence** (verified playbooks, domain facts, API changes, and failure guardrails) from **fluid intelligence** (base model weights). You can **train a brain once** — through live work, overnight `locira sleep` consolidation, or sandboxed self-improvement loops — and **plug it into any cloud or local agent harness** with zero retraining and zero catastrophic forgetting.
+
+### How a Trained Brain Scales Across Model Tiers
+
+| Model Tier | How the Brain Helps | Best Fit & Notes |
+| :--- | :--- | :--- |
+| **Edge / Small (`2B–9B`)** | Supplies exact graduated recipes, bi-temporal API specs, and compact rules so tiny local models execute repeatable domain tasks reliably (e.g., CPU-only `Granite-4.2-3B` matching `Qwen4-35B` at `100%` on 3-era evolving Python APIs). | Use `--small-model` below `~3B` to strip verbose negative snippets and avoid prompt clutter; relies on tight, step-by-step playbooks. |
+| **Local Sweet Spot (`27B–70B`)** | Clears the instruction-following and reasoning floor completely. Models at this scale don't just parrot recipes — they **compose** multiple graduated playbooks, diagnostic mental models, and Amygdala `DO NOT DO` warnings to solve unseen tasks, letting local lower-VRAM models rival or outperform cold frontier models in trained domains. | Strong enough to **self-bootstrap** its own brain via compile/test/search/sleep loops (or inherit a brain trained by a larger teacher model). |
+| **Model Upgrades Over Time** | Unplug an older model, plug in a newer open-weight or frontier model, and keep `100%` of your accumulated domain expertise. | Every improvement in base weights compounds directly on top of your existing trained brain. |
+
+### Why `27B–70B` + Trained Brain Can Compete With Cold Frontier Models
+
+- **Closes the long-tail & post-cutoff gap:** Frontier models often win simply by memorizing obscure libraries, compiler flags, and rare edge cases in massive weights. A trained Locira brain externalizes that knowledge — and stays current on post-cutoff releases and private codebases that cold frontier models have never seen.
+- **Explicit "scar tissue" without RL retraining:** Mastery-Gated graduation (`>=3` wins across `>=2` sessions) plus Amygdala quarantine builds domain-specific intuition about what silently breaks, turning offline trial-and-error into turn-1 competence.
+- **High-leverage distillation via `locira sleep`:** Because `27B–70B` models generalize from principles, the strongest memories to consolidate aren't raw transcripts — they're **diagnostic mental models** (*"error X in version Y means Z changed"*), **invariants**, and **failure-mode guardrails**.
+
+### Honest Boundaries
+
+- **Unmapped territory (zero prior memory):** On completely novel, high-complexity problems where the brain has no relevant memories yet (e.g., inventing a brand-new algorithm or untangling an unfamiliar distributed race condition from scratch), raw frontier reasoning still leads on the first encounter — though once solved and consolidated, the brain closes the gap for future sessions.
+- **Unverifiable judgment:** Open-ended tasks without compilers, tests, or ground truth (pure taste or ambiguous product strategy) cannot rely on Mastery-Gated verification the way verifiable engineering domains can.
+- **Signal-to-noise discipline:** Smaller models are more sensitive to cluttered context than frontier models, making Mastery Gate filtering, `--small-model` compaction, and clean `locira sleep` consolidation essential.
+
+---
+
 ## Documentation & Workspace Crates
 
 - **[Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md)** — Full `LoCoMo` (`N=1,986`), `LongMemEval-S` (`N=500`), and `locira sleep` (`N=30`) results
@@ -149,19 +184,20 @@ flowchart LR
 - **[11-Harness Fresh Install Verification](./benchmarks/HARNESS_INSTALL_RESULTS.md)** — Clean container installs (`Hermes v1.0.2`, `OpenCode 1.19.6`, `Pi 0.73.1`, `Codex 0.177.1`, `Claude Code 2.1.341`, `Gemini CLI 0.73.0`, + 5 IDE/Desktop configs)
 - **[Proactive Curiosity & Emergent Self-Model Spec](./docs/CURIOSITY_AND_SELF_SPEC.md)** — Full design specification for Option-2 research pokes, Dreaming, Discovery Gate, `locira_self`, and 3D outer-halo visualization
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries
+- **[Sandboxed Self-Improvement Arena](./lab/README.md)** — Dockerized Control Center, containerized 3D Brain Viewer, and Lean 4 + Zig self-improvement evaluation harness
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Dual-brain storage, Mastery Gate math, 3D Brain controls, and MCP setup
 - **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive recall model, multimodal memory (images/audio/video/docs), Attention Layer, 7-intern pipeline, bi-temporal beliefs, and sleep consolidation
 
 | Crate | Purpose |
 | :--- | :--- |
 | `locira-core` | Domain types, Mastery Gate, `IntentRouter`, `LeadResearcher`, bi-temporal beliefs, Curiosity/Self, CRSI, `brains` multi-brain & Hermes profile discovery, idle-aware parallel Attention dispatch, secret scrubber |
-| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation & Dreaming, live similarity-edge threshold sync/pruning, full `.tar.gz` brain & settings backup/restore, `.ctxpack` bundles |
+| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep consolidation & Dreaming, autonomous discovery self-validation, layer-filtered viewer/sleep/curiosity ops, live similarity-edge threshold sync/pruning, full `.tar.gz` brain & settings backup/restore, `.ctxpack` bundles |
 | `locira-infer-onnx` | Local CPU quantized ONNX embeddings (`bge-small`) & MaxP cross-encoder reranking (`ms-marco-MiniLM`) |
 | `locira-media` | Image thumbnails/`dHash`, audio/video metadata, secret-scrubbed document chunking |
-| `locira-server` | `axum` HTTP/WS server, embedded minimalist 3D WebGL2/WebXR Brain UI, unified Retrace call traces, 7-tab Settings + structured tooltips + Backup/Restore API, multi-brain API, automatic/parallel Attention queue processor, HTTP MCP |
-| `locira-mcp` | Stdio MCP server (`20` tools + `4` resources) |
+| `locira-server` | `axum` HTTP/WS server, embedded minimalist 3D WebGL2/WebXR Brain UI, multi-brain layer toggles (`X-Locira-Layers`), streaming dispatch logs & pop-out viewer, unified Retrace call traces, 7-tab Settings + Backup/Restore API, HTTP MCP |
+| `locira-mcp` | Stdio MCP server (`21` tools + `4` resources) |
 | `locira-cli` | Single native `locira` CLI binary (`curiosity`, `self`, `poke`, `sleep`, `bench`) |
 
 ## Versioning
 
-Workspace crate versions are indexed in [Cargo.toml](./Cargo.toml) (`1.0.0`) on every push/release and tracked in [CHANGELOG.md](./CHANGELOG.md).
+Workspace crate versions are indexed in [Cargo.toml](./Cargo.toml) (`1.1.0`) on every push/release and tracked in [CHANGELOG.md](./CHANGELOG.md).

@@ -19,7 +19,11 @@
       <select id="brainSelect" aria-label="Active Brain" data-tip="Active Brain Selector|Switches which memory brain is loaded into the 3D Living Brain viewer and Retrace history.|options:Shared Core is your main workspace + permanent memory; Private Brains isolate specific agent projects or domains.">
         <option value="core">Shared Core</option>
       </select>
-      <button id="btnBrainsModal" class="btn btn-sm" data-tip="Manage Agent Brains|Create isolated private brain folders (owner-only permissions) and wire specific Hermes profiles to use them.">+ Brains</button>
+      <div class="layers-wrap">
+        <button id="btnBrainLayers" type="button" class="btn btn-sm" data-tip="Toggle Brains On/Off|Turn your Permanent Brain and individual Project Brains ON or OFF. Only checked brains appear in the 3D viewer and only selected brains run during Sleep, Curiosity, or Attention.">Brains: Loading… ▾</button>
+        <div id="brainLayersMenu" class="glass layers-menu hidden"></div>
+      </div>
+      <button id="btnBrainsModal" class="btn btn-sm" data-tip="Manage Brains & Projects|Create isolated private brain folders, attach Project Brain folders, connect Hermes profiles, toggle layers ON/OFF, or run Sleep across selected or all projects.">+ Brains</button>
     </div>
 
     <div id="firingStatusPill" class="glass hud-pill hud-status-pill is-idle" data-tip="Live Brain Firing State|Shows real-time brain activity without truncating — idle, tracing a recall across regions, running Curiosity or Sleep, or frozen on search hits.|tip:Hover anytime for the full status message when a long query or title is active.">
@@ -215,8 +219,20 @@
           <button id="btnSaveSleepModel" type="button" class="btn" data-tip="Save Sleep Settings|Immediately persists provider, model, URL, key, and timeout to project and ~/.locira/config.toml.">Save Sleep Settings</button>
           <button id="btnTestSleepModel" type="button" class="btn" data-tip="Test Model Connection|Sends a tiny verification prompt to your Sleep Language Model and reports latency or errors.">Test Connection</button>
         </div>
-        <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;" data-tip="Run Sleep Consolidation Now|Deduplicates near-matches, builds and prunes white-matter tracts, reclassifies brain regions, runs your Sleep model, and graduates proven 3/3 lessons.">Run Sleep Consolidation Now</button>
+        <button id="btnRunSleep" class="btn btn-accent" style="width:100%;margin:8px 0 4px;" data-tip="Run Sleep Consolidation Now|Deduplicates near-matches, builds and prunes white-matter tracts, reclassifies brain regions, runs your Sleep model, and graduates proven 3/3 lessons for the selected brain/project.">Run Sleep Consolidation Now</button>
+        <button id="btnRunSleepAll" class="btn" style="width:100%;margin:4px 0 4px;" data-tip="Sleep Active Brain + All Registered Projects|Consolidates, dreams, checks file anchors, and graduates lessons across the active Permanent Brain and every registered Project Brain. Automatic overnight sleep also sweeps all registered projects.">Sleep Active Brain + All Projects</button>
         <div id="sleepStatus" class="set-status" style="margin:2px 0 8px;"></div>
+        <div id="sleepLogWrap" class="poke-term-wrap hidden">
+          <div class="poke-term-head">
+            <span><span id="sleepLogDot" class="poke-live-dot hidden"></span>Live Sleep Log</span>
+            <span class="poke-term-btns">
+              <button id="btnExpandSleepLog" type="button" class="btn btn-sm" data-tip="Expand Sleep Log|Opens the live sleep terminal in a large full-screen modal.">⤢ Expand</button>
+              <button id="btnPopoutSleepLog" type="button" class="btn btn-sm" data-tip="Pop Out Sleep Log|Opens the live sleep terminal in a separate browser window.">↗ Pop Out</button>
+              <button id="btnToggleSleepLog" type="button" class="btn btn-sm">Hide</button>
+            </span>
+          </div>
+          <pre id="sleepLogBox" class="poke-term"></pre>
+        </div>
       </div>
 
       <div id="paneSetCuriosity" class="set-pane hidden">
@@ -287,6 +303,7 @@
           </select>
         </div>
         <div class="set-row" data-tip="Stream in Hermes Desktop App|Launches Hermes dispatches with Desktop session syncing enabled (--source desktop) so runs appear live inside Hermes Desktop.|on:Sessions appear directly inside the Hermes Desktop app so you can watch work unfold.|off:Runs Hermes headless in CLI mode without Desktop session tagging."><span>Stream in Hermes Desktop App</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
+        <div class="set-row" data-tip="Hermes YOLO Mode (--yolo)|Passes --yolo to Hermes CLI dispatches to bypass unattended confirmation prompts for shell commands (such as rm -rf).|on:Hermes runs with --yolo and can run shell/cleanup commands without blocking (recommended inside Docker sandboxes).|off:Hermes blocks destructive commands in unattended mode (safer on your personal host)."><span>Hermes YOLO Mode (--yolo)</span><input id="setAttHermesYolo" type="checkbox" /></div>
         <div class="set-row" data-tip="Hermes Desktop Chat Target|Controls where streamed Locira sessions appear inside Hermes Desktop.|options:Separate Chat Per Poke creates visible Locira #id conversations in the Desktop Recents sidebar; Bot Chat sends work into the hidden canonical Bot Mode window.">
           <span>Hermes Desktop Chat Target</span>
           <select id="setAttHermesSessionMode">
@@ -345,7 +362,7 @@
         <div class="set-row" data-tip="Ignore Quiet Hours (Run 24/7)|Controls whether the Attention queue pauses during your Quiet Hours window.|on:Processes due Attention messages around the clock 24/7.|off:Pauses automatic background dispatches during Quiet Hours."><span>Ignore Quiet Hours (Run 24/7)</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
         <div class="set-row" data-tip="Check Interval (Seconds)|How frequently the background Attention worker wakes up to scan and dispatch due items.|up:Checks less often (fewer background scans, slower pickup).|down:Polls faster for near-immediate pickup of new reminders and alerts.|tip:Range 30–86400 seconds."><span>Check Interval (Seconds)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
         <div class="set-row" data-tip="Maximum Messages Per Cycle|Maximum number of open Attention messages queued per automatic wake-up cycle.|up:Clears larger backlogs in a single pass.|down:Throttles work to a few highest-priority items per cycle.|tip:Range 1–20."><span>Maximum Messages Per Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
-        <div class="set-row" data-tip="Maximum Concurrent Agents (Busy)|Maximum parallel agent runs while Sleep, active Hermes gateway work, or recent API calls are happening.|up:Runs more agents at once even while you or Hermes are actively busy.|down:Limits concurrency (1 = gentle) so interactive work stays snappy.|tip:Range 1–8."><span>Maximum Concurrent Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+        <div class="set-row" data-tip="Maximum Concurrent Agents (Busy)|Maximum parallel agent runs while Sleep, active Hermes gateway work, or recent API calls are happening (default 4).|up:Runs more agents at once even while you or Hermes are actively busy.|down:Limits concurrency (1 = gentle) so interactive work stays snappy.|tip:Range 1–8."><span>Maximum Concurrent Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
         <div class="set-row" data-tip="Maximum Concurrent Agents (When Idle)|Maximum parallel agent runs when nothing else is active in Locira or Hermes.|up:Knocks out multiple independent Attention pokes simultaneously (default 4).|down:Runs fewer parallel sessions to save API credits or host RAM.|tip:Range 1–8."><span>Maximum Concurrent Agents (When Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
         <div class="set-row" data-tip="Repeat Cooldown (Hours)|Minimum hours Locira waits before retrying or re-notifying on the same open Attention message.|up:Spreads retries out so alerts feel calm and non-nagging.|down:Follows up more persistently if an item stays unresolved.|tip:Measured in hours (0.1–168)."><span>Repeat Cooldown (Hours)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
         <div class="set-row" data-tip="Minimum Alert Score|Priority score threshold (0.00 to 1.00) required before an Attention message is dispatched automatically.|up:Dispatches only critical deadlines, failures, and high-urgency items.|down:Allows lower-priority reminders, stubs, and routine checks to run automatically.|tip:Default 0.35."><span>Minimum Alert Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
@@ -354,7 +371,7 @@
         <div class="set-row" data-tip="Stalled Project Alert (Days)|Days without new memories before a tracked project triggers a stalled-project Attention check-in.|up:Allows quiet periods on side projects without alerts.|down:Nudges sooner when momentum drops on active projects.|tip:Range 1–90 days."><span>Stalled Project Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
 
         <div class="set-btn-row">
-          <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent" data-tip="Process Queue Now|Immediately scans and dispatches due Attention messages via your Executor Agent, bypassing Quiet Hours.">▶ Process Queue Now</button>
+          <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent" data-tip="Process Queue Now|Immediately processes everything open in the Attention queue (up to 4 in parallel by default), bypassing Quiet Hours, cooldowns, and retry caps.">▶ Process Queue Now</button>
           <button id="btnTestNotify" type="button" class="btn btn-sm" data-tip="Test Notification Now|Triggers a harmless test notification through notify-send or your Custom Notification Command and flashes Prefrontal Cortex.">🔔 Test Notification Now</button>
         </div>
         <div id="attNotifyStatus" class="set-status" style="margin:4px 0 8px; white-space:pre-wrap; word-break:break-word;"></div>
@@ -545,6 +562,27 @@
     <div class="set-sec">// REGISTERED BRAINS</div>
     <div id="brainsList" class="brains-list"></div>
 
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+      <div class="set-sec" style="margin:0;">// REGISTERED PROJECT BRAINS</div>
+      <button id="btnSleepAllProjects" class="btn btn-sm" data-tip="Sleep Active Brain + All Projects|Runs Sleep Consolidation & Dreaming across the active Permanent Brain and every registered Project Brain.">Sleep All Projects</button>
+    </div>
+    <div id="projectsList" class="brains-list"></div>
+    <div class="brain-create-box" style="margin-bottom:12px;">
+      <div class="brain-form-grid">
+        <label class="brain-field brain-field-wide" data-tip="Project Folder Path|Absolute path to a project directory (creates or attaches <path>/.locira/ without modifying source files).">
+          <span>Project Folder Path</span>
+          <input id="newProjectPath" type="text" placeholder="/home/ai/Projects/Context engine" />
+        </label>
+        <label class="brain-field" data-tip="Project Name (Optional)|Friendly display name for this Project Brain; defaults to the folder name or existing .locira/config.toml name.">
+          <span>Project Name (Optional)</span>
+          <input id="newProjectName" type="text" placeholder="Auto-detect from folder" />
+        </label>
+      </div>
+      <div class="brain-form-foot" style="justify-content:flex-end;">
+        <button id="btnAddProject" class="btn btn-accent" data-tip="Attach or Initialize Project Brain|Registers an existing .locira/ folder or initializes a new Project Brain at that path.">Attach / Init Project Brain</button>
+      </div>
+    </div>
+
     <div class="set-sec">// CREATE NEW AGENT BRAIN</div>
     <div class="brain-create-box">
       <div class="brain-form-grid">
@@ -704,6 +742,24 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <div id="logViewerModal" class="glass hidden" role="dialog" aria-label="Expanded Live Terminal Log">
+    <div class="log-modal-head">
+      <div class="log-modal-title-wrap">
+        <span id="logModalDot" class="poke-live-dot hidden"></span>
+        <span id="logModalTitle">Live Terminal Output</span>
+      </div>
+      <div class="log-modal-tools">
+        <label class="log-modal-chk"><input id="logModalAutoScroll" type="checkbox" checked /> Auto-scroll</label>
+        <button id="logModalFontDown" type="button" class="btn btn-sm" title="Decrease font size">A-</button>
+        <button id="logModalFontUp" type="button" class="btn btn-sm" title="Increase font size">A+</button>
+        <button id="logModalCopy" type="button" class="btn btn-sm">Copy</button>
+        <button id="logModalPopout" type="button" class="btn btn-sm">↗ Pop Out Window</button>
+        <button id="logModalClose" type="button" class="btn btn-sm">✕ Close</button>
+      </div>
+    </div>
+    <pre id="logModalBody" class="log-modal-term">Loading log…</pre>
   </div>
 
   <script src="vendor/three.min.js"></script>

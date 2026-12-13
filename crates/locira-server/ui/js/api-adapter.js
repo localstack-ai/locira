@@ -4,6 +4,9 @@
   var FG = (window.FG = window.FG || {});
 
   var ACTIVE_BRAIN_KEY = "locira-active-brain";
+  var ACTIVE_PROJECT_KEY = "locira-active-project";
+  var ACTIVE_LAYERS_PREFIX = "locira-active-layers:";
+  var VIEW_SCOPE_KEY = "locira-view-scope";
   var activeBrain = (function () {
     try {
       var p = new URLSearchParams(window.location.search).get("brain");
@@ -13,10 +16,60 @@
     } catch (_) {}
     return "core";
   })();
+  var activeProject = (function () {
+    try {
+      var p = new URLSearchParams(window.location.search).get("project");
+      if (p && p.trim()) return p.trim();
+      var saved = localStorage.getItem(ACTIVE_PROJECT_KEY);
+      if (saved && saved.trim()) return saved.trim();
+    } catch (_) {}
+    return "";
+  })();
+  var activeLayers = [];
+  var hasExplicitLayers = false;
+  function loadSavedLayersForBrain(brainId) {
+    activeLayers = [];
+    hasExplicitLayers = false;
+    try {
+      var raw = localStorage.getItem(ACTIVE_LAYERS_PREFIX + (brainId || "core"));
+      if (raw !== null) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          activeLayers = parsed.map(String).filter(function (s) { return !!s.trim(); });
+          hasExplicitLayers = true;
+          return;
+        }
+      }
+      var qp = new URLSearchParams(window.location.search).get("layers");
+      if (qp !== null) {
+        activeLayers = (qp === "__none__") ? [] : qp.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        hasExplicitLayers = true;
+      }
+    } catch (_) {}
+  }
+  loadSavedLayersForBrain(activeBrain);
+  var viewScope = (function () {
+    try {
+      var saved = localStorage.getItem(VIEW_SCOPE_KEY);
+      if (saved === "project" || saved === "permanent" || saved === "all") return saved;
+    } catch (_) {}
+    return "all";
+  })();
 
   function brainHeaders(extra) {
     var h = Object.assign({}, extra || {});
     if (activeBrain) h["X-Locira-Brain"] = activeBrain;
+    if (hasExplicitLayers) {
+      h["X-Locira-Layers"] = activeLayers.length ? activeLayers.join(",") : "__none__";
+      var nonPerm = activeLayers.filter(function (x) { return x !== "permanent"; });
+      if (nonPerm.length === 1) {
+        h["X-Locira-Project"] = nonPerm[0];
+      } else if (nonPerm.length === 0 && activeLayers.indexOf("permanent") !== -1) {
+        h["X-Locira-Project"] = "permanent";
+      }
+    } else if (activeProject) {
+      h["X-Locira-Project"] = (activeProject === "__permanent__") ? "permanent" : activeProject;
+    }
     return h;
   }
 
@@ -285,8 +338,36 @@
     runSleep: function (base) {
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/sleep", { method: "POST", headers: brainHeaders({ "Content-Type": "application/json" }), body: "{}" })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; });
+        .then(function (r) { return r.json().catch(function () { return null; }); })
+        .catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    sleepProject: function (base, uid) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/projects/" + encodeURIComponent(uid) + "/sleep", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    sleepAllProjects: function (base) {
+      if (!base) return Promise.resolve(null);
+      return fetch(base + "/v1/projects/sleep-all", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    getSleepLog: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/sleep/log", true).catch(function () { return null; });
+    },
+
+    getPokeLog: function (base, id) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/attention/pokes/" + encodeURIComponent(id) + "/log").catch(function () { return null; });
     },
 
     testSleepModel: function (base, overrides) {
@@ -473,6 +554,7 @@
     setActiveBrain: function (id) {
       activeBrain = (id && String(id).trim()) || "core";
       try { localStorage.setItem(ACTIVE_BRAIN_KEY, activeBrain); } catch (_) {}
+      loadSavedLayersForBrain(activeBrain);
       return activeBrain;
     },
 
@@ -503,6 +585,89 @@
       if (!base) return Promise.resolve({ error: "Demo mode" });
       return fetch(base + "/v1/brains/" + encodeURIComponent(id), {
         method: "DELETE",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    getActiveLayers: function () {
+      return activeLayers.slice();
+    },
+
+    hasSavedLayers: function () {
+      return hasExplicitLayers;
+    },
+
+    setActiveLayers: function (arr, opts) {
+      var list = Array.isArray(arr) ? arr.map(String).filter(function (s) { return !!s.trim(); }) : [];
+      var dedup = [];
+      list.forEach(function (item) {
+        if (dedup.indexOf(item) === -1) dedup.push(item);
+      });
+      activeLayers = dedup;
+      hasExplicitLayers = true;
+      var nonPerm = activeLayers.filter(function (x) { return x !== "permanent"; });
+      if (nonPerm.length === 1) {
+        activeProject = nonPerm[0];
+      } else if (nonPerm.length === 0 && activeLayers.indexOf("permanent") !== -1) {
+        activeProject = "__permanent__";
+      } else {
+        activeProject = "";
+      }
+      if (!opts || !opts.transient) {
+        try {
+          localStorage.setItem(ACTIVE_LAYERS_PREFIX + (activeBrain || "core"), JSON.stringify(activeLayers));
+          localStorage.setItem(ACTIVE_PROJECT_KEY, activeProject);
+        } catch (_) {}
+      }
+      return activeLayers.slice();
+    },
+
+    getActiveProject: function () {
+      return activeProject;
+    },
+
+    setActiveProject: function (uid) {
+      activeProject = (uid && String(uid).trim()) || "";
+      try { localStorage.setItem(ACTIVE_PROJECT_KEY, activeProject); } catch (_) {}
+      return activeProject;
+    },
+
+    getViewScope: function () {
+      return viewScope;
+    },
+
+    setViewScope: function (scope) {
+      viewScope = (scope === "project" || scope === "permanent") ? scope : "all";
+      try { localStorage.setItem(VIEW_SCOPE_KEY, viewScope); } catch (_) {}
+      return viewScope;
+    },
+
+    listProjects: function (base) {
+      if (!base) return Promise.resolve(null);
+      var h = { Accept: "application/json" };
+      if (activeBrain) h["X-Locira-Brain"] = activeBrain;
+      return fetch(base + "/v1/projects", { headers: h })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; });
+    },
+
+    registerProject: function (base, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      var h = { "Content-Type": "application/json" };
+      if (activeBrain) h["X-Locira-Brain"] = activeBrain;
+      return fetch(base + "/v1/projects", {
+        method: "POST",
+        headers: h,
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    unregisterProject: function (base, uid) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      var h = {};
+      if (activeBrain) h["X-Locira-Brain"] = activeBrain;
+      return fetch(base + "/v1/projects/" + encodeURIComponent(uid), {
+        method: "DELETE",
+        headers: h,
       }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
     },
   };

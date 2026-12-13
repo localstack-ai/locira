@@ -381,6 +381,63 @@ impl DualBrainStore {
         })
     }
 
+    pub fn unregister_project(&self, uid: &str) -> Result<bool> {
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute("DELETE FROM projects WHERE uid = ?1", params![uid])?;
+            Ok(changed > 0)
+        })
+    }
+
+    pub fn project_store_counts(&self) -> (usize, usize) {
+        let Some(ref db) = self.project_db else {
+            return (0, 0);
+        };
+        db.read(|conn| {
+            let items: usize = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM items WHERE deleted_at IS NULL",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                .max(0) as usize;
+            let links: usize = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM edges WHERE valid_until IS NULL",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                .max(0) as usize;
+            Ok((items, links))
+        })
+        .unwrap_or((0, 0))
+    }
+
+    pub fn permanent_store_counts(&self) -> (usize, usize) {
+        self.permanent_db
+            .read(|conn| {
+                let items: usize = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM items WHERE deleted_at IS NULL",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0)
+                    .max(0) as usize;
+                let links: usize = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM edges WHERE valid_until IS NULL",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0)
+                    .max(0) as usize;
+                Ok((items, links))
+            })
+            .unwrap_or((0, 0))
+    }
+
     pub fn remember(
         &self,
         req: &RememberRequest,
@@ -638,6 +695,7 @@ impl DualBrainStore {
             let _ = self.evaluate_discovery_share(
                 target,
                 item_id,
+                req.kind,
                 &title_for_disc,
                 &content_for_disc,
                 &meta,
@@ -1451,6 +1509,18 @@ impl DualBrainStore {
     pub fn run_sleep_consolidation_with_trace(
         &self,
     ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
+        let targets = if self.project_db.is_some() {
+            vec![StoreTarget::Project, StoreTarget::Permanent]
+        } else {
+            vec![StoreTarget::Permanent]
+        };
+        self.run_sleep_consolidation_with_trace_targets(&targets)
+    }
+
+    pub fn run_sleep_consolidation_with_trace_targets(
+        &self,
+        requested_targets: &[StoreTarget],
+    ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
         let cfg = self.config.read().clone();
         let now = Utc::now().timestamp();
         let mut report = SleepReport {
@@ -1475,13 +1545,20 @@ impl DualBrainStore {
         let mut replay_nodes: Vec<i64> = Vec::new();
         let mut replay_edges: Vec<(i64, i64)> = Vec::new();
 
-        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
-            vec![StoreTarget::Project, StoreTarget::Permanent]
-        } else {
-            vec![StoreTarget::Permanent]
-        };
+        let mut targets: Vec<StoreTarget> = Vec::new();
+        for t in requested_targets {
+            if matches!(t, StoreTarget::Project) && self.project_db.is_none() {
+                continue;
+            }
+            if !targets.contains(t) {
+                targets.push(*t);
+            }
+        }
+        if targets.is_empty() {
+            return Ok((report, replay_nodes, replay_edges));
+        }
 
-        for target in targets {
+        for &target in &targets {
             let db = self.target_db(target)?;
 
             // 1. Re-evaluate & prune existing similarity links + add new links + detect near-duplicates
@@ -1674,7 +1751,7 @@ impl DualBrainStore {
         }
 
         // 4. Mastery Gate graduation sweep on active project
-        if self.project_db.is_some() {
+        if self.project_db.is_some() && targets.contains(&StoreTarget::Project) {
             let candidates = self.list_lessons(StoreTarget::Project)?;
             for (it, l) in candidates {
                 if l.stage != LessonStage::Graduated && l.stage != LessonStage::Demoted {
@@ -1694,13 +1771,9 @@ impl DualBrainStore {
             }
         }
 
-        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
-            vec![StoreTarget::Project, StoreTarget::Permanent]
-        } else {
-            vec![StoreTarget::Permanent]
-        };
-        for t in targets {
+        for &t in &targets {
             let _ = self.merge_duplicate_sim_problems(t);
+            let _ = self.auto_validate_discoveries(t);
         }
         let _ = self.cap_unresolved_curiosity_seeds(24);
         let _ = self.scan_attention_pokes();
@@ -1724,22 +1797,40 @@ impl DualBrainStore {
         &self,
         infer: Option<&dyn InferenceProvider>,
     ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
-        let (mut report, mut replay_nodes, mut replay_edges) =
-            self.run_sleep_consolidation_with_trace()?;
-        let cfg = self.config.read().clone();
-        report.sleep_provider = cfg.sleep.provider.clone();
-        report.sleep_model = cfg.sleep.model.clone();
-
-        if !cfg.sleep.is_llm_enabled() {
-            return Ok((report, replay_nodes, replay_edges));
-        }
-
-        let mut remaining_budget = cfg.sleep.max_items_per_run.clamp(1, 500);
-        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
+        let targets = if self.project_db.is_some() {
             vec![StoreTarget::Project, StoreTarget::Permanent]
         } else {
             vec![StoreTarget::Permanent]
         };
+        self.run_sleep_consolidation_with_infer_targets(infer, &targets)
+            .await
+    }
+
+    pub async fn run_sleep_consolidation_with_infer_targets(
+        &self,
+        infer: Option<&dyn InferenceProvider>,
+        requested_targets: &[StoreTarget],
+    ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
+        let mut targets: Vec<StoreTarget> = Vec::new();
+        for t in requested_targets {
+            if matches!(t, StoreTarget::Project) && self.project_db.is_none() {
+                continue;
+            }
+            if !targets.contains(t) {
+                targets.push(*t);
+            }
+        }
+        let (mut report, mut replay_nodes, mut replay_edges) =
+            self.run_sleep_consolidation_with_trace_targets(&targets)?;
+        let cfg = self.config.read().clone();
+        report.sleep_provider = cfg.sleep.provider.clone();
+        report.sleep_model = cfg.sleep.model.clone();
+
+        if targets.is_empty() || !cfg.sleep.is_llm_enabled() {
+            return Ok((report, replay_nodes, replay_edges));
+        }
+
+        let mut remaining_budget = cfg.sleep.max_items_per_run.clamp(1, 500);
 
         #[derive(Clone)]
         struct CandidateRow {
@@ -2170,11 +2261,7 @@ impl DualBrainStore {
                     let (src_target, src_id_opt) = match src_row {
                         Some(sr) => (sr.target, Some(sr.id)),
                         None => (
-                            if self.project_db.is_some() {
-                                StoreTarget::Project
-                            } else {
-                                StoreTarget::Permanent
-                            },
+                            targets.first().copied().unwrap_or(StoreTarget::Permanent),
                             None,
                         ),
                     };
@@ -2264,8 +2351,9 @@ impl DualBrainStore {
                         .as_deref()
                         .map(|s| s.trim().trim_matches('/'))
                         .filter(|s| !s.is_empty());
+                    let seed_permanent = !targets.contains(&StoreTarget::Project);
                     if let Ok((seed_target, seed_id, _)) =
-                        self.add_curiosity_seed(&q, topic, 0, parent_id, self.project_db.is_none())
+                        self.add_curiosity_seed(&q, topic, 0, parent_id, seed_permanent)
                     {
                         report.llm_curiosity_seeds += 1;
                         if let Ok(db) = self.target_db(seed_target) {
@@ -2314,13 +2402,9 @@ impl DualBrainStore {
             }
         }
 
-        let targets: Vec<StoreTarget> = if self.project_db.is_some() {
-            vec![StoreTarget::Project, StoreTarget::Permanent]
-        } else {
-            vec![StoreTarget::Permanent]
-        };
-        for t in targets {
+        for &t in &targets {
             let _ = self.merge_duplicate_sim_problems(t);
+            let _ = self.auto_validate_discoveries(t);
         }
         let _ = self.cap_unresolved_curiosity_seeds(24);
         let _ = self.scan_attention_pokes();
@@ -2758,10 +2842,21 @@ impl DualBrainStore {
     // ==================== Viewer & Settings Queries ====================
 
     pub fn viewer_topics(&self) -> Result<Vec<ViewerTopicDto>> {
-        let db = self
-            .project_db
-            .clone()
-            .unwrap_or_else(|| self.permanent_db.clone());
+        self.viewer_topics_filtered(None)
+    }
+
+    pub fn viewer_topics_filtered(&self, store_filter: Option<&str>) -> Result<Vec<ViewerTopicDto>> {
+        let db = match store_filter.map(str::trim) {
+            Some("permanent") => self.permanent_db.clone(),
+            Some("project") => match self.project_db.as_ref() {
+                Some(p) => p.clone(),
+                None => return Ok(vec![]),
+            },
+            _ => self
+                .project_db
+                .clone()
+                .unwrap_or_else(|| self.permanent_db.clone()),
+        };
         db.read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, parent_id, name, path, agent_id FROM topics ORDER BY id ASC",
@@ -2800,15 +2895,30 @@ impl DualBrainStore {
     }
 
     pub fn viewer_regions(&self) -> Result<Vec<ViewerRegionDto>> {
+        self.viewer_regions_filtered(None)
+    }
+
+    pub fn viewer_regions_filtered(&self, store_filter: Option<&str>) -> Result<Vec<ViewerRegionDto>> {
         let mut counts: HashMap<BrainRegion, (usize, f64, usize, usize, usize)> = HashMap::new();
         for r in BrainRegion::ALL {
             counts.insert(r, (0, 0.0, 0, 0, 0));
         }
 
-        let mut dbs = vec![self.permanent_db.clone()];
-        if let Some(ref p) = self.project_db {
-            dbs.push(p.clone());
-        }
+        let dbs = match store_filter.map(str::trim) {
+            Some("project") => self
+                .project_db
+                .as_ref()
+                .map(|p| vec![p.clone()])
+                .unwrap_or_default(),
+            Some("permanent") => vec![self.permanent_db.clone()],
+            _ => {
+                let mut v = vec![self.permanent_db.clone()];
+                if let Some(ref p) = self.project_db {
+                    v.push(p.clone());
+                }
+                v
+            }
+        };
 
         for db in dbs {
             db.read(|conn| {
@@ -2880,12 +2990,36 @@ impl DualBrainStore {
         region_filter: Option<&str>,
         as_of: Option<i64>,
     ) -> Result<(usize, Vec<ViewerItemDto>)> {
+        self.viewer_items_filtered(limit, offset, include_private, region_filter, as_of, None)
+    }
+
+    pub fn viewer_items_filtered(
+        &self,
+        limit: usize,
+        offset: usize,
+        include_private: bool,
+        region_filter: Option<&str>,
+        as_of: Option<i64>,
+        store_filter: Option<&str>,
+    ) -> Result<(usize, Vec<ViewerItemDto>)> {
         let mut all_items = Vec::new();
         let mut seen_uids: HashSet<String> = HashSet::new();
-        let mut dbs = vec![(StoreTarget::Permanent, self.permanent_db.clone())];
-        if let Some(ref p) = self.project_db {
-            dbs.push((StoreTarget::Project, p.clone()));
-        }
+        let mut dbs = match store_filter.map(str::trim) {
+            Some("project") => self
+                .project_db
+                .as_ref()
+                .map(|p| vec![(StoreTarget::Project, p.clone())])
+                .unwrap_or_default(),
+            Some("permanent") => vec![(StoreTarget::Permanent, self.permanent_db.clone())],
+            _ => {
+                let mut v = vec![(StoreTarget::Permanent, self.permanent_db.clone())];
+                if let Some(ref p) = self.project_db {
+                    v.push((StoreTarget::Project, p.clone()));
+                }
+                v
+            }
+        };
+        let _ = &mut dbs;
 
         for (_target, db) in dbs {
             let chunk: Vec<ViewerItemDto> = db.read(|conn| {
@@ -2988,10 +3122,26 @@ impl DualBrainStore {
     }
 
     pub fn viewer_edges(&self, min_strength: f64, limit: usize) -> Result<Vec<ViewerEdgeDto>> {
-        let db = self
-            .project_db
-            .clone()
-            .unwrap_or_else(|| self.permanent_db.clone());
+        self.viewer_edges_filtered(min_strength, limit, None)
+    }
+
+    pub fn viewer_edges_filtered(
+        &self,
+        min_strength: f64,
+        limit: usize,
+        store_filter: Option<&str>,
+    ) -> Result<Vec<ViewerEdgeDto>> {
+        let db = match store_filter.map(str::trim) {
+            Some("permanent") => self.permanent_db.clone(),
+            Some("project") => match self.project_db.as_ref() {
+                Some(p) => p.clone(),
+                None => return Ok(vec![]),
+            },
+            _ => self
+                .project_db
+                .clone()
+                .unwrap_or_else(|| self.permanent_db.clone()),
+        };
         db.read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT src_id, dst_id, weight, rel FROM edges
@@ -3011,9 +3161,13 @@ impl DualBrainStore {
     }
 
     pub fn viewer_stats(&self) -> Result<ViewerStatsDto> {
-        let (_, items) = self.viewer_items(50000, 0, true, None)?;
-        let links = self.viewer_edges(0.0, 10000)?.len();
-        let topics = self.viewer_topics()?.len();
+        self.viewer_stats_filtered(None)
+    }
+
+    pub fn viewer_stats_filtered(&self, store_filter: Option<&str>) -> Result<ViewerStatsDto> {
+        let (_, items) = self.viewer_items_filtered(50000, 0, true, None, None, store_filter)?;
+        let links = self.viewer_edges_filtered(0.0, 10000, store_filter)?.len();
+        let topics = self.viewer_topics_filtered(store_filter)?.len();
         let mut by_tier: HashMap<String, usize> = HashMap::new();
         let mut by_region: HashMap<String, usize> = HashMap::new();
         for it in &items {
@@ -5023,13 +5177,33 @@ impl StorageBackend for DualBrainStore {
         let now = Utc::now().timestamp();
         let puid = self.project_uid.clone();
 
-        let (uid, old_stage, new_stage, trust, succ, fail, dist_s, dist_p, quar, new_region, should_promote) =
+        let (uid, old_stage, new_stage, trust, succ, fail, dist_s, dist_p, quar, new_region, should_promote, resolved_disc) =
             db.write(|conn| {
                 let tx = conn.transaction()?;
-                let (uid, old_trust, kind_str, mod_str, pinned, eph): (String, f64, String, String, i64, i64) = tx.query_row(
-                    "SELECT uid, trust_score, kind, modality, pinned, ephemeral FROM items WHERE id = ?1",
+                let (uid, old_trust, kind_str, mod_str, pinned, eph, origin_str, meta_s): (
+                    String,
+                    f64,
+                    String,
+                    String,
+                    i64,
+                    i64,
+                    String,
+                    String,
+                ) = tx.query_row(
+                    "SELECT uid, trust_score, kind, modality, pinned, ephemeral, origin, metadata_json FROM items WHERE id = ?1",
                     params![req.item_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                        ))
+                    },
                 )?;
 
                 let (old_stage_s, scope_s): (String, String) = tx.query_row(
@@ -5117,14 +5291,41 @@ impl StorageBackend for DualBrainStore {
                     ],
                 )?;
 
+                let mut updated_meta_opt: Option<String> = None;
+                if origin_str == "self_researched" {
+                    let mut mv: serde_json::Value =
+                        serde_json::from_str(&meta_s).unwrap_or_else(|_| serde_json::json!({}));
+                    if mv.get("validated").is_none() {
+                        if quar {
+                            if let Some(obj) = mv.as_object_mut() {
+                                obj.insert("validated".into(), serde_json::json!(false));
+                                obj.insert("validation_source".into(), serde_json::json!("auto_mastery"));
+                                obj.insert("feedback_outcome".into(), serde_json::json!("debunked"));
+                            }
+                            updated_meta_opt = Some(mv.to_string());
+                        } else if matches!(new_stage, LessonStage::Probationary | LessonStage::Graduated)
+                            || (succ >= 2 && fail == 0)
+                        {
+                            if let Some(obj) = mv.as_object_mut() {
+                                obj.insert("validated".into(), serde_json::json!(true));
+                                obj.insert("validation_source".into(), serde_json::json!("auto_mastery"));
+                                obj.insert("feedback_outcome".into(), serde_json::json!("verified"));
+                            }
+                            updated_meta_opt = Some(mv.to_string());
+                        }
+                    }
+                }
+                let resolved_disc = updated_meta_opt.is_some();
+
                 tx.execute(
                     "UPDATE items SET
                         trust_score = ?1,
                         quarantined = ?2,
                         brain_region = ?3,
-                        updated_at = ?4
-                     WHERE id = ?5",
-                    params![new_trust, quar as i64, region.as_str(), now, req.item_id],
+                        metadata_json = COALESCE(?4, metadata_json),
+                        updated_at = ?5
+                     WHERE id = ?6",
+                    params![new_trust, quar as i64, region.as_str(), updated_meta_opt, now, req.item_id],
                 )?;
 
                 let promote = req.store == StoreTarget::Project
@@ -5145,8 +5346,13 @@ impl StorageBackend for DualBrainStore {
                     quar,
                     region,
                     promote,
+                    resolved_disc,
                 ))
             })?;
+
+        if resolved_disc {
+            self.close_discovery_share_poke(req.store, req.item_id, now);
+        }
 
         if should_promote {
             self.promote_project_lesson_to_permanent(req.item_id)?;
@@ -7480,6 +7686,407 @@ mod tests {
         assert!(pokes
             .iter()
             .any(|p| p.title.contains("Pay utilities before Friday")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn queued_attention_pokes_and_manual_reopen_bypass_auto_gates() {
+        let base = std::env::temp_dir().join(format!("locira_att_queue_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&lh, &proj, "att-queue", None).unwrap();
+        let mut patch = std::collections::HashMap::new();
+        patch.insert("attention.enabled".into(), serde_json::json!(false));
+        patch.insert("attention.threshold".into(), serde_json::json!(0.80));
+        patch.insert("attention.cadence_hours".into(), serde_json::json!(24.0));
+        patch.insert("attention.max_attempts".into(), serde_json::json!(1));
+        store.patch_settings(&patch).unwrap();
+
+        let id1 = store
+            .upsert_attention_item(
+                "reminder:low_score_and_exhausted",
+                AttentionKind::Reminder,
+                BrainRegion::Pfc,
+                "Low-score queued task",
+                "Should still run when user clicks Process Queue Now",
+                None,
+                None,
+                None,
+                None,
+                None,
+                0.20,
+                false,
+            )
+            .unwrap();
+        let id2 = store
+            .upsert_attention_item(
+                "reminder:recent_cooldown",
+                AttentionKind::Reminder,
+                BrainRegion::Pfc,
+                "Recently poked task",
+                "Inside cadence cooldown",
+                None,
+                None,
+                None,
+                None,
+                None,
+                0.50,
+                false,
+            )
+            .unwrap();
+        store.mark_attention_poked(id2).unwrap();
+
+        // Exhaust attempt_count on id1 (failed run stays open for manual retry override)
+        assert!(store.mark_attention_in_flight(id1).unwrap());
+        store
+            .finish_attention_dispatch(
+                id1,
+                &AttentionDispatchResult {
+                    poke_id: id1,
+                    executor: "custom".into(),
+                    autonomy: AutonomyLevel::Propose,
+                    dry_run: false,
+                    launched: false,
+                    command_preview: "err".into(),
+                    output_excerpt: None,
+                    error: Some("simulated timeout".into()),
+                },
+            )
+            .unwrap();
+
+        // Auto pending queue respects enabled=false, threshold, cadence
+        let auto_due = store.pending_attention_pokes(50, false, false).unwrap();
+        assert!(auto_due.is_empty());
+
+        // Auto in-flight transition respects max_attempts
+        assert!(!store.mark_attention_in_flight(id1).unwrap());
+
+        // Manual queued_attention_pokes returns both items regardless of enabled/threshold/cadence
+        let queued = store.queued_attention_pokes(50).unwrap();
+        let queued_ids: Vec<i64> = queued.iter().map(|p| p.id).collect();
+        assert_eq!(queued_ids, vec![id2, id1]);
+
+        // Manual in-flight transition bypasses max_attempts, and clean completion resolves to Done
+        assert!(store.mark_attention_in_flight_with_options(id1, true).unwrap());
+        store
+            .finish_attention_dispatch(
+                id1,
+                &AttentionDispatchResult {
+                    poke_id: id1,
+                    executor: "custom".into(),
+                    autonomy: AutonomyLevel::Propose,
+                    dry_run: false,
+                    launched: true,
+                    command_preview: "ok".into(),
+                    output_excerpt: Some("solved".into()),
+                    error: None,
+                },
+            )
+            .unwrap();
+        let done_item = store.get_attention_poke(id1).unwrap().unwrap();
+        assert_eq!(done_item.status, AttentionStatus::Done);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn recover_orphaned_in_flight_pokes_preserves_active_and_reopens_stale() {
+        let base = std::env::temp_dir().join(format!("locira_orphan_{}", uuid::Uuid::now_v7()));
+        let lh = base.join("home");
+        std::fs::create_dir_all(&lh).unwrap();
+        let store = DualBrainStore::open(&lh, None).unwrap();
+
+        let id_stale = store
+            .upsert_attention_item(
+                "curiosity:stale_test",
+                AttentionKind::CuriosityGap,
+                BrainRegion::Neocortex,
+                "Stale in_flight poke",
+                "Was interrupted mid-run",
+                None,
+                None,
+                Some("permanent"),
+                None,
+                None,
+                0.62,
+                false,
+            )
+            .unwrap();
+        let id_active = store
+            .upsert_attention_item(
+                "curiosity:active_test",
+                AttentionKind::CuriosityGap,
+                BrainRegion::Neocortex,
+                "Active in_flight poke",
+                "Still running in server",
+                None,
+                None,
+                Some("permanent"),
+                None,
+                None,
+                0.62,
+                false,
+            )
+            .unwrap();
+        assert!(store.mark_attention_in_flight_with_options(id_stale, true).unwrap());
+        assert!(store.mark_attention_in_flight_with_options(id_active, true).unwrap());
+        let old_ts = Utc::now().timestamp() - 120;
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE attention_items SET updated_at = ?1 WHERE id = ?2 OR id = ?3",
+                    params![old_ts, id_stale, id_active],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let recovered = store
+            .recover_orphaned_in_flight_pokes(&[id_active], 20)
+            .unwrap();
+        assert_eq!(recovered, 1);
+        assert_eq!(
+            store.get_attention_poke(id_stale).unwrap().unwrap().status,
+            AttentionStatus::Open
+        );
+        assert_eq!(
+            store.get_attention_poke(id_active).unwrap().unwrap().status,
+            AttentionStatus::InFlight
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn targeted_sleep_and_filtered_viewer_isolate_project_and_permanent() {
+        let base = std::env::temp_dir().join(format!("locira_targeted_{}", uuid::Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("repo");
+        std::fs::create_dir_all(&lh).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+        let store = DualBrainStore::init_project(&lh, &proj, "repo", None).unwrap();
+        let base_perm = store.permanent_store_counts().0;
+
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Permanent generic fact".into(),
+                    content: "Keep permanent workspace benchmarks reproducible across machines".into(),
+                    permanent: true,
+                    topic_path: Some("general".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: Some(BrainRegion::Hippocampus),
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        let after_perm_insert = store.permanent_store_counts().0;
+        assert!(after_perm_insert > base_perm);
+
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Project-specific warning note".into(),
+                    content: "Failed test pitfall in project solver timeout".into(),
+                    permanent: false,
+                    topic_path: Some("proj".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: Some(BrainRegion::Hippocampus),
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(store.permanent_store_counts().0, after_perm_insert);
+        assert_eq!(store.project_store_counts().0, 1);
+        let perm_stats = store.viewer_stats_filtered(Some("permanent")).unwrap();
+        let proj_stats = store.viewer_stats_filtered(Some("project")).unwrap();
+        assert_eq!(perm_stats.items, after_perm_insert);
+        assert_eq!(proj_stats.items, 1);
+
+        let (_, perm_items) = store
+            .viewer_items_filtered(50, 0, true, None, None, Some("permanent"))
+            .unwrap();
+        assert_eq!(perm_items.len(), after_perm_insert);
+        assert!(perm_items.iter().any(|i| i.title == "Permanent generic fact"));
+        assert!(!perm_items.iter().any(|i| i.title == "Project-specific warning note"));
+
+        let (_, proj_items) = store
+            .viewer_items_filtered(50, 0, true, None, None, Some("project"))
+            .unwrap();
+        assert_eq!(proj_items.len(), 1);
+        assert_eq!(proj_items[0].title, "Project-specific warning note");
+
+        // Running sleep targeted ONLY to Project must reclassify project item without touching Permanent item.
+        let (rep, _, _) = store
+            .run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project])
+            .unwrap();
+        assert!(rep.items_reclassified >= 1);
+        let (_, perm_after) = store
+            .viewer_items_filtered(50, 0, true, None, None, Some("permanent"))
+            .unwrap();
+        let perm_fact = perm_after
+            .iter()
+            .find(|i| i.title == "Permanent generic fact")
+            .unwrap();
+        assert_eq!(perm_fact.brain_region, "hippocampus");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn discoveries_auto_validate_and_remove_resolved_from_list() {
+        let base = std::env::temp_dir().join(format!("locira_disc_auto_{}", Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let store = DualBrainStore::init_project(&lh, &proj, "disc-auto", None).unwrap();
+
+        let mk_disc = |kind: ItemKind, title: &str, content: &str, meta: Option<serde_json::Value>| RememberRequest {
+            kind,
+            modality: Modality::Text,
+            origin: Origin::SelfResearched,
+            title: title.into(),
+            content: content.into(),
+            permanent: false,
+            topic_path: Some("lean4/test".into()),
+            project_uid: None,
+            agent_id: Some("curiosity".into()),
+            branch: None,
+            pinned: false,
+            ephemeral: false,
+            event_time: None,
+            expires_at: None,
+            sensitivity: Sensitivity::Normal,
+            file_anchors: vec![],
+            region_override: None,
+            metadata_json: meta.map(|v| v.to_string()),
+        };
+
+        // 1. Empirical VERIFIED fact auto-validates on remember and is removed from default list
+        let (_, ver_id, _, _) = store
+            .remember(
+                &mk_disc(
+                    ItemKind::Fact,
+                    "List.reverse_append verified",
+                    "VERDICT: VERIFIED empirically on Lean 4.36.0.",
+                    None,
+                ),
+                None,
+                None,
+            )
+            .unwrap();
+
+        // 2. Empirical REFUTED fact auto-debunks & quarantines on remember
+        let (_, ref_id, _, _) = store
+            .remember(
+                &mk_disc(
+                    ItemKind::Fact,
+                    "grind interval assumption",
+                    "VERDICT: REFUTED after testing minimal Lean probe.",
+                    None,
+                ),
+                None,
+                None,
+            )
+            .unwrap();
+
+        // 3. Empirical REFUTED Warning stays unquarantined (pitfall warning is valid) and verified
+        let (_, warn_id, _, _) = store
+            .remember(
+                &mk_disc(
+                    ItemKind::Warning,
+                    "Pitfall with partial fun_induction",
+                    "VERDICT: REFUTED hypothesis confirmed pitfall.",
+                    None,
+                ),
+                None,
+                None,
+            )
+            .unwrap();
+
+        // 4. Plain / PARTIAL discovery stays pending until usage or feedback
+        let (pend_target, pend_id, _, _) = store
+            .remember(
+                &mk_disc(
+                    ItemKind::Fact,
+                    "Unverified partial hunch",
+                    "Looks promising, marking PARTIAL pending local test.",
+                    Some(serde_json::json!({ "novelty_score": 0.85, "relevance_score": 0.9 })),
+                ),
+                None,
+                None,
+            )
+            .unwrap();
+
+        let pending_before = store.list_discoveries(50, false, None).unwrap();
+        assert_eq!(pending_before.len(), 1);
+        assert_eq!(pending_before[0].id, pend_id);
+
+        let all_before = store.list_discoveries_filtered(50, false, None, true).unwrap();
+        assert_eq!(all_before.len(), 4);
+        let ver_item = all_before.iter().find(|d| d.id == ver_id).unwrap();
+        assert_eq!(ver_item.validated, Some(true));
+        assert_eq!(ver_item.validation_source.as_deref(), Some("auto_empirical"));
+        assert!(ver_item.trust_score >= 0.85);
+
+        let ref_item = all_before.iter().find(|d| d.id == ref_id).unwrap();
+        assert_eq!(ref_item.validated, Some(false));
+        assert_eq!(ref_item.validation_source.as_deref(), Some("auto_empirical"));
+
+        let warn_item = all_before.iter().find(|d| d.id == warn_id).unwrap();
+        assert_eq!(warn_item.validated, Some(true));
+
+        let st_mid = store.curiosity_status().unwrap();
+        assert_eq!(st_mid.pending_discoveries, 1);
+        assert_eq!(st_mid.verified_discoveries, 2);
+        assert_eq!(st_mid.debunked_discoveries, 1);
+
+        // Simulate repeated helpful recall usage -> auto_validate_discoveries promotes pending item
+        let pdb = store.target_db(pend_target).unwrap();
+        pdb.write(|conn| {
+            conn.execute("UPDATE items SET access_count = 3 WHERE id = ?1", params![pend_id])?;
+            Ok(())
+        })
+        .unwrap();
+        let (v_cnt, d_cnt) = store.auto_validate_all_discoveries().unwrap();
+        assert_eq!((v_cnt, d_cnt), (1, 0));
+
+        assert!(store.list_discoveries(50, false, None).unwrap().is_empty());
+        let st_after = store.curiosity_status().unwrap();
+        assert_eq!(st_after.pending_discoveries, 0);
+        assert_eq!(st_after.verified_discoveries, 3);
+        assert_eq!(st_after.debunked_discoveries, 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -8,32 +8,36 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use locira_core::attention::{
-    detect_system_idle, discover_harnesses, dispatch_poke, effective_attention_concurrency,
-    in_quiet_hours, launch_hermes_desktop, local_hour, score_discovery, test_attention_channel,
+    detect_system_idle, discover_harnesses, dispatch_poke, dispatch_poke_with_log_and_env,
+    effective_attention_concurrency, in_quiet_hours, launch_hermes_desktop, local_hour,
+    score_discovery, test_attention_channel,
 };
 use locira_core::brains::{
     assign_hermes_profiles, create_brain, discover_hermes_profiles_for_registry,
     load_or_init_registry, unregister_brain, user_home_dir, BrainEntry, CreateBrainRequest,
 };
-use locira_core::config::{SleepSection, TimeWindow};
+use locira_core::config::{LociraConfig, SleepSection, TimeWindow};
 use locira_core::sleep_llm::{fetch_provider_models, research_curiosity_gap, test_sleep_model};
 use locira_core::types::{
-    AttentionKind, AttentionStatus, AutonomyLevel, BrainRegion, EdgeRel, ItemKind, Modality,
-    OpenSimProblemRequest, Origin, RecallDepth, RecallRequest, RecordSimAttemptRequest,
-    RememberRequest, Sensitivity, StoreTarget, TelemetryEvent, VerifySimAttemptRequest,
+    AttentionItem, AttentionKind, AttentionStatus, AutonomyLevel, BrainRegion, EdgeRel, ItemKind,
+    Modality, OpenSimProblemRequest, Origin, ProjectEntry, RecallDepth, RecallRequest,
+    RecordSimAttemptRequest, RememberRequest, Sensitivity, SleepReport, StoreTarget,
+    TelemetryEvent, VerifySimAttemptRequest,
 };
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
-use locira_store_sqlite::{create_brain_backup, restore_brain_backup, DualBrainStore};
+use locira_store_sqlite::{
+    create_brain_backup, restore_brain_backup, DualBrainStore, ViewerRegionDto, ViewerStatsDto,
+};
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
-use tokio::sync::{broadcast, Notify, Semaphore};
+use tokio::sync::{broadcast, Notify};
 use tokio::task::JoinSet;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -72,11 +76,14 @@ struct CachedBrain {
 struct ActivePokeRun {
     id: i64,
     title: String,
+    #[serde(skip_serializing)]
+    uses_bot_chat: bool,
 }
 
 #[derive(Clone, Default, Serialize)]
 struct AttentionProcessorState {
     running_now: bool,
+    queue_draining: bool,
     active_pokes: Vec<ActivePokeRun>,
     active_concurrency: usize,
     idle_detected: bool,
@@ -94,7 +101,10 @@ struct ServerState {
     primary_home: PathBuf,
     cache: Arc<parking_lot::RwLock<HashMap<String, CachedBrain>>>,
     attention_wake: Arc<Notify>,
+    attention_slot_notify: Arc<Notify>,
     attention_proc: Arc<parking_lot::RwLock<AttentionProcessorState>>,
+    poke_logs: Arc<parking_lot::RwLock<HashMap<i64, (String, i64)>>>,
+    sleep_log: Arc<parking_lot::RwLock<(String, i64)>>,
     sleep_running: Arc<AtomicBool>,
     last_activity_at: Arc<AtomicI64>,
 }
@@ -114,6 +124,137 @@ fn now_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
+fn startup_project_meta(base_store: &DualBrainStore) -> Option<(String, String, String)> {
+    let (pdir, suid) = (
+        base_store.project_dir.as_ref()?,
+        base_store.project_uid.as_ref()?,
+    );
+    let root_path = if pdir.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+        pdir.parent().unwrap_or(pdir)
+    } else {
+        pdir.as_path()
+    };
+    let root_str = root_path.to_string_lossy().to_string();
+    let cfg_name = base_store.config.read().project.name.clone();
+    let display_name = Some(cfg_name)
+        .filter(|s| {
+            let t = s.trim();
+            !t.is_empty() && !t.eq_ignore_ascii_case("default")
+        })
+        .unwrap_or_else(|| {
+            root_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(suid.as_str())
+                .to_string()
+        });
+    Some((suid.clone(), display_name, root_str))
+}
+
+#[derive(Clone)]
+struct ResolvedLayers {
+    brain_id: String,
+    include_permanent: bool,
+    base_store: Arc<DualBrainStore>,
+    base_researcher: Arc<LeadResearcher>,
+    projects: Vec<(String, String, String, Arc<DualBrainStore>, Arc<LeadResearcher>)>,
+}
+
+impl ResolvedLayers {
+    fn active_stores(&self) -> Vec<(Option<&'static str>, &Arc<DualBrainStore>)> {
+        let mut out = Vec::new();
+        if self.include_permanent {
+            out.push((Some("permanent"), &self.base_store));
+        }
+        for (_, _, _, ps, _) in &self.projects {
+            out.push((Some("project"), ps));
+        }
+        out
+    }
+
+    fn effective_store(&self) -> &Arc<DualBrainStore> {
+        self.projects
+            .first()
+            .map(|(_, _, _, ps, _)| ps)
+            .unwrap_or(&self.base_store)
+    }
+}
+
+#[derive(Clone, Default)]
+struct AttentionLayerFilter {
+    all: bool,
+    include_permanent: bool,
+    project_uids: Vec<String>,
+    project_roots: Vec<String>,
+    startup_uid: Option<String>,
+}
+
+impl AttentionLayerFilter {
+    fn all() -> Self {
+        Self {
+            all: true,
+            ..Default::default()
+        }
+    }
+
+    fn from_layers(layers: &ResolvedLayers) -> Self {
+        let mut roots = Vec::new();
+        let mut uids = Vec::new();
+        for (uid, _, root, _, _) in &layers.projects {
+            uids.push(uid.clone());
+            roots.push(root.clone());
+            if let Ok(canon) = FsPath::new(root).canonicalize() {
+                let cs = canon.to_string_lossy().to_string();
+                if !roots.contains(&cs) {
+                    roots.push(cs);
+                }
+            }
+        }
+        Self {
+            all: false,
+            include_permanent: layers.include_permanent,
+            project_uids: uids,
+            project_roots: roots,
+            startup_uid: layers.base_store.project_uid.clone(),
+        }
+    }
+
+    fn matches(&self, item: &AttentionItem) -> bool {
+        if self.all {
+            return true;
+        }
+        let is_proj = item.source_store.as_deref() == Some("project")
+            || (item.source_store.is_none() && item.project_root.is_some());
+        if !is_proj {
+            return self.include_permanent;
+        }
+        if let Some(ref puid) = item.project_uid {
+            if self.project_uids.iter().any(|u| u == puid) {
+                return true;
+            }
+        }
+        if let Some(ref proot) = item.project_root {
+            if self.project_roots.iter().any(|r| r == proot) {
+                return true;
+            }
+            if let Ok(canon) = FsPath::new(proot).canonicalize() {
+                let cs = canon.to_string_lossy().to_string();
+                if self.project_roots.iter().any(|r| r == &cs) {
+                    return true;
+                }
+            }
+            if proot.starts_with("/lab/") {
+                if let Some(ref suid) = self.startup_uid {
+                    if self.project_uids.iter().any(|u| u == suid) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
 impl ServerState {
     fn new(default: AppState) -> Self {
         let primary_home = default.store.locira_home.clone();
@@ -131,7 +272,10 @@ impl ServerState {
             primary_home,
             cache: Arc::new(parking_lot::RwLock::new(map)),
             attention_wake: Arc::new(Notify::new()),
+            attention_slot_notify: Arc::new(Notify::new()),
             attention_proc: Arc::new(parking_lot::RwLock::new(AttentionProcessorState::default())),
+            poke_logs: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+            sleep_log: Arc::new(parking_lot::RwLock::new((String::new(), 0))),
             sleep_running: Arc::new(AtomicBool::new(false)),
             last_activity_at: Arc::new(AtomicI64::new(0)),
         }
@@ -152,17 +296,39 @@ impl ServerState {
         "core".to_string()
     }
 
-    fn resolve(
+    fn resolve_project_ref(&self, headers: &HeaderMap, project_param: Option<&str>) -> Option<String> {
+        let pick = project_param
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                headers
+                    .get("x-locira-project")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })?;
+        if pick.eq_ignore_ascii_case("none") || pick.eq_ignore_ascii_case("permanent") {
+            None
+        } else {
+            Some(pick.to_string())
+        }
+    }
+
+    fn resolve_base(
         &self,
         headers: &HeaderMap,
         brain_param: Option<&str>,
-    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), Response> {
+    ) -> Result<(String, Arc<DualBrainStore>, Arc<LeadResearcher>), Response> {
         let id = self.resolve_id(headers, brain_param);
         if id == "core" {
-            return Ok((self.default.store.clone(), self.default.researcher.clone()));
+            return Ok((
+                id,
+                self.default.store.clone(),
+                self.default.researcher.clone(),
+            ));
         }
         if let Some(hit) = self.cache.read().get(&id).cloned() {
-            return Ok((hit.store, hit.researcher));
+            return Ok((id, hit.store, hit.researcher));
         }
         let reg = load_or_init_registry(&self.primary_home).map_err(|e| {
             (
@@ -198,7 +364,43 @@ impl ServerState {
             .with_telemetry(self.default.telemetry_sink.clone()),
         );
         self.cache.write().insert(
-            id,
+            id.clone(),
+            CachedBrain {
+                store: store.clone(),
+                researcher: researcher.clone(),
+            },
+        );
+        Ok((id, store, researcher))
+    }
+
+    fn open_project_store(
+        &self,
+        brain_id: &str,
+        base_store: &Arc<DualBrainStore>,
+        proj: &ProjectEntry,
+    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), String> {
+        let cache_key = format!("{brain_id}::{}", proj.uid);
+        if let Some(hit) = self.cache.read().get(&cache_key).cloned() {
+            return Ok((hit.store, hit.researcher));
+        }
+        let proj_path = FsPath::new(&proj.root_path);
+        if !proj_path.is_dir() {
+            return Err(format!("Project path does not exist: {}", proj.root_path));
+        }
+        let store = Arc::new(
+            DualBrainStore::open(&base_store.locira_home, Some(proj_path))
+                .map_err(|e| e.to_string())?,
+        );
+        let researcher = Arc::new(
+            LeadResearcher::new(
+                store.clone(),
+                self.default.researcher.inference(),
+                store.config.read().clone(),
+            )
+            .with_telemetry(self.default.telemetry_sink.clone()),
+        );
+        self.cache.write().insert(
+            cache_key,
             CachedBrain {
                 store: store.clone(),
                 researcher: researcher.clone(),
@@ -207,12 +409,226 @@ impl ServerState {
         Ok((store, researcher))
     }
 
-    fn resolve_store_for_entry(&self, entry: &BrainEntry) -> Option<Arc<DualBrainStore>> {
+    fn open_permanent_store(
+        &self,
+        brain_id: &str,
+        base_store: &Arc<DualBrainStore>,
+    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), String> {
+        let cache_key = format!("{brain_id}::__permanent__");
+        if let Some(hit) = self.cache.read().get(&cache_key).cloned() {
+            return Ok((hit.store, hit.researcher));
+        }
+        let store = Arc::new(
+            DualBrainStore::open(&base_store.locira_home, None).map_err(|e| e.to_string())?,
+        );
+        let researcher = Arc::new(
+            LeadResearcher::new(
+                store.clone(),
+                self.default.researcher.inference(),
+                store.config.read().clone(),
+            )
+            .with_telemetry(self.default.telemetry_sink.clone()),
+        );
+        self.cache.write().insert(
+            cache_key,
+            CachedBrain {
+                store: store.clone(),
+                researcher: researcher.clone(),
+            },
+        );
+        Ok((store, researcher))
+    }
+
+    fn resolve(
+        &self,
+        headers: &HeaderMap,
+        brain_param: Option<&str>,
+    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), Response> {
+        let (brain_id, base_store, base_researcher) = self.resolve_base(headers, brain_param)?;
+        let raw_proj = headers
+            .get("x-locira-project")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(raw) = raw_proj {
+            if (raw.eq_ignore_ascii_case("permanent") || raw.eq_ignore_ascii_case("none"))
+                && base_store.project_db.is_some()
+            {
+                if let Ok(pair) = self.open_permanent_store(&brain_id, &base_store) {
+                    return Ok(pair);
+                }
+            }
+        }
+        let Some(proj_ref) = self.resolve_project_ref(headers, None) else {
+            return Ok((base_store, base_researcher));
+        };
+        if base_store.project_uid.as_deref() == Some(proj_ref.as_str())
+            || base_store
+                .project_dir
+                .as_ref()
+                .and_then(|d| {
+                    if d.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+                        d.parent()
+                    } else {
+                        Some(d.as_path())
+                    }
+                })
+                .and_then(|p| p.to_str())
+                == Some(proj_ref.as_str())
+        {
+            return Ok((base_store, base_researcher));
+        }
+        let projects = base_store.list_projects().unwrap_or_default();
+        let Some(proj) = projects
+            .into_iter()
+            .find(|p| p.uid == proj_ref || p.root_path == proj_ref)
+        else {
+            return Ok((base_store, base_researcher));
+        };
+        match self.open_project_store(&brain_id, &base_store, &proj) {
+            Ok(pair) => Ok(pair),
+            Err(_) => Ok((base_store, base_researcher)),
+        }
+    }
+
+    fn resolve_layers(
+        &self,
+        headers: &HeaderMap,
+        brain_param: Option<&str>,
+    ) -> Result<ResolvedLayers, Response> {
+        let (brain_id, base_store, base_researcher) = self.resolve_base(headers, brain_param)?;
+        let startup_meta = startup_project_meta(&base_store);
+        let registered = base_store.list_projects().unwrap_or_default();
+
+        let mut include_permanent = false;
+        let mut seen_uids: HashSet<String> = HashSet::new();
+        let mut projects: Vec<(String, String, String, Arc<DualBrainStore>, Arc<LeadResearcher>)> =
+            Vec::new();
+
+        let push_startup = |projects: &mut Vec<(
+            String,
+            String,
+            String,
+            Arc<DualBrainStore>,
+            Arc<LeadResearcher>,
+        )>,
+                            seen_uids: &mut HashSet<String>| {
+            if let Some((ref suid, ref sname, ref sroot)) = startup_meta {
+                if seen_uids.insert(suid.clone()) {
+                    projects.push((
+                        suid.clone(),
+                        sname.clone(),
+                        sroot.clone(),
+                        base_store.clone(),
+                        base_researcher.clone(),
+                    ));
+                }
+            }
+        };
+
+        let raw_layers = headers
+            .get("x-locira-layers")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim);
+
+        if let Some(raw) = raw_layers {
+            if !raw.is_empty() && !raw.eq_ignore_ascii_case("__none__") {
+                for tok in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if tok.eq_ignore_ascii_case("permanent") {
+                        include_permanent = true;
+                        continue;
+                    }
+                    if let Some((ref suid, _, ref sroot)) = startup_meta {
+                        if tok == suid || tok == sroot {
+                            push_startup(&mut projects, &mut seen_uids);
+                            continue;
+                        }
+                    }
+                    if let Some(proj) = registered
+                        .iter()
+                        .find(|p| p.uid == tok || p.root_path == tok)
+                    {
+                        if seen_uids.insert(proj.uid.clone()) {
+                            if let Ok((ps, pr)) =
+                                self.open_project_store(&brain_id, &base_store, proj)
+                            {
+                                projects.push((
+                                    proj.uid.clone(),
+                                    proj.name.clone(),
+                                    proj.root_path.clone(),
+                                    ps,
+                                    pr,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            include_permanent = true;
+            let raw_proj = headers
+                .get("x-locira-project")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match raw_proj {
+                Some(raw)
+                    if raw.eq_ignore_ascii_case("permanent")
+                        || raw.eq_ignore_ascii_case("none") => {}
+                Some(tok) => {
+                    if let Some((ref suid, _, ref sroot)) = startup_meta {
+                        if tok == suid || tok == sroot {
+                            push_startup(&mut projects, &mut seen_uids);
+                        }
+                    }
+                    if projects.is_empty() {
+                        if let Some(proj) = registered
+                            .iter()
+                            .find(|p| p.uid == tok || p.root_path == tok)
+                        {
+                            if seen_uids.insert(proj.uid.clone()) {
+                                if let Ok((ps, pr)) =
+                                    self.open_project_store(&brain_id, &base_store, proj)
+                                {
+                                    projects.push((
+                                        proj.uid.clone(),
+                                        proj.name.clone(),
+                                        proj.root_path.clone(),
+                                        ps,
+                                        pr,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    push_startup(&mut projects, &mut seen_uids);
+                }
+            }
+        }
+
+        Ok(ResolvedLayers {
+            brain_id,
+            include_permanent,
+            base_store,
+            base_researcher,
+            projects,
+        })
+    }
+
+    fn resolve_base_for_entry(
+        &self,
+        entry: &BrainEntry,
+    ) -> Option<(Arc<DualBrainStore>, Arc<LeadResearcher>)> {
         if entry.id == "core" {
-            return Some(self.default.store.clone());
+            return Some((
+                self.default.store.clone(),
+                self.default.researcher.clone(),
+            ));
         }
         if let Some(hit) = self.cache.read().get(&entry.id).cloned() {
-            return Some(hit.store);
+            return Some((hit.store, hit.researcher));
         }
         let store = Arc::new(DualBrainStore::open(FsPath::new(&entry.path), None).ok()?);
         let researcher = Arc::new(
@@ -227,10 +643,14 @@ impl ServerState {
             entry.id.clone(),
             CachedBrain {
                 store: store.clone(),
-                researcher,
+                researcher: researcher.clone(),
             },
         );
-        Some(store)
+        Some((store, researcher))
+    }
+
+    fn resolve_store_for_entry(&self, entry: &BrainEntry) -> Option<Arc<DualBrainStore>> {
+        self.resolve_base_for_entry(entry).map(|(s, _)| s)
     }
 }
 
@@ -249,6 +669,10 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/brains", get(get_brains).post(post_create_brain))
         .route("/v1/brains/{id}/assign", post(post_assign_brain))
         .route("/v1/brains/{id}", delete(delete_brain))
+        .route("/v1/projects", get(get_projects).post(post_register_project))
+        .route("/v1/projects/sleep-all", post(post_sleep_all_projects))
+        .route("/v1/projects/{uid}/sleep", post(post_sleep_project))
+        .route("/v1/projects/{uid}", delete(delete_project))
         .route("/v1/viewer/topics", get(viewer_topics))
         .route("/v1/viewer/regions", get(viewer_regions))
         .route("/v1/viewer/items", get(viewer_items))
@@ -268,6 +692,7 @@ fn build_router_from_server(srv: ServerState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
         )
         .route("/v1/sleep", post(post_sleep))
+        .route("/v1/sleep/log", get(get_sleep_log))
         .route("/v1/sleep/test", post(post_sleep_test))
         .route("/v1/sleep/models", post(post_sleep_models))
         .route("/v1/remember", post(post_remember))
@@ -276,6 +701,7 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/attention/pokes", get(get_attention_pokes))
         .route("/v1/attention/scan", post(post_attention_scan))
         .route("/v1/attention/pokes/{id}/resolve", post(post_attention_resolve))
+        .route("/v1/attention/pokes/{id}/log", get(get_attention_poke_log))
         .route("/v1/attention/dispatch", post(post_attention_dispatch))
         .route("/v1/attention/clear", post(post_attention_clear))
         .route("/v1/attention/test", post(post_attention_test))
@@ -319,6 +745,7 @@ pub fn should_run_auto_sleep(now_ts: i64, last_run_ts: Option<i64>, window: &Tim
 }
 
 fn sync_active_poke_fields(p: &mut AttentionProcessorState) {
+    p.running_now = !p.active_pokes.is_empty() || p.queue_draining;
     if let Some(first) = p.active_pokes.first() {
         p.current_poke_id = Some(first.id);
         p.current_poke_title = Some(first.title.clone());
@@ -328,15 +755,175 @@ fn sync_active_poke_fields(p: &mut AttentionProcessorState) {
     }
 }
 
+fn try_reserve_attention_slot(
+    proc_state: &Arc<parking_lot::RwLock<AttentionProcessorState>>,
+    item_id: i64,
+    item_title: &str,
+    max_slots: usize,
+    wants_bot_chat: bool,
+    idle_detected: bool,
+    idle_reason: &str,
+) -> Option<bool> {
+    let cap = max_slots.max(1);
+    let mut p = proc_state.write();
+    if p.active_pokes.iter().any(|r| r.id == item_id) || p.active_pokes.len() >= cap {
+        return None;
+    }
+    let granted_bot_chat = wants_bot_chat && !p.active_pokes.iter().any(|r| r.uses_bot_chat);
+    p.active_pokes.push(ActivePokeRun {
+        id: item_id,
+        title: item_title.to_string(),
+        uses_bot_chat: granted_bot_chat,
+    });
+    p.active_concurrency = cap;
+    p.idle_detected = idle_detected;
+    p.idle_reason = idle_reason.to_string();
+    sync_active_poke_fields(&mut p);
+    Some(granted_bot_chat)
+}
+
+struct SlotGuard {
+    proc_state: Arc<parking_lot::RwLock<AttentionProcessorState>>,
+    slot_notify: Arc<Notify>,
+    item_id: i64,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        {
+            let mut p = self.proc_state.write();
+            p.active_pokes.retain(|r| r.id != self.item_id);
+            sync_active_poke_fields(&mut p);
+        }
+        self.slot_notify.notify_waiters();
+    }
+}
+
+struct QueueDrainGuard {
+    proc_state: Arc<parking_lot::RwLock<AttentionProcessorState>>,
+    slot_notify: Arc<Notify>,
+}
+
+impl Drop for QueueDrainGuard {
+    fn drop(&mut self) {
+        {
+            let mut p = self.proc_state.write();
+            p.queue_draining = false;
+            sync_active_poke_fields(&mut p);
+        }
+        self.slot_notify.notify_waiters();
+    }
+}
+
+const MAX_LIVE_LOG_BYTES: usize = 262_144;
+
+fn append_bounded_log(buf: &mut String, chunk: &str, max_bytes: usize) {
+    buf.push_str(chunk);
+    if buf.len() > max_bytes {
+        let mut drop_idx = buf.len() - max_bytes;
+        while drop_idx < buf.len() && !buf.is_char_boundary(drop_idx) {
+            drop_idx += 1;
+        }
+        buf.drain(..drop_idx);
+    }
+}
+
+fn append_sleep_log(sleep_log: &Arc<parking_lot::RwLock<(String, i64)>>, line: &str) {
+    let ts = now_unix_ts();
+    let mut g = sleep_log.write();
+    append_bounded_log(&mut g.0, line, MAX_LIVE_LOG_BYTES);
+    if !line.ends_with('\n') {
+        append_bounded_log(&mut g.0, "\n", MAX_LIVE_LOG_BYTES);
+    }
+    g.1 = ts;
+}
+
+fn reset_sleep_log(sleep_log: &Arc<parking_lot::RwLock<(String, i64)>>, header: &str) {
+    let ts = now_unix_ts();
+    let mut g = sleep_log.write();
+    g.0.clear();
+    append_bounded_log(&mut g.0, header, MAX_LIVE_LOG_BYTES);
+    if !header.ends_with('\n') {
+        append_bounded_log(&mut g.0, "\n", MAX_LIVE_LOG_BYTES);
+    }
+    g.1 = ts;
+}
+
+async fn dispatch_and_log_poke(
+    item: &locira_core::types::AttentionItem,
+    task_cfg: &locira_core::config::AttentionSection,
+    poke_logs: &Arc<parking_lot::RwLock<HashMap<i64, (String, i64)>>>,
+    store: &DualBrainStore,
+) -> locira_core::types::AttentionDispatchResult {
+    let item_id = item.id;
+    let log_dir = store.locira_home.join("logs");
+    let home_str = store.locira_home.to_string_lossy().into_owned();
+    let mut extra_env = vec![
+        ("LOCIRA_HOME".to_string(), home_str.clone()),
+        ("LOCIRA_HOME_OVERRIDE".to_string(), home_str),
+    ];
+    if let Some(ref pdir) = store.project_dir {
+        let proot = if pdir.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+            pdir.parent().unwrap_or(pdir)
+        } else {
+            pdir.as_path()
+        };
+        let pstr = proot.to_string_lossy().into_owned();
+        extra_env.push(("LOCIRA_PROJECT_ROOT".to_string(), pstr.clone()));
+        extra_env.push(("LOCIRA_PROJECT_ROOT_OVERRIDE".to_string(), pstr));
+    }
+    let start_hdr = format!(
+        "[Started #{} · executor={}] {}\n\n",
+        item.id, task_cfg.executor, item.title
+    );
+    {
+        let mut g = poke_logs.write();
+        g.insert(item_id, (start_hdr, now_unix_ts()));
+    }
+    let logs_cb = poke_logs.clone();
+    let cb: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |chunk: &str| {
+        let mut g = logs_cb.write();
+        let entry = g.entry(item_id).or_insert_with(|| (String::new(), 0));
+        append_bounded_log(&mut entry.0, chunk, MAX_LIVE_LOG_BYTES);
+        entry.1 = now_unix_ts();
+    });
+    let res =
+        dispatch_poke_with_log_and_env(item, task_cfg, false, Some(cb), Some(&extra_env)).await;
+    let snapshot = {
+        let mut g = poke_logs.write();
+        let entry = g.entry(item_id).or_insert_with(|| (String::new(), 0));
+        let footer = match &res.error {
+            Some(err) => format!("\n[Finished: launched={}, error={}]\n", res.launched, err),
+            None => format!("\n[Finished: launched={}, ok]\n", res.launched),
+        };
+        append_bounded_log(&mut entry.0, &footer, MAX_LIVE_LOG_BYTES);
+        entry.1 = now_unix_ts();
+        entry.0.clone()
+    };
+    if std::fs::create_dir_all(&log_dir).is_ok() {
+        let tmp = log_dir.join(format!("poke-{item_id}.log.tmp"));
+        let dst = log_dir.join(format!("poke-{item_id}.log"));
+        if std::fs::write(&tmp, snapshot.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, &dst);
+        }
+    }
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_attention_batch(
     store: Arc<DualBrainStore>,
     telemetry_sink: Arc<dyn TelemetrySink>,
     proc_state: Arc<parking_lot::RwLock<AttentionProcessorState>>,
+    poke_logs: Arc<parking_lot::RwLock<HashMap<i64, (String, i64)>>>,
+    slot_notify: Arc<Notify>,
     sleep_running: Arc<AtomicBool>,
     last_activity_at: Arc<AtomicI64>,
     limit: usize,
     ignore_quiet_hours: bool,
     specific_poke_id: Option<i64>,
+    manual_queue: bool,
+    layer_filter: AttentionLayerFilter,
 ) -> usize {
     let now_ts = now_unix_ts();
     let (att_cfg, cur_cfg) = {
@@ -349,42 +936,67 @@ async fn run_attention_batch(
         last_activity_at.load(Ordering::Relaxed),
         now_ts,
     );
-    let eff_concurrency =
-        effective_attention_concurrency(&att_cfg, idle_detected, specific_poke_id.is_some());
+    let eff_concurrency = if manual_queue || specific_poke_id.is_some() {
+        att_cfg
+            .idle_max_concurrent
+            .max(att_cfg.max_concurrent)
+            .clamp(1, 8)
+    } else {
+        effective_attention_concurrency(&att_cfg, idle_detected, false)
+    };
 
-    {
+    let _drain_guard = if specific_poke_id.is_none() {
         let mut p = proc_state.write();
-        if p.running_now {
+        if p.queue_draining {
             return 0;
         }
-        p.running_now = true;
-        p.active_pokes.clear();
+        p.queue_draining = true;
         p.active_concurrency = eff_concurrency;
         p.idle_detected = idle_detected;
         p.idle_reason = idle_reason.clone();
-        p.current_poke_id = specific_poke_id;
-        p.current_poke_title = None;
-    }
+        sync_active_poke_fields(&mut p);
+        Some(QueueDrainGuard {
+            proc_state: proc_state.clone(),
+            slot_notify: slot_notify.clone(),
+        })
+    } else {
+        None
+    };
 
-    let _ = store.scan_attention_pokes();
+    if specific_poke_id.is_none() {
+        let _ = store.scan_attention_pokes();
+    }
     let default_aut = AutonomyLevel::from_str(&att_cfg.default_autonomy);
 
     let effective_limit = if specific_poke_id.is_some() {
         1
+    } else if manual_queue {
+        limit.clamp(1, 200)
     } else {
         limit.clamp(1, 20)
     };
     let due: Vec<_> = if let Some(target_id) = specific_poke_id {
         store
-            .list_attention_pokes(None, 200)
+            .get_attention_poke(target_id)
+            .ok()
+            .flatten()
+            .into_iter()
+            .filter(|it| it.status != AttentionStatus::Done)
+            .collect()
+    } else if manual_queue {
+        store
+            .queued_attention_pokes(effective_limit)
             .unwrap_or_default()
             .into_iter()
-            .filter(|it| it.id == target_id && it.status != AttentionStatus::Done)
+            .filter(|it| layer_filter.matches(it))
             .collect()
     } else {
         store
             .pending_attention_pokes(effective_limit, !ignore_quiet_hours, false)
             .unwrap_or_default()
+            .into_iter()
+            .filter(|it| layer_filter.matches(it))
+            .collect()
     };
 
     let has_urgent_non_curiosity = due.iter().any(|it| {
@@ -399,9 +1011,16 @@ async fn run_attention_batch(
     let mut last_msg = String::new();
     let mut auto_items = Vec::new();
 
-    for item in due.into_iter().take(effective_limit) {
+    for mut item in due.into_iter().take(effective_limit) {
+        if specific_poke_id.is_some()
+            && item.kind != AttentionKind::DiscoveryShare
+            && item.autonomy.unwrap_or(default_aut) == AutonomyLevel::Notify
+        {
+            item.autonomy = Some(AutonomyLevel::Propose);
+        }
         let eff_autonomy = item.autonomy.unwrap_or(default_aut);
-        if specific_poke_id.is_none()
+        if !manual_queue
+            && specific_poke_id.is_none()
             && item.kind == AttentionKind::CuriosityGap
             && cur_cfg.idle_only
             && has_urgent_non_curiosity
@@ -441,8 +1060,10 @@ async fn run_attention_batch(
         } else {
             {
                 let mut p = proc_state.write();
-                p.current_poke_id = Some(item.id);
-                p.current_poke_title = Some(item.title.clone());
+                if p.active_pokes.is_empty() {
+                    p.current_poke_id = Some(item.id);
+                    p.current_poke_title = Some(item.title.clone());
+                }
             }
             let _ = store.mark_attention_poked(item.id);
             handled += 1;
@@ -450,47 +1071,65 @@ async fn run_attention_batch(
         }
     }
 
-    let parallel_hermes_overflow = auto_items.len() > 1
-        && eff_concurrency > 1
-        && att_cfg.executor == "hermes"
-        && att_cfg.hermes_desktop
-        && !att_cfg
-            .hermes_session_mode
-            .trim()
-            .eq_ignore_ascii_case("per_poke");
-
     if !auto_items.is_empty() {
-        let sem = Arc::new(Semaphore::new(eff_concurrency.max(1)));
+        let force_in_flight = manual_queue || specific_poke_id.is_some();
+        let wants_bot_chat = att_cfg.executor == "hermes"
+            && att_cfg.hermes_desktop
+            && att_cfg
+                .hermes_session_mode
+                .trim()
+                .eq_ignore_ascii_case("bot_chat");
         let mut join_set = JoinSet::new();
-        for (idx, item) in auto_items.into_iter().enumerate() {
-            let permit = sem.clone().acquire_owned().await;
-            let Ok(permit) = permit else {
+        for item in auto_items {
+            let granted_bot_chat = loop {
+                let notified = slot_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if proc_state
+                    .read()
+                    .active_pokes
+                    .iter()
+                    .any(|r| r.id == item.id)
+                {
+                    break None;
+                }
+                if let Some(granted) = try_reserve_attention_slot(
+                    &proc_state,
+                    item.id,
+                    &item.title,
+                    eff_concurrency,
+                    wants_bot_chat,
+                    idle_detected,
+                    &idle_reason,
+                ) {
+                    break Some(granted);
+                }
+                notified.await;
+            };
+            let Some(granted_bot_chat) = granted_bot_chat else {
                 continue;
             };
             let store_task = store.clone();
             let proc_task = proc_state.clone();
+            let poke_logs_task = poke_logs.clone();
+            let slot_notify_task = slot_notify.clone();
             let mut task_cfg = att_cfg.clone();
-            if parallel_hermes_overflow && idx > 0 {
+            if wants_bot_chat && !granted_bot_chat {
                 task_cfg.hermes_session_mode = "per_poke".into();
             }
             join_set.spawn(async move {
-                let _permit = permit;
-                if let Ok(true) = store_task.mark_attention_in_flight(item.id) {
-                    {
-                        let mut p = proc_task.write();
-                        p.active_pokes.push(ActivePokeRun {
-                            id: item.id,
-                            title: item.title.clone(),
-                        });
-                        sync_active_poke_fields(&mut p);
-                    }
-                    let res = dispatch_poke(&item, &task_cfg, false).await;
+                let _slot_guard = SlotGuard {
+                    proc_state: proc_task,
+                    slot_notify: slot_notify_task,
+                    item_id: item.id,
+                };
+                if let Ok(true) =
+                    store_task.mark_attention_in_flight_with_options(item.id, force_in_flight)
+                {
+                    let res =
+                        dispatch_and_log_poke(&item, &task_cfg, &poke_logs_task, &store_task)
+                            .await;
                     let _ = store_task.finish_attention_dispatch(item.id, &res);
-                    {
-                        let mut p = proc_task.write();
-                        p.active_pokes.retain(|r| r.id != item.id);
-                        sync_active_poke_fields(&mut p);
-                    }
                     Some((item.id, item.title, res))
                 } else {
                     None
@@ -546,10 +1185,6 @@ async fn run_attention_batch(
     let done_ts = now_unix_ts();
     {
         let mut p = proc_state.write();
-        p.running_now = false;
-        p.active_pokes.clear();
-        p.current_poke_id = None;
-        p.current_poke_title = None;
         p.last_tick_at = Some(done_ts);
         p.processed_total += dispatched as u64;
         if !last_msg.is_empty() {
@@ -651,24 +1286,28 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 srv_tick.default.store.clone(),
                 srv_tick.default.telemetry_sink.clone(),
                 srv_tick.attention_proc.clone(),
+                srv_tick.poke_logs.clone(),
+                srv_tick.attention_slot_notify.clone(),
                 srv_tick.sleep_running.clone(),
                 srv_tick.last_activity_at.clone(),
                 max_now,
                 ignore_now,
                 None,
+                false,
+                AttentionLayerFilter::all(),
             )
             .await;
         }
     });
 
-    // Automatic Nightly Sleep & Dreaming Scheduler: checks every 300s and runs once per >=20h inside sleep.window.
-    let sleep_state = state.clone();
-    let sleep_flag = srv.sleep_running.clone();
+    // Automatic Nightly Sleep & Dreaming Scheduler: checks every 300s and runs once per >=20h inside sleep.window,
+    // sweeping every registered Permanent Brain AND every registered Project Brain.
+    let sleep_srv = srv.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
             let (sleep_cfg, cur_cfg) = {
-                let guard = sleep_state.store.config.read();
+                let guard = sleep_srv.default.store.config.read();
                 (guard.sleep.clone(), guard.curiosity.clone())
             };
             if !(sleep_cfg.is_llm_enabled() || (cur_cfg.enabled && cur_cfg.dream_in_sleep)) {
@@ -678,17 +1317,34 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-            let last_ts = sleep_state.store.get_meta_i64("last_auto_sleep_at");
+            let last_ts = sleep_srv.default.store.get_meta_i64("last_auto_sleep_at");
             if !should_run_auto_sleep(now_ts, last_ts, &sleep_cfg.window) {
                 continue;
             }
-            sleep_flag.store(true, Ordering::SeqCst);
-            let _guard = BoolResetGuard(sleep_flag.clone());
-            let _ = sleep_state.store.set_meta_i64("last_auto_sleep_at", now_ts);
-            let _ = sleep_state
-                .store
-                .run_sleep_consolidation_with_infer(Some(sleep_state.researcher.infer.as_ref()))
+            sleep_srv.sleep_running.store(true, Ordering::SeqCst);
+            let _guard = BoolResetGuard(sleep_srv.sleep_running.clone());
+            let _ = sleep_srv.default.store.set_meta_i64("last_auto_sleep_at", now_ts);
+            reset_sleep_log(
+                &sleep_srv.sleep_log,
+                "[Auto-Sleep] Overnight sleep sweep started across registered brains & projects...",
+            );
+            let reg = load_or_init_registry(&sleep_srv.primary_home).unwrap_or_default();
+            if reg.brains.is_empty() {
+                let (_, _, _) = sleep_brain_and_projects(
+                    &sleep_srv,
+                    "core",
+                    sleep_srv.default.store.clone(),
+                    sleep_srv.default.researcher.clone(),
+                )
                 .await;
+            } else {
+                for entry in reg.brains {
+                    if let Some((b_store, b_res)) = sleep_srv.resolve_base_for_entry(&entry) {
+                        let (_, _, _) = sleep_brain_and_projects(&sleep_srv, &entry.id, b_store, b_res).await;
+                    }
+                }
+            }
+            append_sleep_log(&sleep_srv.sleep_log, "[Auto-Sleep] Sweep complete.");
         }
     });
 
@@ -879,14 +1535,63 @@ async fn viewer_regions(
     Query(bq): Query<BrainOnlyQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
-    match store.viewer_regions() {
-        Ok(r) => Json(json!(r)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    let stores = layers.active_stores();
+    if stores.is_empty() {
+        let empty: Vec<ViewerRegionDto> = BrainRegion::ALL
+            .iter()
+            .map(|r| ViewerRegionDto {
+                region: r.as_str().to_string(),
+                count: 0,
+                avg_trust: 1.0,
+                candidate_count: 0,
+                quarantined_count: 0,
+                active_alerts: 0,
+            })
+            .collect();
+        return Json(json!(empty)).into_response();
     }
+    let mut agg: HashMap<String, (usize, f64, usize, usize, usize)> = HashMap::new();
+    for (sf, store) in stores {
+        match store.viewer_regions_filtered(sf) {
+            Ok(regs) => {
+                for r in regs {
+                    let e = agg.entry(r.region).or_insert((0, 0.0, 0, 0, 0));
+                    e.0 += r.count;
+                    e.1 += r.avg_trust * (r.count as f64);
+                    e.2 += r.candidate_count;
+                    e.3 += r.quarantined_count;
+                    e.4 += r.active_alerts;
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    let out: Vec<ViewerRegionDto> = BrainRegion::ALL
+        .iter()
+        .map(|r| {
+            let key = r.as_str().to_string();
+            let (cnt, trust_sum, cand, quar, alerts) = agg.remove(&key).unwrap_or((0, 0.0, 0, 0, 0));
+            ViewerRegionDto {
+                region: key,
+                count: cnt,
+                avg_trust: if cnt > 0 { trust_sum / (cnt as f64) } else { 1.0 },
+                candidate_count: cand,
+                quarantined_count: quar,
+                active_alerts: alerts,
+            }
+        })
+        .collect();
+    Json(json!(out)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -897,6 +1602,7 @@ struct ItemsQuery {
     region: Option<String>,
     as_of: Option<i64>,
     brain: Option<String>,
+    scope: Option<String>,
 }
 
 async fn viewer_items(
@@ -904,18 +1610,65 @@ async fn viewer_items(
     Query(q): Query<ItemsQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, q.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
     let limit = q.limit.unwrap_or(1000).clamp(1, 5000);
     let offset = q.offset.unwrap_or(0);
     let priv_flag = q.include_private.as_deref() == Some("1")
         || q.include_private.as_deref() == Some("true");
-    match store.viewer_items_as_of(limit, offset, priv_flag, q.region.as_deref(), q.as_of) {
-        Ok((total, items)) => Json(json!({ "total": total, "items": items })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    let scope_norm = q.scope.as_deref().map(str::trim);
+    let stores: Vec<(Option<&'static str>, &Arc<DualBrainStore>)> = layers
+        .active_stores()
+        .into_iter()
+        .filter(|(sf, _)| match scope_norm {
+            Some("project") => *sf == Some("project"),
+            Some("permanent") => *sf == Some("permanent"),
+            _ => true,
+        })
+        .collect();
+    if stores.is_empty() {
+        return Json(json!({ "total": 0, "items": [] })).into_response();
     }
+    let multi = stores.len() > 1;
+    let fetch_cap = limit.saturating_add(offset).min(5000);
+    let mut merged = Vec::new();
+    for (idx, (sf, store)) in stores.into_iter().enumerate() {
+        let id_off = if multi { (idx as i64) * 1_000_000_000 } else { 0 };
+        match store.viewer_items_filtered(
+            fetch_cap,
+            0,
+            priv_flag,
+            q.region.as_deref(),
+            q.as_of,
+            sf,
+        ) {
+            Ok((_tot, items)) => {
+                for mut it in items {
+                    it.id += id_off;
+                    merged.push(it);
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    if multi {
+        merged.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.last_accessed.cmp(&a.last_accessed))
+        });
+    }
+    let total = merged.len();
+    let sliced: Vec<_> = merged.into_iter().skip(offset).take(limit).collect();
+    Json(json!({ "total": total, "items": sliced })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -930,16 +1683,46 @@ async fn viewer_edges(
     Query(q): Query<EdgesQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, q.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
+    let stores = layers.active_stores();
+    if stores.is_empty() {
+        return Json(json!({ "edges": [], "links": [] })).into_response();
+    }
     let min_s = q.min_strength.unwrap_or(0.15);
     let limit = q.limit.unwrap_or(5000).clamp(1, 20000);
-    match store.viewer_edges(min_s, limit) {
-        Ok(edges) => Json(json!({ "edges": edges, "links": edges })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    let multi = stores.len() > 1;
+    let mut merged = Vec::new();
+    for (idx, (sf, store)) in stores.into_iter().enumerate() {
+        let id_off = if multi { (idx as i64) * 1_000_000_000 } else { 0 };
+        match store.viewer_edges_filtered(min_s, limit, sf) {
+            Ok(edges) => {
+                for mut e in edges {
+                    e.src += id_off;
+                    e.dst += id_off;
+                    merged.push(e);
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
     }
+    if multi {
+        merged.sort_by(|a, b| {
+            b.strength
+                .partial_cmp(&a.strength)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        merged.truncate(limit);
+    }
+    Json(json!({ "edges": merged, "links": merged })).into_response()
 }
 
 async fn viewer_stats(
@@ -947,14 +1730,43 @@ async fn viewer_stats(
     Query(bq): Query<BrainOnlyQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
-    match store.viewer_stats() {
-        Ok(stats) => Json(json!(stats)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    let stores = layers.active_stores();
+    let mut total_stats = ViewerStatsDto {
+        items: 0,
+        chunks: 0,
+        links: 0,
+        topics: 0,
+        by_tier: HashMap::new(),
+        by_region: HashMap::new(),
+    };
+    for (sf, store) in stores {
+        match store.viewer_stats_filtered(sf) {
+            Ok(s) => {
+                total_stats.items += s.items;
+                total_stats.chunks += s.chunks;
+                total_stats.links += s.links;
+                total_stats.topics += s.topics;
+                for (k, v) in s.by_tier {
+                    *total_stats.by_tier.entry(k).or_default() += v;
+                }
+                for (k, v) in s.by_region {
+                    *total_stats.by_region.entry(k).or_default() += v;
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
     }
+    Json(json!(total_stats)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1256,69 +2068,749 @@ async fn post_backup_restore(
     }
 }
 
+async fn emit_sleep_telemetry(
+    tel: &Arc<dyn TelemetrySink>,
+    nodes: &[i64],
+    edges: &[(i64, i64)],
+) {
+    let sid = "sleep_wave".to_string();
+    tel.emit(TelemetryEvent::RecallStart {
+        recall_id: sid.clone(),
+        query: "Sleep Consolidation".into(),
+        intent: "sleep_consolidation".into(),
+        source: "sleep".into(),
+    })
+    .await;
+    if !nodes.is_empty() {
+        tel.emit(TelemetryEvent::InternHit {
+            recall_id: sid.clone(),
+            intern: "sleep".into(),
+            color: "#facc15".into(),
+            node_ids: nodes.to_vec(),
+            t_offset_ms: 10,
+        })
+        .await;
+    }
+    if !edges.is_empty() {
+        tel.emit(TelemetryEvent::SpreadingEdge {
+            recall_id: sid.clone(),
+            edges: edges.to_vec(),
+        })
+        .await;
+    }
+    tel.emit(TelemetryEvent::BriefReady {
+        recall_id: sid,
+        total_ms: 0.0,
+        item_count: nodes.len(),
+    })
+    .await;
+}
+
+async fn sleep_brain_and_projects(
+    srv: &ServerState,
+    brain_id: &str,
+    base_store: Arc<DualBrainStore>,
+    base_researcher: Arc<LeadResearcher>,
+) -> (Value, Vec<i64>, Vec<(i64, i64)>) {
+    append_sleep_log(
+        &srv.sleep_log,
+        &format!("[Sleep] Running consolidation & dreaming on Permanent Brain '{brain_id}'..."),
+    );
+    let perm_res = base_store
+        .run_sleep_consolidation_with_infer(Some(base_researcher.infer.as_ref()))
+        .await;
+    let mut all_nodes = Vec::new();
+    let mut all_edges = Vec::new();
+    let perm_json = match perm_res {
+        Ok((rep, nodes, edges)) => {
+            append_sleep_log(
+                &srv.sleep_log,
+                &format!(
+                    "[Sleep] Permanent '{brain_id}': sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds, {} graduated{}",
+                    rep.items_reclassified,
+                    rep.links_created,
+                    rep.llm_items_processed,
+                    rep.llm_lessons_extracted,
+                    rep.llm_curiosity_seeds,
+                    rep.lessons_graduated,
+                    rep.sleep_warning
+                        .as_ref()
+                        .map(|w| format!(" (warning: {w})"))
+                        .unwrap_or_default()
+                ),
+            );
+            all_nodes.extend(nodes);
+            all_edges.extend(edges);
+            json!({ "ok": true, "report": rep })
+        }
+        Err(e) => {
+            append_sleep_log(
+                &srv.sleep_log,
+                &format!("[Sleep] Permanent '{brain_id}' error: {e}"),
+            );
+            json!({ "ok": false, "error": e.to_string() })
+        }
+    };
+
+    let startup_proj_canon = base_store
+        .project_dir
+        .as_ref()
+        .and_then(|d| d.parent())
+        .and_then(|p| p.canonicalize().ok());
+    let mut project_reports = Vec::new();
+    let mut projects_slept = 0usize;
+
+    for proj in base_store.list_projects().unwrap_or_default() {
+        let proj_path = FsPath::new(&proj.root_path);
+        let dot = proj_path.join(".locira");
+        let has_db = dot.join("memory.db").is_file() || dot.join("project.db").is_file();
+        if !proj_path.is_dir() || !has_db {
+            continue;
+        }
+        if startup_proj_canon
+            .as_ref()
+            .is_some_and(|sp| proj_path.canonicalize().ok().as_ref() == Some(sp))
+        {
+            continue;
+        }
+        append_sleep_log(
+            &srv.sleep_log,
+            &format!("[Sleep] Running Project Brain '{}' ({})...", proj.name, proj.root_path),
+        );
+        match srv.open_project_store(brain_id, &base_store, &proj) {
+            Ok((p_store, p_res)) => {
+                match p_store
+                    .run_sleep_consolidation_with_infer(Some(p_res.infer.as_ref()))
+                    .await
+                {
+                    Ok((rep, nodes, edges)) => {
+                        projects_slept += 1;
+                        append_sleep_log(
+                            &srv.sleep_log,
+                            &format!(
+                                "[Sleep] Project '{}': sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds, {} graduated{}",
+                                proj.name,
+                                rep.items_reclassified,
+                                rep.links_created,
+                                rep.llm_items_processed,
+                                rep.llm_lessons_extracted,
+                                rep.llm_curiosity_seeds,
+                                rep.lessons_graduated,
+                                rep.sleep_warning
+                                    .as_ref()
+                                    .map(|w| format!(" (warning: {w})"))
+                                    .unwrap_or_default()
+                            ),
+                        );
+                        all_nodes.extend(nodes);
+                        all_edges.extend(edges);
+                        project_reports.push(json!({
+                            "uid": proj.uid,
+                            "name": proj.name,
+                            "root_path": proj.root_path,
+                            "ok": true,
+                            "report": rep,
+                        }));
+                    }
+                    Err(e) => {
+                        append_sleep_log(
+                            &srv.sleep_log,
+                            &format!("[Sleep] Project '{}' error: {e}", proj.name),
+                        );
+                        project_reports.push(json!({
+                            "uid": proj.uid,
+                            "name": proj.name,
+                            "root_path": proj.root_path,
+                            "ok": false,
+                            "error": e.to_string(),
+                        }));
+                    }
+                }
+            }
+            Err(err) => {
+                append_sleep_log(
+                    &srv.sleep_log,
+                    &format!("[Sleep] Project '{}' open error: {err}", proj.name),
+                );
+                project_reports.push(json!({
+                    "uid": proj.uid,
+                    "name": proj.name,
+                    "root_path": proj.root_path,
+                    "ok": false,
+                    "error": err,
+                }));
+            }
+        }
+    }
+
+    (
+        json!({
+            "ok": true,
+            "brain_id": brain_id,
+            "permanent": perm_json,
+            "projects": project_reports,
+            "projects_slept": projects_slept,
+        }),
+        all_nodes,
+        all_edges,
+    )
+}
+
+async fn get_projects(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (brain_id, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let list = match base_store.list_projects() {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let mut enriched = Vec::with_capacity(list.len() + 1);
+    for proj in list {
+        let proj_path = FsPath::new(&proj.root_path);
+        let dot = proj_path.join(".locira");
+        let exists_on_disk = proj_path.is_dir() && dot.is_dir();
+        if !exists_on_disk && proj.root_path.starts_with("/lab/") {
+            continue;
+        }
+        let (items, links) = if exists_on_disk {
+            st.open_project_store(&brain_id, &base_store, &proj)
+                .map(|(ps, _)| ps.project_store_counts())
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+        enriched.push(json!({
+            "uid": proj.uid,
+            "name": proj.name,
+            "root_path": proj.root_path,
+            "summary": proj.summary,
+            "created_at": proj.created_at,
+            "last_active": proj.last_active,
+            "exists_on_disk": exists_on_disk,
+            "items": items,
+            "links": links,
+        }));
+    }
+    if let Some((suid, startup_name, startup_root)) = startup_project_meta(&base_store) {
+        let (s_items, s_links) = base_store.project_store_counts();
+        let now_ts = now_unix_ts();
+        if let Some(pos) = enriched
+            .iter()
+            .position(|e| e.get("uid").and_then(|v| v.as_str()) == Some(suid.as_str()))
+        {
+            enriched[pos]["name"] = json!(startup_name);
+            enriched[pos]["root_path"] = json!(startup_root);
+            enriched[pos]["exists_on_disk"] = json!(true);
+            enriched[pos]["items"] = json!(s_items);
+            enriched[pos]["links"] = json!(s_links);
+        } else {
+            enriched.insert(
+                0,
+                json!({
+                    "uid": suid,
+                    "name": startup_name,
+                    "root_path": startup_root,
+                    "summary": "Active startup project store",
+                    "created_at": now_ts,
+                    "last_active": now_ts,
+                    "exists_on_disk": true,
+                    "items": s_items,
+                    "links": s_links,
+                }),
+            );
+        }
+    }
+    let (perm_items, perm_links) = base_store.permanent_store_counts();
+    Json(json!({
+        "brain_id": brain_id,
+        "active_startup_project": base_store.project_uid,
+        "permanent": { "items": perm_items, "links": perm_links },
+        "projects": enriched,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct RegisterProjectBody {
+    path: String,
+    name: Option<String>,
+    summary: Option<String>,
+}
+
+async fn post_register_project(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+    Json(body): Json<RegisterProjectBody>,
+) -> impl IntoResponse {
+    let (brain_id, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let raw_path = body.path.trim();
+    if raw_path.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Enter a project folder path." })),
+        )
+            .into_response();
+    }
+    let expanded = if raw_path == "~" {
+        user_home_dir()
+    } else if let Some(rest) = raw_path.strip_prefix("~/") {
+        user_home_dir().join(rest)
+    } else {
+        PathBuf::from(raw_path)
+    };
+    if !expanded.is_dir() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("Directory does not exist: {}", expanded.display()) })),
+        )
+            .into_response();
+    }
+    let canon = expanded.canonicalize().unwrap_or(expanded);
+    let existing_name = {
+        let cfg_path = canon.join(".locira").join("config.toml");
+        if cfg_path.is_file() {
+            LociraConfig::load_or_default(&cfg_path)
+                .ok()
+                .map(|c| c.project.name)
+                .filter(|n| !n.trim().is_empty())
+        } else {
+            None
+        }
+    };
+    let eff_name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(existing_name)
+        .unwrap_or_else(|| {
+            canon
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "project".into())
+        });
+
+    let p_store = match DualBrainStore::init_project(
+        &base_store.locira_home,
+        &canon,
+        &eff_name,
+        body.summary.as_deref(),
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let uid = p_store.project_uid.clone().unwrap_or_default();
+    let (items, links) = p_store.project_store_counts();
+    st.cache.write().remove(&format!("{brain_id}::{uid}"));
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "ok": true,
+            "brain_id": brain_id,
+            "project": {
+                "uid": uid,
+                "name": eff_name,
+                "root_path": canon.display().to_string(),
+                "exists_on_disk": true,
+                "items": items,
+                "links": links,
+            }
+        })),
+    )
+        .into_response()
+}
+
+async fn delete_project(
+    State(st): State<ServerState>,
+    Path(uid): Path<String>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (brain_id, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    match base_store.unregister_project(&uid) {
+        Ok(removed) => {
+            st.cache.write().remove(&format!("{brain_id}::{uid}"));
+            Json(json!({ "ok": true, "removed": removed })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_sleep_log(State(st): State<ServerState>) -> impl IntoResponse {
+    let running = st.sleep_running.load(Ordering::Relaxed);
+    let (log, updated_at) = st.sleep_log.read().clone();
+    Json(json!({
+        "running": running,
+        "log": log,
+        "updated_at": updated_at,
+    }))
+    .into_response()
+}
+
+async fn post_sleep_project(
+    State(st): State<ServerState>,
+    Path(uid): Path<String>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (brain_id, base_store, base_researcher) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let (proj_name, proj_root, p_store, p_res) =
+        if base_store.project_uid.as_deref() == Some(uid.as_str()) {
+            let root = base_store
+                .project_dir
+                .as_deref()
+                .map(|d| {
+                    if d.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+                        d.parent().unwrap_or(d)
+                    } else {
+                        d
+                    }
+                    .to_string_lossy()
+                    .to_string()
+                })
+                .unwrap_or_default();
+            let pname = Some(base_store.config.read().project.name.clone())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| uid.clone());
+            (pname, root, base_store.clone(), base_researcher.clone())
+        } else {
+            let Some(proj) = base_store
+                .list_projects()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.uid == uid)
+            else {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "ok": false, "error": format!("Project '{uid}' not found") })),
+                )
+                    .into_response();
+            };
+            let (ps, pr) = match st.open_project_store(&brain_id, &base_store, &proj) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "ok": false, "error": e })),
+                    )
+                        .into_response();
+                }
+            };
+            (proj.name, proj.root_path, ps, pr)
+        };
+    st.sleep_running.store(true, Ordering::SeqCst);
+    let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
+    reset_sleep_log(
+        &st.sleep_log,
+        &format!("[Sleep] Starting sleep consolidation for Project '{proj_name}' ({proj_root})..."),
+    );
+    match p_store
+        .run_sleep_consolidation_with_infer(Some(p_res.infer.as_ref()))
+        .await
+    {
+        Ok((rep, nodes, edges)) => {
+            append_sleep_log(
+                &st.sleep_log,
+                &format!(
+                    "[Sleep] Finished '{proj_name}': sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds, {} graduated{}",
+                    rep.items_reclassified,
+                    rep.links_created,
+                    rep.llm_items_processed,
+                    rep.llm_lessons_extracted,
+                    rep.llm_curiosity_seeds,
+                    rep.lessons_graduated,
+                    rep.sleep_warning
+                        .as_ref()
+                        .map(|w| format!(" (warning: {w})"))
+                        .unwrap_or_default()
+                ),
+            );
+            emit_sleep_telemetry(&st.default.telemetry_sink, &nodes, &edges).await;
+            Json(json!({
+                "ok": true,
+                "project": { "uid": uid, "name": proj_name, "root_path": proj_root },
+                "report": rep,
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            append_sleep_log(&st.sleep_log, &format!("[Sleep] Error: {e}"));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn post_sleep_all_projects(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (brain_id, base_store, base_researcher) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    st.sleep_running.store(true, Ordering::SeqCst);
+    let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
+    reset_sleep_log(
+        &st.sleep_log,
+        &format!("[Sleep All] Sleeping Permanent Brain '{brain_id}' + all registered projects..."),
+    );
+    let (summary, nodes, edges) =
+        sleep_brain_and_projects(&st, &brain_id, base_store, base_researcher).await;
+    append_sleep_log(&st.sleep_log, "[Sleep All] Sweep finished.");
+    emit_sleep_telemetry(&st.default.telemetry_sink, &nodes, &edges).await;
+    Json(summary).into_response()
+}
+
 async fn post_sleep(
     State(st): State<ServerState>,
     Query(bq): Query<BrainOnlyQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, researcher) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
+    if !layers.include_permanent && layers.projects.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "No brains are turned ON — turn on Permanent or at least one Project Brain first."
+            })),
+        )
+            .into_response();
+    }
     st.sleep_running.store(true, Ordering::SeqCst);
     let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
-    match store
-        .run_sleep_consolidation_with_infer(Some(researcher.infer.as_ref()))
-        .await
-    {
-        Ok((rep, nodes, edges)) => {
-            let sid = "sleep_wave".to_string();
-            st.default
-                .telemetry_sink
-                .emit(TelemetryEvent::RecallStart {
-                    recall_id: sid.clone(),
-                    query: "Sleep Consolidation".into(),
-                    intent: "sleep_consolidation".into(),
-                    source: "sleep".into(),
-                })
-                .await;
-            if !nodes.is_empty() {
-                st.default
-                    .telemetry_sink
-                    .emit(TelemetryEvent::InternHit {
-                        recall_id: sid.clone(),
-                        intern: "sleep".into(),
-                        color: "#facc15".into(),
-                        node_ids: nodes.clone(),
-                        t_offset_ms: 10,
-                    })
-                    .await;
-            }
-            if !edges.is_empty() {
-                st.default
-                    .telemetry_sink
-                    .emit(TelemetryEvent::SpreadingEdge {
-                        recall_id: sid.clone(),
-                        edges,
-                    })
-                    .await;
-            }
-            st.default
-                .telemetry_sink
-                .emit(TelemetryEvent::BriefReady {
-                    recall_id: sid,
-                    total_ms: 0.0,
-                    item_count: nodes.len(),
-                })
-                .await;
-            Json(json!(rep)).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-            .into_response(),
+
+    let mut target_names: Vec<String> = Vec::new();
+    if layers.include_permanent {
+        target_names.push(format!("Permanent ({})", layers.brain_id));
     }
+    for (_, pname, _, _, _) in &layers.projects {
+        target_names.push(pname.clone());
+    }
+    reset_sleep_log(
+        &st.sleep_log,
+        &format!(
+            "[Sleep] Starting sleep consolidation on selected layer(s): {}...",
+            target_names.join(", ")
+        ),
+    );
+
+    let cfg_sleep = layers.base_store.config.read().sleep.clone();
+    let mut agg = SleepReport {
+        duplicates_merged: 0,
+        links_created: 0,
+        links_pruned: 0,
+        lessons_graduated: 0,
+        items_reclassified: 0,
+        anchors_checked: 0,
+        anchors_changed: 0,
+        items_pruned: 0,
+        proposed_weights: None,
+        llm_items_processed: 0,
+        llm_lessons_extracted: 0,
+        llm_facts_extracted: 0,
+        llm_curiosity_seeds: 0,
+        llm_self_reflections: 0,
+        sleep_provider: cfg_sleep.provider,
+        sleep_model: cfg_sleep.model,
+        sleep_warning: None,
+    };
+    let mut all_nodes: Vec<i64> = Vec::new();
+    let mut all_edges: Vec<(i64, i64)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut any_ok = false;
+    let mut last_err: Option<String> = None;
+
+    let mut merge_report = |rep: SleepReport, nodes: Vec<i64>, edges: Vec<(i64, i64)>| {
+        any_ok = true;
+        agg.duplicates_merged += rep.duplicates_merged;
+        agg.links_created += rep.links_created;
+        agg.links_pruned += rep.links_pruned;
+        agg.lessons_graduated += rep.lessons_graduated;
+        agg.items_reclassified += rep.items_reclassified;
+        agg.anchors_checked += rep.anchors_checked;
+        agg.anchors_changed += rep.anchors_changed;
+        agg.items_pruned += rep.items_pruned;
+        if agg.proposed_weights.is_none() {
+            agg.proposed_weights = rep.proposed_weights;
+        }
+        agg.llm_items_processed += rep.llm_items_processed;
+        agg.llm_lessons_extracted += rep.llm_lessons_extracted;
+        agg.llm_facts_extracted += rep.llm_facts_extracted;
+        agg.llm_curiosity_seeds += rep.llm_curiosity_seeds;
+        agg.llm_self_reflections += rep.llm_self_reflections;
+        if !rep.sleep_provider.is_empty() {
+            agg.sleep_provider = rep.sleep_provider;
+        }
+        if !rep.sleep_model.is_empty() {
+            agg.sleep_model = rep.sleep_model;
+        }
+        if let Some(w) = rep.sleep_warning {
+            warnings.push(w);
+        }
+        all_nodes.extend(nodes);
+        all_edges.extend(edges);
+    };
+
+    if layers.include_permanent {
+        append_sleep_log(
+            &st.sleep_log,
+            &format!("[Sleep] Consolidating Permanent Brain '{}'...", layers.brain_id),
+        );
+        match layers
+            .base_store
+            .run_sleep_consolidation_with_infer_targets(
+                Some(layers.base_researcher.infer.as_ref()),
+                &[StoreTarget::Permanent],
+            )
+            .await
+        {
+            Ok((rep, nodes, edges)) => {
+                append_sleep_log(
+                    &st.sleep_log,
+                    &format!(
+                        "[Sleep] Permanent '{}' done: sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds{}",
+                        layers.brain_id,
+                        rep.items_reclassified,
+                        rep.links_created,
+                        rep.llm_items_processed,
+                        rep.llm_lessons_extracted,
+                        rep.llm_curiosity_seeds,
+                        rep.sleep_warning
+                            .as_ref()
+                            .map(|w| format!(" (warning: {w})"))
+                            .unwrap_or_default()
+                    ),
+                );
+                merge_report(rep, nodes, edges);
+            }
+            Err(e) => {
+                let es = e.to_string();
+                append_sleep_log(&st.sleep_log, &format!("[Sleep] Permanent error: {es}"));
+                last_err = Some(es);
+            }
+        }
+    }
+
+    for (_, pname, proot, pstore, pres) in &layers.projects {
+        append_sleep_log(
+            &st.sleep_log,
+            &format!("[Sleep] Consolidating Project '{}' ({})...", pname, proot),
+        );
+        match pstore
+            .run_sleep_consolidation_with_infer_targets(
+                Some(pres.infer.as_ref()),
+                &[StoreTarget::Project],
+            )
+            .await
+        {
+            Ok((rep, nodes, edges)) => {
+                append_sleep_log(
+                    &st.sleep_log,
+                    &format!(
+                        "[Sleep] Project '{}' done: sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds, {} graduated{}",
+                        pname,
+                        rep.items_reclassified,
+                        rep.links_created,
+                        rep.llm_items_processed,
+                        rep.llm_lessons_extracted,
+                        rep.llm_curiosity_seeds,
+                        rep.lessons_graduated,
+                        rep.sleep_warning
+                            .as_ref()
+                            .map(|w| format!(" (warning: {w})"))
+                            .unwrap_or_default()
+                    ),
+                );
+                merge_report(rep, nodes, edges);
+            }
+            Err(e) => {
+                let es = e.to_string();
+                append_sleep_log(&st.sleep_log, &format!("[Sleep] Project '{}' error: {es}", pname));
+                last_err = Some(es);
+            }
+        }
+    }
+
+    if !any_ok {
+        let err_msg = last_err.unwrap_or_else(|| "Sleep failed on all selected layers".into());
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err_msg })),
+        )
+            .into_response();
+    }
+
+    if !warnings.is_empty() {
+        agg.sleep_warning = Some(warnings.join("; "));
+    }
+    append_sleep_log(
+        &st.sleep_log,
+        &format!(
+            "[Sleep] Done ({}/{} on {}): sorted={}, +{} links, {} LLM items, +{} lessons, +{} seeds, {} graduated{}",
+            agg.sleep_provider,
+            agg.sleep_model,
+            target_names.join(" + "),
+            agg.items_reclassified,
+            agg.links_created,
+            agg.llm_items_processed,
+            agg.llm_lessons_extracted,
+            agg.llm_curiosity_seeds,
+            agg.lessons_graduated,
+            agg.sleep_warning
+                .as_ref()
+                .map(|w| format!(" (warning: {w})"))
+                .unwrap_or_default()
+        ),
+    );
+    emit_sleep_telemetry(&st.default.telemetry_sink, &all_nodes, &all_edges).await;
+    let mut payload = serde_json::to_value(&agg).unwrap_or_else(|_| json!({}));
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("ok".into(), json!(true));
+        map.insert("targets".into(), json!(target_names));
+    }
+    Json(payload).into_response()
 }
 
 #[derive(Deserialize, Default)]
@@ -1563,9 +3055,26 @@ async fn post_recall(
     Json(body): Json<HttpRecallBody>,
 ) -> impl IntoResponse {
     st.last_activity_at.store(now_unix_ts(), Ordering::Relaxed);
-    let (_, researcher) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
+    };
+    if !layers.include_permanent && layers.projects.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "No brains are turned ON — turn on Permanent or at least one Project Brain first." })),
+        )
+            .into_response();
+    }
+    let researcher = if let Some((_, _, _, _, pr)) = layers.projects.first() {
+        pr.clone()
+    } else if layers.base_store.project_db.is_some() {
+        match st.open_permanent_store(&layers.brain_id, &layers.base_store) {
+            Ok((_, r)) => r,
+            Err(_) => layers.base_researcher.clone(),
+        }
+    } else {
+        layers.base_researcher.clone()
     };
     let req = RecallRequest {
         query: body.query,
@@ -1579,7 +3088,7 @@ async fn post_recall(
         token_budget: body.token_budget.unwrap_or(1500),
         session_id: body.session_id,
         delta: body.delta.unwrap_or(false),
-        include_cross_project: body.include_cross_project.unwrap_or(true),
+        include_cross_project: body.include_cross_project.unwrap_or(true) && layers.include_permanent,
         include_private: body.include_private.unwrap_or(false),
         include_history: false,
         source_label: body.source_label.or_else(|| Some("http".into())),
@@ -1615,22 +3124,50 @@ async fn get_attention_pokes(
     Query(q): Query<PokesQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, q.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
+    let active_ids: Vec<i64> = st
+        .attention_proc
+        .read()
+        .active_pokes
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    let _ = layers
+        .base_store
+        .recover_orphaned_in_flight_pokes(&active_ids, 20);
     if q.scan.as_deref() == Some("1") || q.scan.as_deref() == Some("true") {
-        let _ = store.scan_attention_pokes();
+        for (_, ps) in layers.active_stores() {
+            let _ = ps.scan_attention_pokes();
+        }
     }
     let lim = q.limit.unwrap_or(50).clamp(1, 200);
+    let filter = AttentionLayerFilter::from_layers(&layers);
     let res = if q.status.is_none() || q.status.as_deref() == Some("due") {
-        store.pending_attention_pokes(lim, false, false)
+        layers
+            .base_store
+            .pending_attention_pokes(lim.max(200), false, false)
     } else {
-        store.list_attention_pokes(q.status.as_deref(), lim)
+        layers
+            .base_store
+            .list_attention_pokes(q.status.as_deref(), lim.max(200))
     };
     match res {
-        Ok(items) => Json(json!({ "pokes": items })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Ok(items) => {
+            let filtered: Vec<_> = items
+                .into_iter()
+                .filter(|it| filter.matches(it))
+                .take(lim)
+                .collect();
+            Json(json!({ "pokes": filtered })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -1721,26 +3258,56 @@ async fn post_attention_dispatch(
             .into_response();
     };
 
-    if !dry_run {
-        match store.mark_attention_in_flight(item.id) {
-            Ok(true) => {}
-            Ok(false) => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(json!({ "error": "Poke already in flight or reached max_attempts." })),
-                )
-                    .into_response();
-            }
-            Err(e) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
-            }
+    if dry_run {
+        let res = dispatch_poke(&item, &cfg, true).await;
+        return Json(json!(res)).into_response();
+    }
+
+    let max_slots = cfg.idle_max_concurrent.max(cfg.max_concurrent).clamp(1, 8);
+    let now_ts = now_unix_ts();
+    let (idle_detected, idle_reason) = detect_system_idle(
+        &user_home_dir(),
+        st.sleep_running.load(Ordering::Relaxed),
+        st.last_activity_at.load(Ordering::Relaxed),
+        now_ts,
+    );
+    let Some(_) = try_reserve_attention_slot(
+        &st.attention_proc,
+        item.id,
+        &item.title,
+        max_slots,
+        false,
+        idle_detected,
+        &idle_reason,
+    ) else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Poke is already active or all agent slots are busy." })),
+        )
+            .into_response();
+    };
+    let _slot_guard = SlotGuard {
+        proc_state: st.attention_proc.clone(),
+        slot_notify: st.attention_slot_notify.clone(),
+        item_id: item.id,
+    };
+
+    match store.mark_attention_in_flight(item.id) {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "Poke already in flight or reached max_attempts." })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
         }
     }
 
-    let res = dispatch_poke(&item, &cfg, dry_run).await;
-    if !dry_run {
-        let _ = store.finish_attention_dispatch(item.id, &res);
-    }
+    let res = dispatch_and_log_poke(&item, &cfg, &st.poke_logs, &store).await;
+    let _ = store.finish_attention_dispatch(item.id, &res);
     Json(json!(res)).into_response()
 }
 
@@ -1806,10 +3373,22 @@ async fn get_attention_status(
     Query(bq): Query<BrainOnlyQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
+    let active_ids: Vec<i64> = st
+        .attention_proc
+        .read()
+        .active_pokes
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    let _ = layers
+        .base_store
+        .recover_orphaned_in_flight_pokes(&active_ids, 20);
+    let store = layers.effective_store().clone();
+    let filter = AttentionLayerFilter::from_layers(&layers);
     let att_cfg = store.config.read().attention.clone();
     let proc = st.attention_proc.read().clone();
     let now_ts = std::time::SystemTime::now()
@@ -1821,13 +3400,19 @@ async fn get_attention_status(
         att_cfg.quiet_hours.start_hour,
         att_cfg.quiet_hours.end_hour,
     );
-    let open_count = store
+    let open_count = layers
+        .base_store
         .list_attention_pokes(Some("active"), 200)
-        .map(|v| v.len())
+        .map(|v| {
+            v.into_iter()
+                .filter(|p| p.kind != AttentionKind::DiscoveryShare && filter.matches(p))
+                .count()
+        })
         .unwrap_or(0);
-    let due_count = store
-        .pending_attention_pokes(50, !att_cfg.ignore_quiet_hours, false)
-        .map(|v| v.len())
+    let due_count = layers
+        .base_store
+        .pending_attention_pokes(200, !att_cfg.ignore_quiet_hours, false)
+        .map(|v| v.into_iter().filter(|p| filter.matches(p)).count())
         .unwrap_or(0);
     let exec_norm = att_cfg.executor.trim().to_ascii_lowercase();
     let has_executor = !exec_norm.is_empty() && exec_norm != "none";
@@ -1865,6 +3450,7 @@ async fn get_attention_status(
 
     Json(json!({
         "running_now": proc.running_now,
+        "queue_draining": proc.queue_draining,
         "active_pokes": proc.active_pokes,
         "active_concurrency": active_concurrency,
         "idle_detected": idle_detected,
@@ -1878,6 +3464,7 @@ async fn get_attention_status(
         "executor": att_cfg.executor,
         "hermes_profile": att_cfg.hermes_profile,
         "hermes_desktop": att_cfg.hermes_desktop,
+        "hermes_yolo": att_cfg.hermes_yolo,
         "hermes_session_mode": att_cfg.hermes_session_mode,
         "default_autonomy": att_cfg.default_autonomy,
         "ignore_quiet_hours": att_cfg.ignore_quiet_hours,
@@ -1910,10 +3497,12 @@ async fn post_attention_process(
     headers: HeaderMap,
     raw_body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    let (store, _) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
+    let store = layers.effective_store().clone();
+    let layer_filter = AttentionLayerFilter::from_layers(&layers);
     let body: AttentionProcessBody = if raw_body.is_empty() {
         AttentionProcessBody::default()
     } else {
@@ -1930,48 +3519,281 @@ async fn post_attention_process(
         .into_response();
     }
     if body.poke_id.is_none() && att_cfg.default_autonomy.trim().eq_ignore_ascii_case("notify") {
+        let has_actionable_override = store
+            .queued_attention_pokes(200)
+            .unwrap_or_default()
+            .into_iter()
+            .any(|it| {
+                it.kind != AttentionKind::DiscoveryShare
+                    && it.autonomy.is_some_and(|a| a != AutonomyLevel::Notify)
+            });
+        if !has_actionable_override {
+            return Json(json!({
+                "ok": false,
+                "error": "Default Autonomy Level is Notify Only — change Default Autonomy to Propose First or Automatic Action in Settings → Attention and Alerts."
+            }))
+            .into_response();
+        }
+    }
+
+    let eff_conc = att_cfg
+        .idle_max_concurrent
+        .max(att_cfg.max_concurrent)
+        .clamp(1, 8);
+    if let Some(pid) = body.poke_id {
+        let mut item = match store.get_attention_poke(pid) {
+            Ok(Some(it)) => it,
+            Ok(None) => {
+                return Json(json!({
+                    "ok": false,
+                    "error": format!("Attention message #{pid} was not found.")
+                }))
+                .into_response();
+            }
+            Err(e) => {
+                return Json(json!({
+                    "ok": false,
+                    "error": format!("Failed to load Attention message #{pid}: {e}")
+                }))
+                .into_response();
+            }
+        };
+        if item.status == AttentionStatus::Done {
+            return Json(json!({
+                "ok": false,
+                "error": format!("Attention message #{pid} is already solved (Done).")
+            }))
+            .into_response();
+        }
+        if item.kind == AttentionKind::DiscoveryShare {
+            return Json(json!({
+                "ok": false,
+                "error": format!("Discovery Share #{pid} is already solved — view it in the Discoveries tab or dismiss it.")
+            }))
+            .into_response();
+        }
+
+        let now_ts = now_unix_ts();
+        let (idle_detected, idle_reason) = detect_system_idle(
+            &user_home_dir(),
+            st.sleep_running.load(Ordering::Relaxed),
+            st.last_activity_at.load(Ordering::Relaxed),
+            now_ts,
+        );
+        {
+            let p = st.attention_proc.read();
+            if p.active_pokes.iter().any(|r| r.id == pid) {
+                return Json(json!({
+                    "ok": true,
+                    "already_running": true,
+                    "executor": att_cfg.executor,
+                    "hermes_desktop": att_cfg.hermes_desktop,
+                    "active_concurrency": eff_conc,
+                    "message": format!("Attention message #{pid} is already running."),
+                }))
+                .into_response();
+            }
+            if p.active_pokes.len() >= eff_conc {
+                return Json(json!({
+                    "ok": false,
+                    "busy": true,
+                    "executor": att_cfg.executor,
+                    "active_concurrency": eff_conc,
+                    "error": format!("All {eff_conc} concurrent agent slots are currently busy — wait for one to finish or increase Maximum Concurrent Agents in Settings."),
+                }))
+                .into_response();
+            }
+        }
+
+        let wants_bot_chat = att_cfg.executor == "hermes"
+            && att_cfg.hermes_desktop
+            && att_cfg
+                .hermes_session_mode
+                .trim()
+                .eq_ignore_ascii_case("bot_chat");
+        let Some(granted_bot_chat) = try_reserve_attention_slot(
+            &st.attention_proc,
+            item.id,
+            &item.title,
+            eff_conc,
+            wants_bot_chat,
+            idle_detected,
+            &idle_reason,
+        ) else {
+            return Json(json!({
+                "ok": false,
+                "busy": true,
+                "executor": att_cfg.executor,
+                "active_concurrency": eff_conc,
+                "error": format!("Attention message #{pid} could not reserve an agent slot right now."),
+            }))
+            .into_response();
+        };
+        let slot_guard = SlotGuard {
+            proc_state: st.attention_proc.clone(),
+            slot_notify: st.attention_slot_notify.clone(),
+            item_id: item.id,
+        };
+
+        match store.mark_attention_in_flight_with_options(item.id, true) {
+            Ok(true) => {}
+            Ok(false) => {
+                drop(slot_guard);
+                return Json(json!({
+                    "ok": false,
+                    "error": format!("Attention message #{pid} is already in flight or cannot be started right now."),
+                }))
+                .into_response();
+            }
+            Err(e) => {
+                drop(slot_guard);
+                return Json(json!({
+                    "ok": false,
+                    "error": format!("Failed to mark Attention message #{pid} in flight: {e}"),
+                }))
+                .into_response();
+            }
+        }
+
+        let default_aut = AutonomyLevel::from_str(&att_cfg.default_autonomy);
+        if item.autonomy.unwrap_or(default_aut) == AutonomyLevel::Notify {
+            item.autonomy = Some(AutonomyLevel::Propose);
+        }
+        let eff_autonomy = item.autonomy.unwrap_or(default_aut);
+
+        let mut task_cfg = att_cfg.clone();
+        if wants_bot_chat && !granted_bot_chat {
+            task_cfg.hermes_session_mode = "per_poke".into();
+        }
+
+        let tel = st.default.telemetry_sink.clone();
+        let proc_state = st.attention_proc.clone();
+        let poke_logs = st.poke_logs.clone();
+        {
+            let mut g = poke_logs.write();
+            g.insert(
+                item.id,
+                (
+                    format!(
+                        "[Starting #{} · executor={}] {}\n",
+                        item.id, task_cfg.executor, item.title
+                    ),
+                    now_unix_ts(),
+                ),
+            );
+        }
+        let store_run = store.clone();
+        tokio::spawn(async move {
+            let _slot_guard = slot_guard;
+            tel.emit(TelemetryEvent::AttentionPoke {
+                poke_id: item.id,
+                kind: item.kind.as_str().to_string(),
+                title: item.title.clone(),
+                score: item.score,
+                autonomy: eff_autonomy.as_str().to_string(),
+            })
+            .await;
+            if item.kind == AttentionKind::CuriosityGap {
+                tel.emit(TelemetryEvent::CuriositySpark {
+                    poke_id: item.id,
+                    source_item_id: item.source_item_id,
+                    title: item.title.clone(),
+                    depth: 0,
+                })
+                .await;
+            }
+            let res = dispatch_and_log_poke(&item, &task_cfg, &poke_logs, &store_run).await;
+            let _ = store_run.finish_attention_dispatch(item.id, &res);
+
+            let done_ts = now_unix_ts();
+            let mut p = proc_state.write();
+            p.last_tick_at = Some(done_ts);
+            if res.launched {
+                p.processed_total += 1;
+                let desktop_note = if task_cfg.executor == "hermes" && task_cfg.hermes_desktop {
+                    if task_cfg.hermes_session_mode.trim().eq_ignore_ascii_case("bot_chat") {
+                        " (streamed in Bot Chat in Hermes Desktop)"
+                    } else {
+                        " (streamed in Hermes Desktop sidebar)"
+                    }
+                } else {
+                    ""
+                };
+                p.last_summary = format!(
+                    "Dispatched #{} via {}{}: {}",
+                    item.id, res.executor, desktop_note, item.title
+                );
+            } else {
+                p.last_summary = format!(
+                    "Dispatch error on #{}: {}",
+                    item.id,
+                    res.error.unwrap_or_else(|| "unknown error".into())
+                );
+            }
+        });
+
+        let msg = if att_cfg.executor == "hermes" && att_cfg.hermes_desktop {
+            if att_cfg.hermes_session_mode.trim().eq_ignore_ascii_case("bot_chat") {
+                format!("Started Attention message #{pid} in Hermes Desktop — watch your bot's Bot Chat window live.")
+            } else {
+                format!("Started Attention message #{pid} in Hermes Desktop — watch its sidebar for the live named session.")
+            }
+        } else {
+            format!("Started Attention message #{pid} via {}.", att_cfg.executor)
+        };
+
         return Json(json!({
-            "ok": false,
-            "error": "Default Autonomy Level is Notify Only — change Default Autonomy to Propose First or Automatic Action in Settings → Attention and Alerts."
+            "ok": true,
+            "started": true,
+            "executor": att_cfg.executor,
+            "hermes_desktop": att_cfg.hermes_desktop,
+            "hermes_session_mode": att_cfg.hermes_session_mode,
+            "active_concurrency": eff_conc,
+            "message": msg,
         }))
         .into_response();
-    }
-    if st.attention_proc.read().running_now {
+    } else if st.attention_proc.read().queue_draining {
         return Json(json!({
             "ok": true,
             "already_running": true,
             "executor": att_cfg.executor,
             "hermes_desktop": att_cfg.hermes_desktop,
-            "message": "Queue processor is already running."
+            "active_concurrency": eff_conc,
+            "message": "Queue processor is already draining the queue."
         }))
         .into_response();
     }
 
-    let lim = body.limit.unwrap_or(att_cfg.max_per_tick).clamp(1, 20);
+    let is_manual_queue = body.poke_id.is_none();
+    let lim = if is_manual_queue {
+        body.limit.unwrap_or(200).clamp(1, 200)
+    } else {
+        1
+    };
     let ignore_quiet = body.ignore_quiet_hours.unwrap_or(true);
     let specific_id = body.poke_id;
-    let (idle_now, _) = detect_system_idle(
-        &user_home_dir(),
-        st.sleep_running.load(Ordering::Relaxed),
-        st.last_activity_at.load(Ordering::Relaxed),
-        now_unix_ts(),
-    );
-    let eff_conc = effective_attention_concurrency(&att_cfg, idle_now, specific_id.is_some());
     let tel = st.default.telemetry_sink.clone();
     let proc_state = st.attention_proc.clone();
+    let poke_logs = st.poke_logs.clone();
+    let slot_notify = st.attention_slot_notify.clone();
     let sleep_flag = st.sleep_running.clone();
     let act_ts = st.last_activity_at.clone();
     let store_run = store.clone();
+    let layer_filter_run = layer_filter.clone();
     tokio::spawn(async move {
         let _ = run_attention_batch(
             store_run,
             tel,
             proc_state,
+            poke_logs,
+            slot_notify,
             sleep_flag,
             act_ts,
             lim,
             ignore_quiet,
             specific_id,
+            is_manual_queue,
+            layer_filter_run,
         )
         .await;
     });
@@ -1993,12 +3815,12 @@ async fn post_attention_process(
         }
     } else if att_cfg.executor == "hermes" && att_cfg.hermes_desktop {
         if att_cfg.hermes_session_mode.trim().eq_ignore_ascii_case("bot_chat") {
-            format!("Processing up to {lim} Attention message(s){parallel_note} — watch them stream live in Hermes Desktop.")
+            format!("Processing queued Attention messages (up to {lim}){parallel_note} — watch them stream live in Hermes Desktop.")
         } else {
-            format!("Processing up to {lim} Attention message(s){parallel_note} — watch them stream live in the Hermes Desktop sidebar.")
+            format!("Processing queued Attention messages (up to {lim}){parallel_note} — watch them stream live in the Hermes Desktop sidebar.")
         }
     } else {
-        format!("Processing up to {lim} Attention message(s){parallel_note} via {}.", att_cfg.executor)
+        format!("Processing queued Attention messages (up to {lim}){parallel_note} via {}.", att_cfg.executor)
     };
 
     Json(json!({
@@ -2009,6 +3831,77 @@ async fn post_attention_process(
         "hermes_session_mode": att_cfg.hermes_session_mode,
         "active_concurrency": eff_conc,
         "message": msg,
+    }))
+    .into_response()
+}
+
+async fn get_attention_poke_log(
+    State(st): State<ServerState>,
+    Path(id): Path<i64>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let running = st
+        .attention_proc
+        .read()
+        .active_pokes
+        .iter()
+        .any(|r| r.id == id);
+    if let Some((log, updated_at)) = st.poke_logs.read().get(&id).cloned() {
+        return Json(json!({
+            "poke_id": id,
+            "running": running,
+            "log": log,
+            "updated_at": updated_at,
+        }))
+        .into_response();
+    }
+    let fallback = if running {
+        ("[Running] Waiting for agent output…".to_string(), now_unix_ts())
+    } else {
+        match st.resolve_layers(&headers, bq.brain.as_deref()) {
+            Ok(layers) => {
+                let mut disk_hit: Option<(String, i64)> = None;
+                for dir in [
+                    layers.base_store.locira_home.join("logs"),
+                    layers.effective_store().locira_home.join("logs"),
+                ] {
+                    let p = dir.join(format!("poke-{id}.log"));
+                    if let Ok(content) = std::fs::read_to_string(&p) {
+                        if !content.trim().is_empty() {
+                            let mtime = std::fs::metadata(&p)
+                                .and_then(|m| m.modified())
+                                .ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            disk_hit = Some((content, mtime));
+                            break;
+                        }
+                    }
+                }
+                if let Some(hit) = disk_hit {
+                    hit
+                } else {
+                    match layers.base_store.get_attention_poke(id).ok().flatten() {
+                        Some(it) => {
+                            let hist = it.last_dispatch_result.unwrap_or_else(|| {
+                                "No dispatch log captured yet for this message.".into()
+                            });
+                            (hist, it.updated_at)
+                        }
+                        None => (String::new(), 0),
+                    }
+                }
+            }
+            Err(_) => (String::new(), 0),
+        }
+    };
+    Json(json!({
+        "poke_id": id,
+        "running": running,
+        "log": fallback.0,
+        "updated_at": fallback.1,
     }))
     .into_response()
 }
@@ -2062,6 +3955,7 @@ struct DiscoveriesQuery {
     limit: Option<usize>,
     unshared_only: Option<String>,
     topic_path: Option<String>,
+    include_resolved: Option<String>,
     brain: Option<String>,
 }
 
@@ -2077,7 +3971,9 @@ async fn get_curiosity_discoveries(
     let lim = q.limit.unwrap_or(25).clamp(1, 200);
     let unshared = q.unshared_only.as_deref() == Some("1")
         || q.unshared_only.as_deref() == Some("true");
-    match store.list_discoveries(lim, unshared, q.topic_path.as_deref()) {
+    let include_resolved = q.include_resolved.as_deref() == Some("1")
+        || q.include_resolved.as_deref() == Some("true");
+    match store.list_discoveries_filtered(lim, unshared, q.topic_path.as_deref(), include_resolved) {
         Ok(items) => Json(json!({ "discoveries": items })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     }
@@ -2179,9 +4075,29 @@ async fn post_curiosity_run(
     headers: HeaderMap,
     raw_body: axum::body::Bytes,
 ) -> impl IntoResponse {
-    let (store, researcher) = match st.resolve(&headers, bq.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, bq.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
+    };
+    if !layers.include_permanent && layers.projects.is_empty() {
+        return Json(json!({
+            "ok": false,
+            "mode": "empty",
+            "scanned_added": 0,
+            "active_gap_count": 0,
+            "message": "No brains are turned ON — turn on Permanent or at least one Project Brain first.",
+        }))
+        .into_response();
+    }
+    let (store, researcher) = if let Some((_, _, _, ps, pr)) = layers.projects.first() {
+        (ps.clone(), pr.clone())
+    } else if layers.base_store.project_db.is_some() {
+        match st.open_permanent_store(&layers.brain_id, &layers.base_store) {
+            Ok((ps, pr)) => (ps, pr),
+            Err(_) => (layers.base_store.clone(), layers.base_researcher.clone()),
+        }
+    } else {
+        (layers.base_store.clone(), layers.base_researcher.clone())
     };
     let body: CuriosityRunBody = if raw_body.is_empty() {
         CuriosityRunBody::default()
@@ -2190,22 +4106,32 @@ async fn post_curiosity_run(
     };
 
     if let Some(q) = body.question.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let _ = store.add_curiosity_seed(q, body.topic_path.as_deref(), 0, None, false);
+        let seed_permanent = layers.projects.is_empty();
+        let _ = store.add_curiosity_seed(q, body.topic_path.as_deref(), 0, None, seed_permanent);
     }
 
-    let new_poke_ids = match store.scan_curiosity_gaps_manual(true) {
-        Ok(ids) => ids,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-                .into_response();
+    let mut new_poke_ids = Vec::new();
+    for (_, ps) in layers.active_stores() {
+        match ps.scan_curiosity_gaps_manual(true) {
+            Ok(ids) => new_poke_ids.extend(ids),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
         }
-    };
+    }
+    let layer_filter = AttentionLayerFilter::from_layers(&layers);
+    let mut active_pokes: Vec<_> = layers
+        .base_store
+        .list_open_curiosity_pokes(100)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| layer_filter.matches(p))
+        .collect();
     let scanned_added = new_poke_ids.len();
-
-    let mut active_pokes = store.list_open_curiosity_pokes(50).unwrap_or_default();
 
     active_pokes.sort_by(|a, b| {
         let a_req = body.poke_id == Some(a.id);
@@ -2300,8 +4226,34 @@ async fn post_curiosity_run(
         && att_cfg.executor.trim() != "none"
         && eff_autonomy != AutonomyLevel::Notify
     {
+        let max_slots = att_cfg
+            .idle_max_concurrent
+            .max(att_cfg.max_concurrent)
+            .clamp(1, 8);
+        let now_ts = now_unix_ts();
+        let (idle_detected, idle_reason) = detect_system_idle(
+            &user_home_dir(),
+            st.sleep_running.load(Ordering::Relaxed),
+            st.last_activity_at.load(Ordering::Relaxed),
+            now_ts,
+        );
+        let _slot_guard = try_reserve_attention_slot(
+            &st.attention_proc,
+            target_poke.id,
+            &target_poke.title,
+            max_slots,
+            false,
+            idle_detected,
+            &idle_reason,
+        )
+        .map(|_| SlotGuard {
+            proc_state: st.attention_proc.clone(),
+            slot_notify: st.attention_slot_notify.clone(),
+            item_id: target_poke.id,
+        });
         let _ = store.mark_attention_in_flight(target_poke.id);
-        let dispatch_res = dispatch_poke(&target_poke, &att_cfg, false).await;
+        let dispatch_res =
+            dispatch_and_log_poke(&target_poke, &att_cfg, &st.poke_logs, &store).await;
         let _ = store.finish_attention_dispatch(target_poke.id, &dispatch_res);
         return Json(json!({
             "ok": true,
@@ -3735,7 +5687,8 @@ mod tests {
         let st_bytes = axum::body::to_bytes(st_res.into_body(), 1_000_000).await.unwrap();
         let st_json: Value = serde_json::from_slice(&st_bytes).unwrap();
         assert_eq!(st_json["hermes_desktop"], json!(true));
-        assert_eq!(st_json["max_concurrent"], json!(1));
+        assert_eq!(st_json["queue_draining"], json!(false));
+        assert_eq!(st_json["max_concurrent"], json!(4));
         assert_eq!(st_json["idle_max_concurrent"], json!(4));
         assert!(st_json["active_pokes"].is_array());
         assert!(st_json["idle_detected"].is_boolean());
@@ -3884,6 +5837,910 @@ mod tests {
         assert_eq!(rst_json["viewer_settings"]["autoRotate"], json!(false));
         let (_, items) = store.viewer_items(50, 0, true, None).unwrap();
         assert!(items.iter().any(|it| it.title == "HTTP Backup Memory"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn manual_process_queue_drains_all_and_runs_four_concurrently() {
+        let base = std::env::temp_dir().join(format!("locira_att_4x_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        let probe_dir = base.join("probe");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(probe_dir.join("started")).unwrap();
+        std::fs::create_dir_all(probe_dir.join("done")).unwrap();
+
+        let probe_script = probe_dir.join("probe.py");
+        std::fs::write(
+            &probe_script,
+            r#"import fcntl, os, sys, time
+probe_dir = sys.argv[1]
+target_barrier = int(sys.argv[2])
+poke_id = os.environ["LOCIRA_POKE_ID"]
+lock_path = os.path.join(probe_dir, "lock")
+active_path = os.path.join(probe_dir, "active")
+peak_path = os.path.join(probe_dir, "peak")
+started_dir = os.path.join(probe_dir, "started")
+done_dir = os.path.join(probe_dir, "done")
+
+with open(lock_path, "a+") as lf:
+    fcntl.flock(lf, fcntl.LOCK_EX)
+    cur = int(open(active_path).read().strip()) if os.path.exists(active_path) else 0
+    cur += 1
+    with open(active_path, "w") as af:
+        af.write(str(cur))
+    peak = int(open(peak_path).read().strip()) if os.path.exists(peak_path) else 0
+    if cur > peak:
+        with open(peak_path, "w") as pf:
+            pf.write(str(cur))
+
+open(os.path.join(started_dir, poke_id), "w").write("1")
+deadline = time.time() + 5.0
+while time.time() < deadline:
+    if len(os.listdir(started_dir)) >= target_barrier:
+        break
+    time.sleep(0.02)
+
+time.sleep(0.05)
+
+with open(lock_path, "a+") as lf:
+    fcntl.flock(lf, fcntl.LOCK_EX)
+    cur = int(open(active_path).read().strip()) if os.path.exists(active_path) else 1
+    cur = max(0, cur - 1)
+    with open(active_path, "w") as af:
+        af.write(str(cur))
+
+open(os.path.join(done_dir, poke_id), "w").write("1")
+"#,
+        )
+        .unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "att-4x", None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        let mut patch = HashMap::new();
+        patch.insert("attention.enabled".into(), json!(false));
+        patch.insert("attention.executor".into(), json!("custom"));
+        patch.insert(
+            "attention.executor_cmd".into(),
+            json!(format!("python3 '{}' '{}' 4", probe_script.display(), probe_dir.display())),
+        );
+        patch.insert("attention.default_autonomy".into(), json!("propose"));
+        patch.insert("attention.desktop_notify".into(), json!(false));
+        patch.insert("attention.threshold".into(), json!(0.80));
+        patch.insert("attention.cadence_hours".into(), json!(24.0));
+        patch.insert("attention.max_per_tick".into(), json!(2));
+        patch.insert("attention.max_attempts".into(), json!(1));
+        store.patch_settings(&patch).unwrap();
+
+        let mut ids = Vec::new();
+        for idx in 0..5 {
+            let score = if idx == 0 { 0.10 } else { 0.40 + idx as f64 * 0.1 };
+            let id = store
+                .upsert_attention_item(
+                    &format!("reminder:batch:{idx}"),
+                    AttentionKind::Reminder,
+                    BrainRegion::Pfc,
+                    &format!("Batch item {idx}"),
+                    "Queued for manual drain",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    score,
+                    false,
+                )
+                .unwrap();
+            ids.push(id);
+        }
+        // Put id[0] inside cooldown and at max_attempts (failed dispatch) to ensure manual queue drains everything
+        store.mark_attention_poked(ids[0]).unwrap();
+        assert!(store.mark_attention_in_flight(ids[0]).unwrap());
+        store
+            .finish_attention_dispatch(
+                ids[0],
+                &locira_core::types::AttentionDispatchResult {
+                    poke_id: ids[0],
+                    executor: "custom".into(),
+                    autonomy: AutonomyLevel::Propose,
+                    dry_run: false,
+                    launched: false,
+                    command_preview: "err".into(),
+                    output_excerpt: None,
+                    error: Some("simulated error".into()),
+                },
+            )
+            .unwrap();
+
+        let proc_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/attention/process")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"ignore_quiet_hours":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proc_res.status(), StatusCode::OK);
+        let proc_bytes = axum::body::to_bytes(proc_res.into_body(), 1_000_000).await.unwrap();
+        let proc_json: Value = serde_json::from_slice(&proc_bytes).unwrap();
+        assert_eq!(proc_json["ok"], json!(true));
+        assert_eq!(proc_json["active_concurrency"], json!(4));
+
+        // Wait for all 5 queued items to finish
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let done_count = std::fs::read_dir(probe_dir.join("done"))
+                .map(|rd| rd.count())
+                .unwrap_or(0);
+            let st_res = app
+                .clone()
+                .oneshot(Request::builder().uri("/v1/attention/status").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_bytes = axum::body::to_bytes(st_res.into_body(), 1_000_000).await.unwrap();
+            let st_json: Value = serde_json::from_slice(&st_bytes).unwrap();
+            if done_count == 5 && st_json["running_now"] == json!(false) {
+                assert_eq!(st_json["queue_draining"], json!(false));
+                assert_eq!(st_json["processed_total"], json!(5));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for 5 queued items (done_count={done_count}, status={st_json})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+
+        let peak: usize = std::fs::read_to_string(probe_dir.join("peak"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(peak, 4, "expected exactly 4 simultaneous sessions, got {peak}");
+
+        for pid in &ids {
+            let item = store.get_attention_poke(*pid).unwrap().unwrap();
+            assert_eq!(
+                item.status,
+                AttentionStatus::Done,
+                "expected batch item #{pid} to resolve to Done after clean dispatch"
+            );
+        }
+
+        // Now verify two back-to-back single-poke manual dispatches also run concurrently
+        for sub in ["started", "done"] {
+            for e in std::fs::read_dir(probe_dir.join(sub)).unwrap().flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let _ = std::fs::remove_file(probe_dir.join("peak"));
+        let _ = std::fs::remove_file(probe_dir.join("active"));
+        let mut manual_ids = Vec::new();
+        for idx in 0..2 {
+            let mid = store
+                .upsert_attention_item(
+                    &format!("reminder:manual:{idx}"),
+                    AttentionKind::Reminder,
+                    BrainRegion::Pfc,
+                    &format!("Manual item {idx}"),
+                    "Single poke concurrency test",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    0.50,
+                    false,
+                )
+                .unwrap();
+            manual_ids.push(mid);
+        }
+        let mut patch2 = HashMap::new();
+        patch2.insert(
+            "attention.executor_cmd".into(),
+            json!(format!("python3 '{}' '{}' 2", probe_script.display(), probe_dir.display())),
+        );
+        store.patch_settings(&patch2).unwrap();
+
+        let r1 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/attention/process")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"poke_id":{}}}"#, manual_ids[0])))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let r1_json: Value =
+            serde_json::from_slice(&axum::body::to_bytes(r1.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        assert_eq!(r1_json["ok"], json!(true));
+        assert_eq!(r1_json["started"], json!(true));
+
+        let r2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/attention/process")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"poke_id":{}}}"#, manual_ids[1])))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let r2_json: Value =
+            serde_json::from_slice(&axum::body::to_bytes(r2.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        assert_eq!(r2_json["ok"], json!(true));
+        assert_eq!(r2_json["started"], json!(true));
+        assert!(r2_json.get("already_running").is_none());
+
+        let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let done_count = std::fs::read_dir(probe_dir.join("done"))
+                .map(|rd| rd.count())
+                .unwrap_or(0);
+            let st_res = app
+                .clone()
+                .oneshot(Request::builder().uri("/v1/attention/status").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let st_bytes = axum::body::to_bytes(st_res.into_body(), 1_000_000).await.unwrap();
+            let st_json: Value = serde_json::from_slice(&st_bytes).unwrap();
+            if done_count == 2 && st_json["running_now"] == json!(false) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline2,
+                "timed out waiting for 2 concurrent single pokes (done_count={done_count}, status={st_json})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        let peak2: usize = std::fs::read_to_string(probe_dir.join("peak"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(peak2, 2, "expected 2 concurrent single-poke runs, got {peak2}");
+        for mid in &manual_ids {
+            let item = store.get_attention_poke(*mid).unwrap().unwrap();
+            assert_eq!(
+                item.status,
+                AttentionStatus::Done,
+                "expected manual item #{mid} to resolve to Done after clean dispatch"
+            );
+        }
+        let log_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/attention/pokes/{}/log", manual_ids[0]))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(log_res.status(), StatusCode::OK);
+        let log_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(log_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert!(
+            log_json["log"].as_str().unwrap_or("").contains("Started #"),
+            "expected poke log header, got {:?}",
+            log_json
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn project_brain_register_switch_and_sleep_endpoints() {
+        let base = std::env::temp_dir().join(format!("locira_proj_api_{}", uuid::Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj1 = base.join("repo_alpha");
+        std::fs::create_dir_all(&lh).unwrap();
+        std::fs::create_dir_all(&proj1).unwrap();
+
+        let store = Arc::new(DualBrainStore::open(&lh, None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&lh));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher: researcher.clone(),
+            telemetry_tx: tx.clone(),
+            telemetry_sink: tel.clone(),
+        });
+
+        let reg_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/projects")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "path": proj1.to_string_lossy(),
+                            "name": "Alpha Repo"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reg_res.status(), StatusCode::CREATED);
+        let reg_json: Value =
+            serde_json::from_slice(&axum::body::to_bytes(reg_res.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        assert_eq!(reg_json["ok"], json!(true));
+        let proj_uid = reg_json["project"]["uid"].as_str().unwrap().to_string();
+        assert!(proj1.join(".locira").is_dir());
+
+        let rem_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("content-type", "application/json")
+                    .header("x-locira-project", &proj_uid)
+                    .body(Body::from(
+                        r#"{"title":"Alpha build rule","content":"Use cargo test -p alpha for verification"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rem_proj.status(), StatusCode::OK);
+
+        let proj_only = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items?scope=project")
+                    .header("x-locira-project", &proj_uid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let proj_bytes = axum::body::to_bytes(proj_only.into_body(), 1_000_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&proj_bytes).contains("Alpha build rule"));
+
+        let perm_only = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items?scope=permanent")
+                    .header("x-locira-project", &proj_uid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let perm_bytes = axum::body::to_bytes(perm_only.into_body(), 1_000_000).await.unwrap();
+        assert!(!String::from_utf8_lossy(&perm_bytes).contains("Alpha build rule"));
+
+        let list_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/projects").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let list_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(list_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        let listed = list_json["projects"].as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["items"], json!(1));
+        assert_eq!(listed[0]["exists_on_disk"], json!(true));
+
+        let sleep_one = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/projects/{proj_uid}/sleep"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sleep_one.status(), StatusCode::OK);
+        let sleep_one_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(sleep_one.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sleep_one_json["ok"], json!(true));
+
+        let sleep_all = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/projects/sleep-all")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sleep_all.status(), StatusCode::OK);
+        let sleep_all_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(sleep_all.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sleep_all_json["ok"], json!(true));
+        assert_eq!(sleep_all_json["projects_slept"], json!(1));
+
+        let sleep_log_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/sleep/log").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(sleep_log_res.status(), StatusCode::OK);
+        let sleep_log_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(sleep_log_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert!(
+            sleep_log_json["log"].as_str().unwrap_or("").contains("Alpha Repo"),
+            "expected sleep log to record project run, got {:?}",
+            sleep_log_json
+        );
+
+        let del_res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/projects/{proj_uid}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::OK);
+        assert!(proj1.join(".locira").is_dir());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn startup_project_listed_and_permanent_toggle_works() {
+        let base = std::env::temp_dir().join(format!("locira_startup_proj_{}", uuid::Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj1 = base.join("lean4");
+        std::fs::create_dir_all(&lh).unwrap();
+        std::fs::create_dir_all(&proj1).unwrap();
+
+        let _init = DualBrainStore::init_project(&lh, &proj1, "lean4-startup", Some("Startup test")).unwrap();
+        // Open directly with --project without registering stale container entries; also simulate a ghost /lab entry.
+        let store = Arc::new(DualBrainStore::open(&lh, Some(&proj1)).unwrap());
+        let _ = store.register_project(&ProjectEntry {
+            uid: uuid::Uuid::now_v7().to_string(),
+            name: "lean4-lab".to_string(),
+            root_path: "/lab/brain/workspace".to_string(),
+            summary: Some("Ghost container entry".to_string()),
+            tags: Vec::new(),
+            created_at: 1,
+            last_active: 1,
+        });
+        let suid = store.project_uid.clone().unwrap();
+
+        let infer = Arc::new(CpuInferenceProvider::new(&lh));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher: researcher.clone(),
+            telemetry_tx: tx.clone(),
+            telemetry_sink: tel.clone(),
+        });
+
+        let rem = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"title":"Startup Lean4 Note","content":"Keep lake build fast with targeted imports"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rem.status(), StatusCode::OK);
+
+        let list_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/projects").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let list_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(list_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(list_json["active_startup_project"], json!(suid));
+        let listed = list_json["projects"].as_array().unwrap();
+        assert!(
+            !listed.iter().any(|p| p["root_path"] == json!("/lab/brain/workspace")),
+            "stale container /lab path must be filtered out: {:?}",
+            listed
+        );
+        let sp = listed
+            .iter()
+            .find(|p| p["uid"] == json!(suid))
+            .expect("startup project must appear in /v1/projects");
+        assert_eq!(sp["exists_on_disk"], json!(true));
+        assert_eq!(sp["items"], json!(1));
+
+        let with_proj = app
+            .clone()
+            .oneshot(Request::builder().uri("/v1/viewer/items").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let with_proj_bytes = axum::body::to_bytes(with_proj.into_body(), 1_000_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&with_proj_bytes).contains("Startup Lean4 Note"));
+
+        let perm_only = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items")
+                    .header("x-locira-project", "permanent")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let perm_bytes = axum::body::to_bytes(perm_only.into_body(), 1_000_000).await.unwrap();
+        assert!(!String::from_utf8_lossy(&perm_bytes).contains("Startup Lean4 Note"));
+
+        let sleep_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/projects/{suid}/sleep"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sleep_res.status(), StatusCode::OK);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn multi_layer_isolation_sleep_attention_and_dispatch_log() {
+        let base = std::env::temp_dir().join(format!("locira_layers_{}", uuid::Uuid::now_v7()));
+        let lh = base.join("home");
+        let proj = base.join("proj_one");
+        std::fs::create_dir_all(&lh).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&lh, &proj, "ProjOne", None).unwrap());
+        let puid = store.project_uid.clone().unwrap();
+        {
+            let mut g = store.config.write();
+            g.attention.executor = "custom".into();
+            g.attention.executor_cmd = "echo dispatch_log_captured_ok".into();
+            g.attention.default_autonomy = "propose".into();
+        }
+        let base_perm_items = store.permanent_store_counts().0;
+
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Layer Perm Only Item".into(),
+                    content: "Stored inside permanent brain only".into(),
+                    permanent: true,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Layer ProjOne Item".into(),
+                    content: "Stored inside project one only".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: Some(puid.clone()),
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let poke_perm = store
+            .upsert_attention_item(
+                "curiosity:layer_perm",
+                AttentionKind::CuriosityGap,
+                BrainRegion::Neocortex,
+                "Perm curiosity item",
+                "Perm gap",
+                None,
+                None,
+                Some("permanent"),
+                None,
+                None,
+                0.62,
+                false,
+            )
+            .unwrap();
+        let poke_proj = store
+            .upsert_attention_item(
+                "curiosity:layer_proj",
+                AttentionKind::CuriosityGap,
+                BrainRegion::Neocortex,
+                "Proj curiosity item",
+                "Proj gap",
+                Some(&puid),
+                Some(&proj.to_string_lossy()),
+                Some("project"),
+                None,
+                None,
+                0.62,
+                false,
+            )
+            .unwrap();
+
+        let infer = Arc::new(CpuInferenceProvider::new(&lh));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher: researcher.clone(),
+            telemetry_tx: tx.clone(),
+            telemetry_sink: tel.clone(),
+        });
+
+        // 1. Project-only layer: excludes Permanent
+        let st_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/stats")
+                    .header("x-locira-layers", &puid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let st_proj_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(st_proj.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_proj_json["items"], json!(1));
+
+        // 2. Permanent-only layer: excludes Project
+        let st_perm = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/stats")
+                    .header("x-locira-layers", "permanent")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let st_perm_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(st_perm.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_perm_json["items"], json!(base_perm_items + 1));
+
+        // 3. Merged permanent + project: non-colliding IDs >= 1_000_000_000
+        let both_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items")
+                    .header("x-locira-layers", format!("permanent,{puid}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let both_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(both_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(both_json["total"], json!(base_perm_items + 2));
+        assert!(both_json["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|it| it["id"].as_i64().unwrap_or(0) >= 1_000_000_000));
+
+        // 4. __none__ returns 0 items and 400 on sleep
+        let none_sleep = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sleep")
+                    .header("x-locira-layers", "__none__")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(none_sleep.status(), StatusCode::BAD_REQUEST);
+
+        // 5. Targeted sleep on ONLY ProjOne must not run Permanent
+        let sleep_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sleep")
+                    .header("x-locira-layers", &puid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sleep_proj.status(), StatusCode::OK);
+        let sleep_proj_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(sleep_proj.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sleep_proj_json["targets"], json!(["ProjOne"]));
+
+        // 6. Attention pokes filtered by X-Locira-Layers
+        let pokes_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/attention/pokes?status=all")
+                    .header("x-locira-layers", &puid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let pokes_proj_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(pokes_proj.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<i64> = pokes_proj_json["pokes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_i64())
+            .collect();
+        assert!(ids.contains(&poke_proj));
+        assert!(!ids.contains(&poke_perm));
+
+        // 7. Dispatch captures live log in /v1/attention/pokes/{id}/log
+        let disp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/attention/dispatch")
+                    .header("content-type", "application/json")
+                    .header("x-locira-layers", &puid)
+                    .body(Body::from(json!({ "id": poke_proj, "dry_run": false }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disp_res.status(), StatusCode::OK);
+        let log_res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/attention/pokes/{poke_proj}/log"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let log_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(log_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        let log_txt = log_json["log"].as_str().unwrap_or("");
+        assert!(
+            log_txt.contains("dispatch_log_captured_ok"),
+            "expected dispatch log captured, got {log_txt:?}"
+        );
+        assert!(lh.join("logs").join(format!("poke-{poke_proj}.log")).is_file());
+
+        // Persisted disk log survives fresh server state (empty in-memory poke_logs).
+        let app_restarted = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+        let disk_res = app_restarted
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/attention/pokes/{poke_proj}/log"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let disk_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(disk_res.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        assert!(
+            disk_json["log"].as_str().unwrap_or("").contains("dispatch_log_captured_ok"),
+            "expected persisted disk log to serve full output after restart"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

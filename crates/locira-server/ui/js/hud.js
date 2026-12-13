@@ -42,6 +42,12 @@
     filters: { region: "all", type: "all", priv: false, asOf: null },
     opsTab: "pokes",
     opsPollTimer: null,
+    expandedPokeLogs: {},
+    pokeLogTimer: null,
+    sleepLogTimer: null,
+    logModalTimer: null,
+    logModalOpts: null,
+    logModalFontSize: 13,
     settingsTab: "viewer",
     helpTab: "overview",
     recalls: [],
@@ -50,6 +56,9 @@
     liveTraceBuf: {},
     playbackSpeed: 1.0,
     brains: [],
+    projects: [],
+    permanentCounts: { items: 0, links: 0 },
+    activeStartupProject: null,
     hermesProfiles: [],
     harnessesData: null,
     savedHermesProfile: "",
@@ -182,6 +191,7 @@
       }
     }
 
+    var rawId = (it.id >= 1000000000) ? (it.id % 1000000000) : it.id;
     var actBox = $("popActions");
     actBox.innerHTML = "";
     if (it.lesson_stage && state.data && state.data.baseUrl) {
@@ -190,20 +200,20 @@
       btnWin.textContent = "✓ Mark Successful";
       btnWin.setAttribute("data-tip", "Record Lesson Success|Counts one verified win toward graduating this lesson through the Mastery Gate.");
       btnWin.onclick = function () {
-        FG.api.reportOutcome(state.data.baseUrl, it.id, "success").then(function () { loadBrain(state.filters.priv); });
+        FG.api.reportOutcome(state.data.baseUrl, rawId, "success").then(function () { loadBrain(state.filters.priv); });
       };
       var btnFail = document.createElement("button");
       btnFail.className = "btn";
       btnFail.textContent = "✕ Mark Failed";
       btnFail.setAttribute("data-tip", "Record Lesson Failure|Lowers trust and may quarantine this lesson in the Amygdala if failures repeat.");
       btnFail.onclick = function () {
-        FG.api.reportOutcome(state.data.baseUrl, it.id, "failure").then(function () { loadBrain(state.filters.priv); });
+        FG.api.reportOutcome(state.data.baseUrl, rawId, "failure").then(function () { loadBrain(state.filters.priv); });
       };
       actBox.appendChild(btnWin);
       actBox.appendChild(btnFail);
     }
 
-    var matchingTraces = findTracesForMemory(it.id);
+    var matchingTraces = findTracesForMemory(rawId);
     if (matchingTraces.length && state.retrace) {
       var btnTraceMem = document.createElement("button");
       btnTraceMem.className = "btn";
@@ -213,7 +223,7 @@
         var tr = matchingTraces[0];
         if ($("retraceDrawer")) $("retraceDrawer").classList.remove("hidden");
         selectRetraceCall(tr, false);
-        state.retrace.focusMemoryInTrace(tr, it.id, { autoplay: false });
+        state.retrace.focusMemoryInTrace(tr, rawId, { autoplay: false });
         renderInternLegend();
         renderRetraceMemories();
         syncRetraceControls();
@@ -856,6 +866,7 @@
       state.savedHermesProfile = s["attention.hermes_profile"] || "";
       populateHermesProfileSelect(state.savedHermesProfile);
       setChk("setAttHermesDesktop", "attention.hermes_desktop");
+      setChk("setAttHermesYolo", "attention.hermes_yolo");
       setV("setAttHermesSessionMode", "attention.hermes_session_mode");
       setV("setAttBin", "attention.executor_bin");
       setV("setAttModel", "attention.executor_model");
@@ -1225,6 +1236,11 @@
       var typing = tag === "input" || tag === "textarea" || tag === "select";
       if (e.key === "Escape") {
         $("searchResults").classList.add("hidden");
+        if ($("brainLayersMenu")) $("brainLayersMenu").classList.add("hidden");
+        if ($("logViewerModal")) {
+          $("logViewerModal").classList.add("hidden");
+          if (state.logModalTimer) { clearTimeout(state.logModalTimer); state.logModalTimer = null; }
+        }
         if ($("brainsModal")) $("brainsModal").classList.add("hidden");
         if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
         if ($("helpModal")) $("helpModal").classList.add("hidden");
@@ -1524,6 +1540,7 @@
       ["setCuriosityDreamInSleep", "curiosity.dream_in_sleep"],
       ["setAttEnabled", "attention.enabled"],
       ["setAttHermesDesktop", "attention.hermes_desktop"],
+      ["setAttHermesYolo", "attention.hermes_yolo"],
       ["setAttIgnoreQuiet", "attention.ignore_quiet_hours"],
       ["setAttDesktopNotify", "attention.desktop_notify"],
       ["setAmbEnabled", "ambient.enabled"],
@@ -1819,6 +1836,7 @@
           "Executor: " + (r.executor || "none") +
             (r.hermes_profile ? (" · profile=" + r.hermes_profile) : "") +
             (r.hermes_desktop ? " · Hermes Desktop Streaming=ON" : "") +
+            (r.hermes_yolo ? " · YOLO=ON (--yolo)" : " · YOLO=OFF") +
             " · Desktop Notifications=" + (r.desktop_notify ? "ON" : "OFF"),
           "Command: " + (r.command_preview || "(none)"),
         ];
@@ -2114,6 +2132,141 @@
       };
     }
 
+    function startSleepLogPolling() {
+      if (state.sleepLogTimer) { clearTimeout(state.sleepLogTimer); state.sleepLogTimer = null; }
+      var wrap = $("sleepLogWrap");
+      var box = $("sleepLogBox");
+      var dot = $("sleepLogDot");
+      if (wrap) wrap.classList.remove("hidden");
+      if (dot) dot.classList.remove("hidden");
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) return;
+      function tick() {
+        FG.api.getSleepLog(base).then(function (res) {
+          if (!res) return;
+          if (box) {
+            var nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 32;
+            box.textContent = res.log || "Waiting for sleep output…";
+            if (nearBottom) box.scrollTop = box.scrollHeight;
+          }
+          if (dot) dot.classList.toggle("hidden", !res.running);
+          if (res.running) {
+            state.sleepLogTimer = setTimeout(tick, 1200);
+          } else {
+            state.sleepLogTimer = null;
+          }
+        });
+      }
+      tick();
+    }
+
+    function stopSleepLogPolling(finalFetch) {
+      if (state.sleepLogTimer) { clearTimeout(state.sleepLogTimer); state.sleepLogTimer = null; }
+      if ($("sleepLogDot")) $("sleepLogDot").classList.add("hidden");
+      if (finalFetch) {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var box = $("sleepLogBox");
+        if (base && box) {
+          FG.api.getSleepLog(base).then(function (res) {
+            if (res && res.log) {
+              box.textContent = res.log;
+              box.scrollTop = box.scrollHeight;
+            }
+          });
+        }
+      }
+    }
+
+    if ($("btnToggleSleepLog")) {
+      $("btnToggleSleepLog").onclick = function () {
+        if ($("sleepLogWrap")) $("sleepLogWrap").classList.add("hidden");
+        stopSleepLogPolling(false);
+      };
+    }
+    if ($("btnExpandSleepLog")) {
+      $("btnExpandSleepLog").onclick = function () {
+        openLogModal({ type: "sleep", title: "Live Sleep Consolidation Log" });
+      };
+    }
+    if ($("btnPopoutSleepLog")) {
+      $("btnPopoutSleepLog").onclick = function () {
+        openLogPopout({ type: "sleep", title: "Live Sleep Consolidation Log" });
+      };
+    }
+
+    function formatSleepSummary(r) {
+      var modelTag = r.sleep_provider ? (" (" + r.sleep_provider + "/" + (r.sleep_model || "") + ")") : "";
+      var prunedTxt = (r.links_pruned && r.links_pruned > 0) ? (" / -" + r.links_pruned + " pruned") : "";
+      var summary = "Done" + modelTag + ": " +
+        (r.items_reclassified || 0) + " sorted into lobes · +" +
+        (r.links_created || 0) + " links" + prunedTxt + " · " +
+        (r.llm_items_processed || 0) + " analyzed by language model · +" +
+        (r.llm_lessons_extracted || 0) + " lessons · " +
+        (r.duplicates_merged || 0) + " duplicates merged · " +
+        (r.lessons_graduated || 0) + " graduated";
+      if (r.sleep_warning) summary += " · Warning: " + r.sleep_warning;
+      return summary;
+    }
+
+    function replayAfterSleep(summary) {
+      var sleepBox = $("sleepStatus");
+      if (sleepBox) sleepBox.textContent = summary;
+      if ($("storeSetStatus")) $("storeSetStatus").textContent = summary;
+      setFiringStatus("Sleep Replay…", "sleep");
+
+      return loadBrain(state.filters.priv).then(function () {
+        var items = (state.data && state.data.items) || [];
+        var edges = (state.data && state.data.edges) || [];
+        var allIds = items.slice(0, 60).map(function (it) { return it.id; });
+        var edgePairs = edges.slice(0, 48).map(function (e) { return [e.src, e.dst]; });
+        if (allIds.length) state.brain.fireNodes(allIds.slice(0, 20), "#a855f7");
+        setTimeout(function () {
+          if (allIds.length > 20) state.brain.fireNodes(allIds.slice(20, 45), "#38bdf8");
+          if (edgePairs.length) state.brain.fireEdges(edgePairs, "#facc15");
+        }, 350);
+        setTimeout(function () {
+          if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
+          setFiringStatus("Sleep Complete", "sleep");
+        }, 950);
+        refreshBrainsList();
+        refreshProjectsList();
+      });
+    }
+
+    function runSleepAllAction(btn, idleLabel, statusEl) {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) {
+        if (statusEl) statusEl.textContent = "Demo mode — start live Locira server to run sleep.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Consolidating All…";
+      setFiringStatus("Sleep All Brains…", "sleep");
+      startSleepLogPolling();
+      if (statusEl) statusEl.textContent = "Sleeping active Permanent Brain and all registered Project Brains…";
+      if ($("storeSetStatus")) $("storeSetStatus").textContent = "Sleeping Permanent + all Project Brains…";
+
+      FG.api.sleepAllProjects(base).then(function (r) {
+        btn.disabled = false;
+        btn.textContent = idleLabel;
+        stopSleepLogPolling(true);
+        if (!r || r.error) {
+          var errTxt = "Sleep-all failed: " + ((r && r.error) || "check terminal logs");
+          if (statusEl) statusEl.textContent = errTxt;
+          if ($("storeSetStatus")) $("storeSetStatus").textContent = errTxt;
+          setFiringStatus("Brain Idle", "idle");
+          return;
+        }
+        var permOk = r.permanent && r.permanent.ok && r.permanent.report;
+        var summary = "Slept Permanent + " + (r.projects_slept || 0) + " project brain(s)";
+        if (permOk) {
+          summary += " · " + formatSleepSummary(r.permanent.report);
+        }
+        if (statusEl && statusEl !== $("sleepStatus")) statusEl.textContent = summary;
+        replayAfterSleep(summary);
+      });
+    }
+
     $("btnRunSleep").onclick = function () {
       var btn = $("btnRunSleep");
       var sleepBox = $("sleepStatus");
@@ -2122,57 +2275,43 @@
         $("storeSetStatus").textContent = "Demo mode";
         return;
       }
+      if (FG.api.hasSavedLayers() && !FG.api.getActiveLayers().length) {
+        if (sleepBox) sleepBox.textContent = "No brains are turned ON — turn on Permanent or at least one Project Brain first.";
+        $("storeSetStatus").textContent = "No brains ON";
+        return;
+      }
       btn.disabled = true;
       btn.textContent = "Consolidating…";
       setFiringStatus("Sleep Consolidation…", "sleep");
-      if (sleepBox) sleepBox.textContent = "Running sleep consolidation across memories…";
+      startSleepLogPolling();
+      if (sleepBox) sleepBox.textContent = "Running sleep consolidation across selected brain layer(s)…";
       $("storeSetStatus").textContent = "Running sleep consolidation…";
 
       FG.api.runSleep(state.data.baseUrl).then(function (r) {
         btn.disabled = false;
-        btn.textContent = "Run Sleep Consolidation Now";
-        if (!r) {
-          if (sleepBox) sleepBox.textContent = "Sleep failed — check terminal logs.";
-          $("storeSetStatus").textContent = "Sleep failed";
+        updateSelectedSleepButtonLabel();
+        stopSleepLogPolling(true);
+        if (!r || r.ok === false) {
+          var errMsg = (r && r.error) ? r.error : "Sleep failed — check terminal logs.";
+          if (sleepBox) sleepBox.textContent = errMsg;
+          $("storeSetStatus").textContent = errMsg;
           setFiringStatus("Brain Idle", "idle");
           return;
         }
-        var modelTag = r.sleep_provider ? (" (" + r.sleep_provider + "/" + (r.sleep_model || "") + ")") : "";
-        var prunedTxt = (r.links_pruned && r.links_pruned > 0) ? (" / -" + r.links_pruned + " pruned") : "";
-        var summary = "Done" + modelTag + ": " +
-          (r.items_reclassified || 0) + " sorted into lobes · +" +
-          (r.links_created || 0) + " links" + prunedTxt + " · " +
-          (r.llm_items_processed || 0) + " analyzed by language model · +" +
-          (r.llm_lessons_extracted || 0) + " lessons · " +
-          (r.duplicates_merged || 0) + " duplicates merged · " +
-          (r.lessons_graduated || 0) + " graduated";
-        if (r.sleep_warning) summary += " · Warning: " + r.sleep_warning;
-        if (sleepBox) sleepBox.textContent = summary;
-        $("storeSetStatus").textContent = summary;
-        setFiringStatus("Sleep Replay…", "sleep");
-
-        // Reload brain FIRST so neurons move into their new lobes, THEN run the 3D flash wave!
-        loadBrain(state.filters.priv).then(function () {
-          var items = (state.data && state.data.items) || [];
-          var edges = (state.data && state.data.edges) || [];
-          var allIds = items.slice(0, 60).map(function (it) { return it.id; });
-          var edgePairs = edges.slice(0, 48).map(function (e) { return [e.src, e.dst]; });
-          if (allIds.length) state.brain.fireNodes(allIds.slice(0, 20), "#a855f7");
-          setTimeout(function () {
-            if (allIds.length > 20) state.brain.fireNodes(allIds.slice(20, 45), "#38bdf8");
-            if (edgePairs.length) state.brain.fireEdges(edgePairs, "#facc15");
-          }, 350);
-          setTimeout(function () {
-            if (allIds.length) state.brain.fireNodes(allIds, "#facc15");
-            setFiringStatus("Sleep Complete", "sleep");
-          }, 950);
-        });
+        replayAfterSleep(formatSleepSummary(r));
       });
     };
+
+    if ($("btnRunSleepAll")) {
+      $("btnRunSleepAll").onclick = function () {
+        runSleepAllAction($("btnRunSleepAll"), "Sleep Active Brain + All Projects", $("sleepStatus"));
+      };
+    }
 
     loadBrain(false).then(function () {
       brain.start();
       refreshBrainsList();
+      refreshProjectsList();
     });
 
     function refreshBrainsList() {
@@ -2209,17 +2348,69 @@
       });
     }
 
-    function switchBrain(id) {
-      var nextId = FG.api.setActiveBrain(id);
-      if ($("brainSelect")) $("brainSelect").value = nextId;
-      try {
-        var u = new URL(window.location.href);
-        if (nextId === "core") u.searchParams.delete("brain");
-        else u.searchParams.set("brain", nextId);
-        window.history.replaceState({}, "", u.toString());
-      } catch (_) {}
+    function getSelectedLayerNames() {
+      var cur = FG.api.getActiveLayers();
+      var names = [];
+      if (cur.indexOf("permanent") !== -1) {
+        names.push("Permanent");
+      }
+      (state.projects || []).forEach(function (p) {
+        if (cur.indexOf(p.uid) !== -1) {
+          names.push(p.name || p.uid);
+        }
+      });
+      return names;
+    }
+
+    function updateSelectedSleepButtonLabel() {
+      var btn = $("btnRunSleep");
+      if (!btn || btn.disabled) return;
+      var names = getSelectedLayerNames();
+      if (!names.length) {
+        btn.textContent = "Run Sleep (No Brains ON)";
+      } else {
+        btn.textContent = "Run Sleep on Selected (" + names.join(" + ") + ")";
+      }
+    }
+
+    function updateBrainLayersLabel() {
+      var btn = $("btnBrainLayers");
+      if (!btn) return;
+      var cur = FG.api.getActiveLayers();
+      var permOn = cur.indexOf("permanent") !== -1;
+      var projsOn = (state.projects || []).filter(function (p) { return cur.indexOf(p.uid) !== -1; });
+      var label;
+      if (!permOn && !projsOn.length) {
+        label = "Brains: None ON ▾";
+      } else if (permOn && !projsOn.length) {
+        label = "Brains: Permanent (" + ((state.permanentCounts && state.permanentCounts.items) || 0) + ") ▾";
+      } else if (!permOn && projsOn.length === 1) {
+        var sp = projsOn[0];
+        label = "Brains: " + (sp.name || sp.uid) + " (" + (sp.items || 0) + ") only ▾";
+      } else {
+        var parts = [];
+        if (permOn) parts.push("Perm");
+        projsOn.forEach(function (p) { parts.push(p.name || p.uid); });
+        label = "Brains: " + parts.join(" + ") + " ▾";
+      }
+      btn.textContent = label;
+    }
+
+    function applyActiveLayers(nextArr) {
+      FG.api.setActiveLayers(nextArr);
+      updateBrainLayersLabel();
+      updateSelectedSleepButtonLabel();
+      renderBrainLayersMenu();
       renderPopup(null);
       exitRetraceSession();
+      try {
+        var u = new URL(window.location.href);
+        var cur = FG.api.getActiveLayers();
+        if (cur.length) u.searchParams.set("layers", cur.join(","));
+        else u.searchParams.set("layers", "__none__");
+        u.searchParams.delete("project");
+        window.history.replaceState({}, "", u.toString());
+      } catch (_) {}
       return loadBrain(state.filters.priv).then(function () {
         if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) {
           renderOpsDrawer();
@@ -2228,6 +2419,151 @@
           renderBrainsModal();
         }
       });
+    }
+
+    function renderBrainLayersMenu() {
+      var menu = $("brainLayersMenu");
+      if (!menu) return;
+      menu.innerHTML = "";
+      menu.appendChild(mkEl("div", "layers-title", "Toggle Brain Layers (View & Sleep)"));
+      var cur = FG.api.getActiveLayers();
+      var permOn = cur.indexOf("permanent") !== -1;
+
+      function mkLayerRow(id, titleTxt, countVal, isOn, disabled) {
+        var row = document.createElement("div");
+        row.className = "layer-row";
+        var lbl = document.createElement("label");
+        lbl.className = "layer-toggle";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isOn;
+        cb.disabled = !!disabled;
+        cb.onchange = function () {
+          var next = FG.api.getActiveLayers();
+          var idx = next.indexOf(id);
+          if (cb.checked && idx === -1) next.push(id);
+          if (!cb.checked && idx !== -1) next.splice(idx, 1);
+          applyActiveLayers(next);
+        };
+        var nm = mkEl("span", "layer-name", titleTxt);
+        var cnt = mkEl("span", "layer-count", "(" + (countVal || 0) + ")");
+        lbl.appendChild(cb);
+        lbl.appendChild(nm);
+        lbl.appendChild(cnt);
+        row.appendChild(lbl);
+
+        var bOnly = mkEl("button", "btn btn-sm layer-solo-btn", "Only");
+        bOnly.type = "button";
+        bOnly.disabled = !!disabled;
+        bOnly.title = "Show and Sleep ONLY " + titleTxt;
+        bOnly.onclick = function (e) {
+          e.stopPropagation();
+          applyActiveLayers([id]);
+        };
+        row.appendChild(bOnly);
+        return row;
+      }
+
+      menu.appendChild(mkLayerRow("permanent", "Permanent Brain", (state.permanentCounts && state.permanentCounts.items) || 0, permOn, false));
+      (state.projects || []).forEach(function (p) {
+        var onDisk = p.exists_on_disk !== false;
+        var label = (p.name || p.uid) + (onDisk ? "" : " [missing]");
+        menu.appendChild(mkLayerRow(p.uid, label, p.items || 0, cur.indexOf(p.uid) !== -1 && onDisk, !onDisk));
+      });
+
+      var foot = document.createElement("div");
+      foot.className = "layers-foot";
+      var bAll = mkEl("button", "btn btn-sm", "All On");
+      bAll.type = "button";
+      bAll.onclick = function () {
+        var all = ["permanent"];
+        (state.projects || []).forEach(function (p) {
+          if (p.exists_on_disk !== false) all.push(p.uid);
+        });
+        applyActiveLayers(all);
+      };
+      var bPermOnly = mkEl("button", "btn btn-sm", "Permanent Only");
+      bPermOnly.type = "button";
+      bPermOnly.onclick = function () { applyActiveLayers(["permanent"]); };
+      var bAttach = mkEl("button", "btn btn-sm", "+ Attach Project");
+      bAttach.type = "button";
+      bAttach.onclick = function () {
+        menu.classList.add("hidden");
+        if ($("brainsModal")) {
+          $("brainsModal").classList.remove("hidden");
+          Promise.all([refreshBrainsList(), refreshProjectsList()]).then(renderBrainsModal);
+        }
+      };
+      foot.appendChild(bAll);
+      foot.appendChild(bPermOnly);
+      foot.appendChild(bAttach);
+      menu.appendChild(foot);
+    }
+
+    function refreshProjectsList() {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) return Promise.resolve(null);
+      return FG.api.listProjects(base).then(function (res) {
+        if (!res || !Array.isArray(res.projects)) return null;
+        state.projects = res.projects;
+        state.permanentCounts = res.permanent || { items: 0, links: 0 };
+        state.activeStartupProject = res.active_startup_project || null;
+
+        var validSet = { permanent: true };
+        state.projects.forEach(function (p) {
+          if (p.exists_on_disk !== false) validSet[p.uid] = true;
+        });
+
+        if (!FG.api.hasSavedLayers()) {
+          var initLayers = ["permanent"];
+          if (state.activeStartupProject && validSet[state.activeStartupProject]) {
+            initLayers.push(state.activeStartupProject);
+          }
+          FG.api.setActiveLayers(initLayers, { transient: true });
+        } else {
+          var cur = FG.api.getActiveLayers();
+          var cleaned = cur.filter(function (id) { return !!validSet[id]; });
+          if (cleaned.length !== cur.length) {
+            FG.api.setActiveLayers(cleaned);
+          }
+        }
+        updateBrainLayersLabel();
+        updateSelectedSleepButtonLabel();
+        renderBrainLayersMenu();
+        if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
+          renderBrainsModal();
+        }
+        return res;
+      });
+    }
+
+    function switchBrain(id) {
+      var nextId = FG.api.setActiveBrain(id);
+      if ($("brainSelect")) $("brainSelect").value = nextId;
+      try {
+        var u = new URL(window.location.href);
+        if (nextId === "core") u.searchParams.delete("brain");
+        else u.searchParams.set("brain", nextId);
+        u.searchParams.delete("project");
+        u.searchParams.delete("layers");
+        window.history.replaceState({}, "", u.toString());
+      } catch (_) {}
+      renderPopup(null);
+      exitRetraceSession();
+      refreshProjectsList();
+      return loadBrain(state.filters.priv).then(function () {
+        if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) {
+          renderOpsDrawer();
+        }
+        if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
+          renderBrainsModal();
+        }
+      });
+    }
+
+    function switchProject(uid) {
+      if (!uid || uid === "__permanent__") return applyActiveLayers(["permanent"]);
+      return applyActiveLayers([uid]);
     }
 
     function renderProfileCheckboxes(container, selectedSet) {
@@ -2394,11 +2730,178 @@
       });
 
       if (newProfsEl) renderProfileCheckboxes(newProfsEl, null);
+
+      var projEl = $("projectsList");
+      if (projEl) {
+        projEl.innerHTML = "";
+        var curLayers = FG.api.getActiveLayers();
+        var permOn = curLayers.indexOf("permanent") !== -1;
+
+        var permCard = document.createElement("div");
+        permCard.className = "brain-card" + (permOn ? " active" : "");
+        var pHead = document.createElement("div");
+        pHead.className = "brain-card-head";
+        var pTitle = document.createElement("div");
+        pTitle.className = "brain-card-title";
+        pTitle.appendChild(document.createTextNode("Permanent Brain"));
+        var pBadge = document.createElement("span");
+        pBadge.className = "brain-badge";
+        pBadge.textContent = permOn ? "ON (View & Sleep)" : "OFF";
+        pTitle.appendChild(pBadge);
+        pHead.appendChild(pTitle);
+        pHead.appendChild(mkEl("span", "ops-card-meta",
+          ((state.permanentCounts && state.permanentCounts.items) || 0) + " memories · " +
+          ((state.permanentCounts && state.permanentCounts.links) || 0) + " links"));
+        permCard.appendChild(pHead);
+        var pActs = document.createElement("div");
+        pActs.className = "brain-card-actions";
+        var permLbl = document.createElement("label");
+        permLbl.className = "brain-chk";
+        var permCb = document.createElement("input");
+        permCb.type = "checkbox";
+        permCb.checked = permOn;
+        permCb.onchange = function () {
+          var next = FG.api.getActiveLayers();
+          var idx = next.indexOf("permanent");
+          if (permCb.checked && idx === -1) next.push("permanent");
+          if (!permCb.checked && idx !== -1) next.splice(idx, 1);
+          applyActiveLayers(next);
+        };
+        permLbl.appendChild(permCb);
+        permLbl.appendChild(document.createTextNode("Show & Sleep Permanent"));
+        pActs.appendChild(permLbl);
+        var bPermSolo = mkEl("button", "btn btn-sm" + (permOn && curLayers.length === 1 ? " btn-accent" : ""), "View Only Permanent");
+        bPermSolo.onclick = function () { applyActiveLayers(["permanent"]); };
+        pActs.appendChild(bPermSolo);
+        permCard.appendChild(pActs);
+        projEl.appendChild(permCard);
+
+        if (!state.projects || !state.projects.length) {
+          projEl.appendChild(mkEl("div", "ops-card-meta", "No Project Brains registered under this brain yet. Attach any folder path below."));
+        } else {
+          state.projects.forEach(function (p) {
+            var isLayerOn = p.exists_on_disk !== false && curLayers.indexOf(p.uid) !== -1;
+            var isSolo = isLayerOn && curLayers.length === 1;
+            var card = document.createElement("div");
+            card.className = "brain-card" + (isLayerOn ? " active" : "");
+
+            var head = document.createElement("div");
+            head.className = "brain-card-head";
+            var title = document.createElement("div");
+            title.className = "brain-card-title";
+            title.appendChild(document.createTextNode(p.name || p.uid));
+            var badge = document.createElement("span");
+            badge.className = "brain-badge";
+            badge.textContent = p.exists_on_disk ? (isLayerOn ? "ON (View & Sleep)" : "OFF") : "Missing on Disk";
+            title.appendChild(badge);
+            head.appendChild(title);
+            head.appendChild(mkEl("span", "ops-card-meta", (p.items || 0) + " memories · " + (p.links || 0) + " links"));
+            card.appendChild(head);
+
+            card.appendChild(mkEl("div", "brain-card-meta", "Path: " + p.root_path));
+            if (p.summary) card.appendChild(mkEl("div", "brain-card-meta", p.summary));
+
+            var acts = document.createElement("div");
+            acts.className = "brain-card-actions";
+
+            var pChkLbl = document.createElement("label");
+            pChkLbl.className = "brain-chk";
+            var pCb = document.createElement("input");
+            pCb.type = "checkbox";
+            pCb.checked = isLayerOn;
+            pCb.disabled = !p.exists_on_disk;
+            pCb.onchange = function () {
+              var next = FG.api.getActiveLayers();
+              var idx = next.indexOf(p.uid);
+              if (pCb.checked && idx === -1) next.push(p.uid);
+              if (!pCb.checked && idx !== -1) next.splice(idx, 1);
+              applyActiveLayers(next);
+            };
+            pChkLbl.appendChild(pCb);
+            pChkLbl.appendChild(document.createTextNode("Show & Sleep Project"));
+            acts.appendChild(pChkLbl);
+
+            var bViewP = document.createElement("button");
+            bViewP.className = "btn btn-sm" + (isSolo ? " btn-accent" : "");
+            bViewP.textContent = isSolo ? "Viewing Only This" : "Only This Project";
+            bViewP.disabled = !p.exists_on_disk;
+            bViewP.onclick = function () {
+              applyActiveLayers([p.uid]);
+            };
+            acts.appendChild(bViewP);
+
+            var bSleepP = document.createElement("button");
+            bSleepP.className = "btn btn-sm";
+            bSleepP.textContent = "Sleep Project";
+            bSleepP.disabled = !p.exists_on_disk;
+            bSleepP.onclick = function () {
+              if (!base) return;
+              bSleepP.disabled = true;
+              bSleepP.textContent = "Sleeping…";
+              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Running Sleep & Dreaming on " + p.name + "…";
+              FG.api.sleepProject(base, p.uid).then(function (r) {
+                bSleepP.disabled = false;
+                bSleepP.textContent = "Sleep Project";
+                if (!r || r.error) {
+                  if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + ((r && r.error) || "Sleep failed");
+                  return;
+                }
+                var summary = p.name + ": " + formatSleepSummary(r.report || {});
+                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = summary;
+                refreshProjectsList();
+                if (FG.api.getActiveLayers().indexOf(p.uid) !== -1) {
+                  replayAfterSleep(summary);
+                }
+              });
+            };
+            acts.appendChild(bSleepP);
+
+            var bDelP = document.createElement("button");
+            bDelP.className = "btn btn-sm";
+            bDelP.textContent = "Unregister";
+            bDelP.setAttribute("data-tip", "Unregister Project Brain|Removes this project from the list while keeping its .locira/ files intact on disk.");
+            bDelP.onclick = function () {
+              if (!base) return;
+              FG.api.unregisterProject(base, p.uid).then(function (r) {
+                if (r && r.error) {
+                  if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + r.error;
+                  return;
+                }
+                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Unregistered project '" + p.name + "' (files on disk kept intact).";
+                var next = FG.api.getActiveLayers().filter(function (id) { return id !== p.uid; });
+                applyActiveLayers(next).then(refreshProjectsList);
+              });
+            };
+            acts.appendChild(bDelP);
+
+            card.appendChild(acts);
+            projEl.appendChild(card);
+          });
+        }
+      }
     }
 
     if ($("brainSelect")) {
       $("brainSelect").onchange = function (e) { switchBrain(e.target.value); };
     }
+    if ($("btnBrainLayers")) {
+      $("btnBrainLayers").onclick = function (e) {
+        e.stopPropagation();
+        var menu = $("brainLayersMenu");
+        if (!menu) return;
+        menu.classList.toggle("hidden");
+        if (!menu.classList.contains("hidden")) {
+          renderBrainLayersMenu();
+        }
+      };
+    }
+    document.addEventListener("click", function (e) {
+      var menu = $("brainLayersMenu");
+      var btn = $("btnBrainLayers");
+      if (!menu || menu.classList.contains("hidden")) return;
+      if (menu.contains(e.target) || (btn && btn.contains(e.target))) return;
+      menu.classList.add("hidden");
+    });
     if ($("btnBrainsModal")) {
       $("btnBrainsModal").onclick = function () {
         var modal = $("brainsModal");
@@ -2406,8 +2909,46 @@
         modal.classList.toggle("hidden");
         if (!modal.classList.contains("hidden")) {
           if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "";
-          refreshBrainsList().then(renderBrainsModal);
+          Promise.all([refreshBrainsList(), refreshProjectsList()]).then(renderBrainsModal);
         }
+      };
+    }
+    if ($("btnAddProject")) {
+      $("btnAddProject").onclick = function () {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var stEl = $("brainsModalStatus");
+        if (!base) {
+          if (stEl) stEl.textContent = "Demo mode — start live Locira server to register projects.";
+          return;
+        }
+        var pPath = ($("newProjectPath") && $("newProjectPath").value.trim()) || "";
+        var pName = ($("newProjectName") && $("newProjectName").value.trim()) || null;
+        if (!pPath) {
+          if (stEl) stEl.textContent = "Enter a project folder path first.";
+          return;
+        }
+        FG.api.registerProject(base, { path: pPath, name: pName }).then(function (r) {
+          if (!r || r.error) {
+            if (stEl) stEl.textContent = "Error: " + ((r && r.error) || "failed to register project");
+            return;
+          }
+          if ($("newProjectPath")) $("newProjectPath").value = "";
+          if ($("newProjectName")) $("newProjectName").value = "";
+          var proj = r.project || {};
+          if (stEl) stEl.textContent = "Attached Project Brain '" + (proj.name || "") + "' (" + (proj.items || 0) + " memories).";
+          refreshProjectsList().then(function () {
+            if (proj.uid) {
+              var next = FG.api.getActiveLayers();
+              if (next.indexOf(proj.uid) === -1) next.push(proj.uid);
+              applyActiveLayers(next);
+            }
+          });
+        });
+      };
+    }
+    if ($("btnSleepAllProjects")) {
+      $("btnSleepAllProjects").onclick = function () {
+        runSleepAllAction($("btnSleepAllProjects"), "Sleep All Projects", $("brainsModalStatus"));
       };
     }
     if ($("btnCloseBrainsModal")) {
@@ -2456,8 +2997,161 @@
       };
     }
 
+    function closeLogModal() {
+      if (state.logModalTimer) { clearTimeout(state.logModalTimer); state.logModalTimer = null; }
+      if ($("logViewerModal")) $("logViewerModal").classList.add("hidden");
+    }
+
+    function openLogModal(opts) {
+      opts = opts || {};
+      var modal = $("logViewerModal");
+      var bodyEl = $("logModalBody");
+      if (!modal || !bodyEl) return;
+      state.logModalOpts = opts;
+      if ($("logModalTitle")) {
+        $("logModalTitle").textContent = opts.title || (opts.type === "sleep" ? "Live Sleep Log" : ("Attention Log · #" + opts.id));
+      }
+      bodyEl.style.fontSize = state.logModalFontSize + "px";
+      bodyEl.textContent = "Loading log…";
+      modal.classList.remove("hidden");
+
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) {
+        bodyEl.textContent = "Demo mode — live logs require a running Locira server.";
+        return;
+      }
+
+      if (state.logModalTimer) { clearTimeout(state.logModalTimer); state.logModalTimer = null; }
+      function tickModal() {
+        if (!modal || modal.classList.contains("hidden")) return;
+        var req = (opts.type === "sleep") ? FG.api.getSleepLog(base) : FG.api.getPokeLog(base, opts.id);
+        req.then(function (res) {
+          if (!modal || modal.classList.contains("hidden")) return;
+          if ($("logModalDot")) $("logModalDot").classList.toggle("hidden", !(res && res.running));
+          var txt = (res && res.log) ? res.log : ((res && res.running) ? "Waiting for output…" : "No log output captured yet.");
+          var autoChk = $("logModalAutoScroll");
+          var nearBottom = (bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight) < 40;
+          var changed = bodyEl.textContent !== txt;
+          if (changed) bodyEl.textContent = txt;
+          if (autoChk && autoChk.checked && (changed || nearBottom)) {
+            bodyEl.scrollTop = bodyEl.scrollHeight;
+          }
+          if (res && res.running) {
+            state.logModalTimer = setTimeout(tickModal, 1200);
+          } else {
+            state.logModalTimer = setTimeout(tickModal, 4000);
+          }
+        });
+      }
+      tickModal();
+    }
+
+    function openLogPopout(opts) {
+      opts = opts || {};
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase() || window.location.origin;
+      var endpoint = opts.type === "sleep"
+        ? "/v1/sleep/log"
+        : ("/v1/attention/pokes/" + encodeURIComponent(opts.id) + "/log");
+      var key = opts.type === "sleep" ? "sleep" : ("poke-" + String(opts.id || "0"));
+      var w = window.open("", "locira-log-" + key, "width=1120,height=780,resizable=yes,scrollbars=yes");
+      if (!w) {
+        openLogModal(opts);
+        return;
+      }
+      var headers = { Accept: "application/json", "X-Locira-Brain": FG.api.getActiveBrain() || "core" };
+      if (FG.api.hasSavedLayers()) {
+        var curL = FG.api.getActiveLayers();
+        headers["X-Locira-Layers"] = curL.length ? curL.join(",") : "__none__";
+      }
+      var titleTxt = opts.title || (opts.type === "sleep" ? "Live Sleep Consolidation Log" : ("Attention Dispatch Log · #" + opts.id));
+      var html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Locira Log</title>" +
+        "<style>" +
+        "body{margin:0;background:#060a14;color:#e2e8f0;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;}" +
+        ".bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#0f172a;border-bottom:1px solid #334155;font-size:13px;}" +
+        ".tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}" +
+        "button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;}" +
+        "button:hover{background:#334155;}" +
+        "pre{flex:1;margin:0;padding:14px 16px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;}" +
+        "</style></head><body>" +
+        "<div class=\"bar\"><div><strong id=\"ttl\"></strong> <span id=\"st\" style=\"color:#94a3b8;margin-left:8px;\">Connecting…</span></div>" +
+        "<div class=\"tools\"><label style=\"display:inline-flex;align-items:center;gap:5px;font-size:12px;\"><input id=\"auto\" type=\"checkbox\" checked> Auto-scroll</label>" +
+        "<button id=\"fdn\">A-</button><button id=\"fup\">A+</button><button id=\"cpy\">Copy</button></div></div>" +
+        "<pre id=\"out\">Loading…</pre>" +
+        "<scr" + "ipt>" +
+        "var BASE=" + JSON.stringify(base) + ",EP=" + JSON.stringify(endpoint) + ",HDR=" + JSON.stringify(headers) + ",TTL=" + JSON.stringify(titleTxt) + ";" +
+        "document.title=TTL;document.getElementById('ttl').textContent=TTL;" +
+        "var out=document.getElementById('out'),st=document.getElementById('st'),auto=document.getElementById('auto'),fs=13;" +
+        "document.getElementById('fdn').onclick=function(){fs=Math.max(10,fs-1);out.style.fontSize=fs+'px';};" +
+        "document.getElementById('fup').onclick=function(){fs=Math.min(24,fs+1);out.style.fontSize=fs+'px';};" +
+        "document.getElementById('cpy').onclick=function(){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(out.textContent||'');};" +
+        "function tick(){fetch(BASE+EP,{headers:HDR,cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){" +
+        "if(d){var near=(out.scrollHeight-out.scrollTop-out.clientHeight)<40;var txt=d.log||(d.running?'Waiting for output…':'No log output captured yet.');" +
+        "var ch=out.textContent!==txt;if(ch)out.textContent=txt;st.textContent=d.running?'LIVE · RUNNING':'FINISHED';" +
+        "if(auto.checked&&(ch||near))out.scrollTop=out.scrollHeight;}setTimeout(tick,d&&d.running?1200:3500);" +
+        "}).catch(function(){st.textContent='Disconnected';setTimeout(tick,3000);});}tick();" +
+        "</scr" + "ipt></body></html>";
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+    }
+
+    if ($("logModalClose")) $("logModalClose").onclick = closeLogModal;
+    if ($("logModalFontDown")) {
+      $("logModalFontDown").onclick = function () {
+        state.logModalFontSize = Math.max(10, state.logModalFontSize - 1);
+        if ($("logModalBody")) $("logModalBody").style.fontSize = state.logModalFontSize + "px";
+      };
+    }
+    if ($("logModalFontUp")) {
+      $("logModalFontUp").onclick = function () {
+        state.logModalFontSize = Math.min(24, state.logModalFontSize + 1);
+        if ($("logModalBody")) $("logModalBody").style.fontSize = state.logModalFontSize + "px";
+      };
+    }
+    if ($("logModalCopy")) {
+      $("logModalCopy").onclick = function () {
+        var b = $("logModalBody");
+        if (b && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(b.textContent || "");
+        }
+      };
+    }
+    if ($("logModalPopout")) {
+      $("logModalPopout").onclick = function () {
+        if (state.logModalOpts) openLogPopout(state.logModalOpts);
+      };
+    }
+
+    function pollExpandedPokeLogs() {
+      if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
+      if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "pokes") return;
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base) return;
+      var openIds = Object.keys(state.expandedPokeLogs).filter(function (k) {
+        return !!state.expandedPokeLogs[k] && !!document.querySelector('[data-poke-log-id="' + k + '"]');
+      });
+      if (!openIds.length) return;
+      Promise.all(openIds.map(function (pid) {
+        return FG.api.getPokeLog(base, pid).then(function (res) { return { pid: pid, res: res }; });
+      })).then(function (results) {
+        var anyRunning = false;
+        results.forEach(function (entry) {
+          var box = document.querySelector('[data-poke-log-id="' + entry.pid + '"]');
+          if (!box || !entry.res) return;
+          var nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 32;
+          box.textContent = entry.res.log || (entry.res.running ? "Starting agent process…" : "No log output captured yet.");
+          if (nearBottom) box.scrollTop = box.scrollHeight;
+          if (entry.res.running) anyRunning = true;
+        });
+        if (anyRunning && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "pokes") {
+          state.pokeLogTimer = setTimeout(pollExpandedPokeLogs, 1200);
+        }
+      });
+    }
+
     function setOpsTabActive(tab) {
       if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+      if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
       state.opsTab = tab;
       [
         ["tabOpsPokes", "pokes"],
@@ -2511,12 +3205,18 @@
         Promise.all([FG.api.listPokes(base), FG.api.attentionStatus(base)]).then(function (parts) {
           var res = parts[0] || {};
           var attSt = parts[1] || {};
-          var pokes = res.pokes || [];
+          var allPokes = res.pokes || [];
+          var pokes = allPokes.filter(function (p) { return p.kind !== "discovery_share" && p.status !== "done"; });
+          var discoveryPokes = allPokes.filter(function (p) { return p.kind === "discovery_share" && p.status !== "done"; });
+          var activeCount = (attSt.active_pokes && attSt.active_pokes.length) || 0;
+          var activeIdSet = {};
+          (attSt.active_pokes || []).forEach(function (ap) { activeIdSet[ap.id] = true; });
+          var maxConc = attSt.active_concurrency || attSt.idle_max_concurrent || attSt.max_concurrent || 4;
           if (st) {
             if (attSt.running_now) {
-              if (attSt.active_pokes && attSt.active_pokes.length > 1) {
-                st.textContent = "Processing " + attSt.active_pokes.length +
-                  " messages in parallel (up to " + (attSt.active_concurrency || 1) + ")" +
+              if (activeCount > 1) {
+                st.textContent = "Processing " + activeCount +
+                  " messages in parallel (up to " + maxConc + ")" +
                   (attSt.hermes_desktop ? " (Watch in Hermes Desktop)" : "");
               } else {
                 st.textContent = "Processing" + (attSt.current_poke_id ? (" #" + attSt.current_poke_id) : "") +
@@ -2535,16 +3235,24 @@
           procHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
           procHead.appendChild(mkEl("div", "ops-card-title", "Automatic Queue Processor (" + (attSt.executor || "none") +
             (attSt.hermes_desktop ? " · Hermes Desktop" : "") + ")"));
-          var bProcNow = mkEl("button", "btn btn-sm btn-accent", attSt.running_now ? "⏳ Processing…" : "▶ Process Queue Now");
+          var bProcNow = mkEl("button", "btn btn-sm btn-accent",
+            attSt.queue_draining ? ("⏳ Processing (" + activeCount + "/" + maxConc + ")…") :
+            (activeCount > 0 ? ("▶ Process Queue (" + activeCount + "/" + maxConc + " active)") : "▶ Process Queue Now"));
           bProcNow.id = "btnOpsProcessQueue";
-          bProcNow.disabled = !!attSt.running_now;
-          bProcNow.setAttribute("data-tip", "Process Due Messages Now|Immediately dispatches due Attention messages through your active Executor Agent (ignoring Quiet Hours) so you can watch them work.");
+          bProcNow.disabled = !!attSt.queue_draining;
+          bProcNow.setAttribute("data-tip", "Process All Queued Messages Now|Immediately dispatches all open Attention messages currently in the queue (up to " + maxConc + " in parallel), bypassing Quiet Hours, cooldowns, and retry caps.");
           bProcNow.onclick = function () {
             bProcNow.disabled = true;
             bProcNow.textContent = "⏳ Starting…";
             FG.api.processAttentionQueue(base, { ignore_quiet_hours: true }).then(function (r) {
-              if (st && r) st.textContent = r.message || r.error || "Started";
-              setTimeout(renderOpsDrawer, 900);
+              if (!r || r.ok === false) {
+                bProcNow.disabled = false;
+                bProcNow.textContent = "▶ Process Queue Now";
+                if (st) st.textContent = (r && r.error) || "Failed to start queue processor";
+                return;
+              }
+              if (st) st.textContent = r.message || "Started";
+              setTimeout(renderOpsDrawer, 350);
             });
           };
           procHead.appendChild(bProcNow);
@@ -2558,7 +3266,7 @@
           } else {
             var parTxt = attSt.idle_detected
               ? ("Idle: up to " + (attSt.idle_max_concurrent || 4) + " parallel")
-              : ("Busy: " + (attSt.max_concurrent || 1) + " at a time");
+              : ("Busy: up to " + (attSt.max_concurrent || 4) + " parallel");
             var okLine = mkEl("div", "ops-card-meta",
               "Automatic Processing Ready · Every " + (attSt.tick_secs || 300) + " seconds · Up to " +
               (attSt.max_per_tick || 4) + " per cycle · " + parTxt +
@@ -2603,6 +3311,22 @@
           lblQuiet.appendChild(document.createTextNode("Ignore Quiet Hours"));
           toggleRow.appendChild(lblQuiet);
 
+          var lblYolo = document.createElement("label");
+          lblYolo.style.cssText = "display:inline-flex;align-items:center;gap:5px;cursor:pointer;";
+          lblYolo.setAttribute("data-tip", "Hermes YOLO Mode (--yolo)|Passes --yolo to Hermes CLI dispatches to bypass unattended confirmation prompts for shell commands (such as rm -rf).|on:Hermes runs with --yolo and can run shell/cleanup commands without blocking (recommended inside Docker sandboxes).|off:Hermes blocks destructive commands in unattended mode (safer on your personal host).");
+          var cbYolo = document.createElement("input");
+          cbYolo.type = "checkbox";
+          cbYolo.checked = !!attSt.hermes_yolo;
+          cbYolo.onchange = function () {
+            FG.api.saveSettings(base, { "attention.hermes_yolo": !!cbYolo.checked }).then(function () {
+              syncSettingsUI(base);
+              renderOpsDrawer();
+            });
+          };
+          lblYolo.appendChild(cbYolo);
+          lblYolo.appendChild(document.createTextNode("YOLO Mode (--yolo)"));
+          toggleRow.appendChild(lblYolo);
+
           procCard.appendChild(toggleRow);
 
           var topBar = mkEl("div", "ops-card-actions");
@@ -2616,7 +3340,7 @@
           var bClearAll = mkEl("button", "btn btn-sm", "Clear All Messages");
           bClearAll.id = "btnClearAllPokes";
           bClearAll.setAttribute("data-tip", "Clear All Open Attention Messages|Marks every open Attention message below as Done so it is removed from the active inbox.");
-          bClearAll.disabled = !pokes.length;
+          bClearAll.disabled = !allPokes.length;
           bClearAll.onclick = function () {
             bClearAll.disabled = true;
             FG.api.clearPokes(base).then(function (r) {
@@ -2633,14 +3357,49 @@
           procCard.appendChild(topBar);
           body.appendChild(procCard);
 
+          if (discoveryPokes.length > 0) {
+            var dsCard = mkEl("div", "ops-card");
+            dsCard.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;";
+            dsCard.appendChild(mkEl("div", "ops-card-meta",
+              "✦ " + discoveryPokes.length + " solved discovery notification(s) are in the Discoveries tab."));
+            var dsActs = document.createElement("div");
+            dsActs.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+            var bOpenDisc = mkEl("button", "btn btn-sm", "Open Discoveries");
+            bOpenDisc.onclick = function () { setOpsTabActive("discoveries"); };
+            var bDismissDisc = mkEl("button", "btn btn-sm", "Dismiss Notifications");
+            bDismissDisc.onclick = function () {
+              bDismissDisc.disabled = true;
+              Promise.all(discoveryPokes.map(function (dp) {
+                return FG.api.resolvePoke(base, dp.id, "done");
+              })).then(renderOpsDrawer);
+            };
+            dsActs.appendChild(bOpenDisc);
+            dsActs.appendChild(bDismissDisc);
+            dsCard.appendChild(dsActs);
+            body.appendChild(dsCard);
+          }
+
           if (!pokes.length) { body.appendChild(mkEl("div", "ops-card-meta", "No active Attention messages.")); return; }
+          var hasExpandedLog = false;
           pokes.slice(0, 25).forEach(function (p) {
-            var isRunning = p.status === "in_flight";
+            var isRunning = !!activeIdSet[p.id] || p.status === "in_flight";
+            var canViewLog = isRunning || (p.attempt_count && p.attempt_count > 0) || !!p.last_dispatch_result;
+            var isLogOpen = !!state.expandedPokeLogs[p.id];
+            if (isLogOpen) hasExpandedLog = true;
+
             var card = mkEl("div", "ops-card" + (isRunning ? " in-flight" : ""));
             var kindLbl = ATTENTION_KIND_LABELS[p.kind] || p.kind;
             var regLbl = (FG.REGIONS && FG.REGIONS[p.brain_region] && FG.REGIONS[p.brain_region].label) || p.brain_region;
-            card.appendChild(mkEl("div", "ops-card-title",
-              "#" + p.id + " [" + kindLbl + "] " + (isRunning ? "⏳ Running in Agent · " : "") + p.title));
+            var titleEl = mkEl("div", "ops-card-title",
+              "#" + p.id + " [" + kindLbl + "] " + (isRunning ? "⏳ Running in Agent (click to watch live) · " : "") + p.title);
+            if (canViewLog) {
+              titleEl.style.cursor = "pointer";
+              titleEl.onclick = function () {
+                state.expandedPokeLogs[p.id] = !state.expandedPokeLogs[p.id];
+                renderOpsDrawer();
+              };
+            }
+            card.appendChild(titleEl);
             card.appendChild(mkEl("div", "ops-card-meta",
               "Status: " + (isRunning ? "Running (waiting on agent)" : p.status) +
               " · Priority Score: " + Number(p.score || 0).toFixed(2) +
@@ -2652,15 +3411,34 @@
             }
             var acts = mkEl("div", "ops-card-actions");
             var bRunOne = mkEl("button", "btn btn-sm btn-accent", isRunning ? "⏳ Running…" : "▶ Run Agent Now");
-            bRunOne.disabled = isRunning;
-            bRunOne.setAttribute("data-tip", "Run Active Agent on This Message|Immediately dispatches this Attention message to your active agent (streaming live inside Hermes Desktop when enabled).");
+            bRunOne.disabled = isRunning || activeCount >= maxConc;
+            bRunOne.setAttribute("data-tip", "Run Active Agent on This Message|Immediately dispatches this Attention message to your active agent and streams live output.");
             bRunOne.onclick = function () {
               bRunOne.disabled = true;
+              bRunOne.textContent = "⏳ Starting…";
+              state.expandedPokeLogs[p.id] = true;
               FG.api.processAttentionQueue(base, { poke_id: p.id, ignore_quiet_hours: true }).then(function (r) {
-                if (st && r) st.textContent = r.message || r.error || "Started #" + p.id;
-                setTimeout(renderOpsDrawer, 1200);
+                if (!r || r.ok === false) {
+                  bRunOne.disabled = false;
+                  bRunOne.textContent = "▶ Run Agent Now";
+                  if (st) st.textContent = (r && r.error) || ("Failed to start #" + p.id);
+                  setTimeout(renderOpsDrawer, 1500);
+                  return;
+                }
+                if (st) st.textContent = r.message || ("Started #" + p.id);
+                setTimeout(renderOpsDrawer, 250);
               });
             };
+            acts.appendChild(bRunOne);
+            if (canViewLog) {
+              var bLog = mkEl("button", "btn btn-sm", isLogOpen ? "▾ Hide Log" : (isRunning ? "▸ Watch Live Log" : "▸ View Log"));
+              bLog.setAttribute("data-tip", "Toggle Live Terminal Output|Streams stdout/stderr live while the agent works on this Attention card.");
+              bLog.onclick = function () {
+                state.expandedPokeLogs[p.id] = !state.expandedPokeLogs[p.id];
+                renderOpsDrawer();
+              };
+              acts.appendChild(bLog);
+            }
             var bDone = mkEl("button", "btn btn-sm", "Mark Done");
             bDone.setAttribute("data-tip", "Mark Done|Dismisses this Attention message permanently unless reopened manually.");
             bDone.onclick = function () { FG.api.resolvePoke(base, p.id, "done").then(renderOpsDrawer); };
@@ -2674,12 +3452,56 @@
                 if (st && d) st.textContent = "Preview [" + (d.executor || "none") + "]: " + (d.command_preview || "ready");
               });
             };
-            acts.appendChild(bRunOne); acts.appendChild(bDone); acts.appendChild(bSnooze); acts.appendChild(bDry);
+            acts.appendChild(bDone); acts.appendChild(bSnooze); acts.appendChild(bDry);
             card.appendChild(acts);
+
+            if (isLogOpen) {
+              var termWrap = mkEl("div", "poke-term-wrap");
+              var termHead = mkEl("div", "poke-term-head");
+              var lblSpan = document.createElement("span");
+              if (isRunning) {
+                var dot = mkEl("span", "poke-live-dot");
+                lblSpan.appendChild(dot);
+                lblSpan.appendChild(document.createTextNode("Live Agent Terminal · #" + p.id));
+              } else {
+                lblSpan.textContent = "Last Dispatch Output · #" + p.id;
+              }
+              termHead.appendChild(lblSpan);
+              var pre = document.createElement("pre");
+              pre.className = "poke-term";
+              pre.setAttribute("data-poke-log-id", String(p.id));
+              pre.textContent = "Loading log…";
+              var termBtns = mkEl("span", "poke-term-btns");
+              var bExpandLog = mkEl("button", "btn btn-sm", "⤢ Expand");
+              bExpandLog.onclick = function () {
+                openLogModal({ type: "poke", id: p.id, title: "#" + p.id + " · " + p.title });
+              };
+              var bPopLog = mkEl("button", "btn btn-sm", "↗ Pop Out");
+              bPopLog.onclick = function () {
+                openLogPopout({ type: "poke", id: p.id, title: "#" + p.id + " · " + p.title });
+              };
+              var bCopyLog = mkEl("button", "btn btn-sm", "Copy");
+              bCopyLog.onclick = function () {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(pre.textContent || "");
+                }
+              };
+              termBtns.appendChild(bExpandLog);
+              termBtns.appendChild(bPopLog);
+              termBtns.appendChild(bCopyLog);
+              termHead.appendChild(termBtns);
+              termWrap.appendChild(termHead);
+              termWrap.appendChild(pre);
+              card.appendChild(termWrap);
+            }
             body.appendChild(card);
           });
 
-          if (attSt.running_now && $("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "pokes") {
+          if (hasExpandedLog) {
+            pollExpandedPokeLogs();
+          }
+
+          if ((attSt.running_now || attSt.queue_draining) && $("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "pokes") {
             state.opsPollTimer = setTimeout(renderOpsDrawer, 4000);
           }
         });
@@ -2687,11 +3509,14 @@
         Promise.all([FG.api.curiosityStatus(base), FG.api.listDiscoveries(base)]).then(function (parts) {
           var cst = parts[0] || {};
           var discs = (parts[1] && parts[1].discoveries) || [];
+          var pendingCnt = cst.pending_discoveries != null ? cst.pending_discoveries : discs.length;
+          var verifiedCnt = cst.verified_discoveries || 0;
+          var debunkedCnt = cst.debunked_discoveries || 0;
           if (st) {
             st.textContent = (cst.enabled ? "Curiosity Active" : "Curiosity Paused") +
               " · Mode: " + (cst.band || "selective") +
               " · " + (cst.pokes_last_24h || 0) + "/" + (cst.max_pokes_per_day || 2) + " runs per 24 hours · " +
-              discs.length + " discovery(ies)";
+              pendingCnt + " pending · " + verifiedCnt + " verified · " + debunkedCnt + " debunked";
           }
           body.innerHTML = "";
           var seedBar = mkEl("div", "ops-card");
@@ -2734,7 +3559,9 @@
           body.appendChild(seedBar);
 
           if (!discs.length) {
-            body.appendChild(mkEl("div", "ops-card-meta", "No self-researched discoveries yet. Enable Proactive Curiosity or seed a question above."));
+            body.appendChild(mkEl("div", "ops-card-meta",
+              "No pending discoveries to review (" + verifiedCnt + " verified, " + debunkedCnt +
+              " debunked automatically). Locira auto-validates discoveries from empirical tests, recall usage, and sleep."));
             return;
           }
           discs.forEach(function (d) {
@@ -2747,24 +3574,24 @@
               (d.topic_path ? (" · " + d.topic_path) : "")));
             card.appendChild(mkEl("div", "", d.content));
             var acts = mkEl("div", "ops-card-actions");
-            var bLove = mkEl("button", "btn btn-sm btn-accent", "Mark Loved");
-            bLove.setAttribute("data-tip", "Mark Discovery Loved|Boosts trust, records a positive preference in the Self-Model, and locks this discovery into the main constellation.");
+            var bLove = mkEl("button", "btn btn-sm btn-accent", "✓ Verify");
+            bLove.setAttribute("data-tip", "Verify Discovery (Optional Override)|Boosts trust, records a positive preference in the Self-Model, locks this discovery into the constellation, and removes it from the pending list. Locira also auto-verifies tested or repeatedly helpful discoveries.");
             bLove.onclick = function () {
-              FG.api.discoveryFeedback(base, d.id, "loved").then(function () {
+              FG.api.discoveryFeedback(base, d.id, "verified").then(function () {
                 loadBrain(state.filters.priv).then(function () {
                   if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, true);
-                  setFiringStatus("Discovery locked into constellation ✓", "curiosity");
+                  setFiringStatus("Discovery verified & locked ✓", "curiosity");
                 });
                 renderOpsDrawer();
               });
             };
-            var bFlop = mkEl("button", "btn btn-sm", "Mark Flopped");
-            bFlop.setAttribute("data-tip", "Mark Discovery Flopped|Lowers trust, teaches Locira what to avoid, and moves unhelpful findings to the Amygdala.");
+            var bFlop = mkEl("button", "btn btn-sm", "✕ Debunk");
+            bFlop.setAttribute("data-tip", "Debunk Discovery (Optional Override)|Lowers trust, teaches Locira what to avoid, quarantines unhelpful findings to the Amygdala, and removes them from the pending list.");
             bFlop.onclick = function () {
-              FG.api.discoveryFeedback(base, d.id, "flopped").then(function () {
+              FG.api.discoveryFeedback(base, d.id, "debunked").then(function () {
                 loadBrain(state.filters.priv).then(function () {
                   if (state.brain && state.brain.lockInNode) state.brain.lockInNode(d.id, false);
-                  setFiringStatus("Discovery quarantined to Amygdala", "frozen");
+                  setFiringStatus("Discovery debunked & quarantined", "frozen");
                 });
                 renderOpsDrawer();
               });

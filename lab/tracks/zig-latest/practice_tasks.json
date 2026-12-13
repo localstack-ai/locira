@@ -1,0 +1,82 @@
+[
+  {
+    "id": "p1_bounded_stack",
+    "tier": 1,
+    "topic": "zig/unmanaged-containers",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn BoundedStack(comptime T: type, comptime cap: usize) type` in `solution.zig`.\nMethods required:\n- `pub fn init() @This()`\n- `pub fn push(self: *@This(), val: T) error{Overflow}!void`\n- `pub fn pop(self: *@This()) ?T`\n- `pub fn peek(self: *const @This()) ?T`\n- `pub fn len(self: *const @This()) usize`\n- `pub fn isFull(self: *const @This()) bool`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p1_bounded_stack\" {\n    var st = sol.BoundedStack(i32, 3).init();\n    try std.testing.expectEqual(@as(usize, 0), st.len());\n    try std.testing.expectEqual(@as(?i32, null), st.pop());\n    try std.testing.expectEqual(@as(?i32, null), st.peek());\n    try std.testing.expect(!st.isFull());\n\n    try st.push(10);\n    try st.push(20);\n    try st.push(30);\n    try std.testing.expect(st.isFull());\n    try std.testing.expectError(error.Overflow, st.push(40));\n    try std.testing.expectEqual(@as(?i32, 30), st.peek());\n    try std.testing.expectEqual(@as(?i32, 30), st.pop());\n    try std.testing.expectEqual(@as(?i32, 20), st.pop());\n    try std.testing.expectEqual(@as(usize, 1), st.len());\n    try std.testing.expectEqual(@as(?i32, 10), st.pop());\n    try std.testing.expectEqual(@as(?i32, null), st.pop());\n}\n"
+  },
+  {
+    "id": "p2_unmanaged_dedup",
+    "tier": 1,
+    "topic": "zig/unmanaged-containers",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn dedupPreserveOrder(allocator: std.mem.Allocator, items: []const i64) ![]i64` in `solution.zig`.\nReturn an owned slice containing only the first occurrence of each distinct integer in original order. Must pass `std.testing.allocator` with zero leaks.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p2_unmanaged_dedup\" {\n    const a = std.testing.allocator;\n    const empty = try sol.dedupPreserveOrder(a, &.{});\n    defer a.free(empty);\n    try std.testing.expectEqual(@as(usize, 0), empty.len);\n\n    const res = try sol.dedupPreserveOrder(a, &.{ 5, 1, 5, 2, 3, 1, 4, 2, 9 });\n    defer a.free(res);\n    try std.testing.expectEqualSlices(i64, &.{ 5, 1, 2, 3, 4, 9 }, res);\n}\n"
+  },
+  {
+    "id": "p3_custom_fmt_point",
+    "tier": 1,
+    "topic": "zig/io-writer-format",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub const Point2D = struct { x: i32, y: i32, ... }` in `solution.zig` with a custom `format` method compatible with the installed Zig `std.fmt` (`std.fmt.allocPrint(allocator, \"{f}\", .{p})` in Zig 0.15+) that formats as `\"(x, y)\"` (e.g. `\"(3, -4)\"`).",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p3_custom_fmt_point\" {\n    const a = std.testing.allocator;\n    const p = sol.Point2D{ .x = 3, .y = -4 };\n    const s = try std.fmt.allocPrint(a, \"{f}\", .{p});\n    defer a.free(s);\n    try std.testing.expectEqualStrings(\"(3, -4)\", s);\n}\n"
+  },
+  {
+    "id": "p4_errdefer_pair",
+    "tier": 2,
+    "topic": "zig/allocators-errdefer",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub const PairBuffers = struct { a: []u8, b: []u8, ... }` in `solution.zig`.\nMethods:\n- `pub fn init(allocator: std.mem.Allocator, len: usize, fill_a: u8, fill_b: u8) !PairBuffers`: allocates `a` and `b` of length `len` and fills them with `fill_a`/`fill_b`. Must use `errdefer` cleanly so `std.testing.FailingAllocator` leaks zero bytes if the second allocation fails.\n- `pub fn deinit(self: *PairBuffers, allocator: std.mem.Allocator) void`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p4_errdefer_pair\" {\n    var p = try sol.PairBuffers.init(std.testing.allocator, 8, 'A', 'B');\n    try std.testing.expectEqualSlices(u8, \"AAAAAAAA\", p.a);\n    try std.testing.expectEqualSlices(u8, \"BBBBBBBB\", p.b);\n    p.deinit(std.testing.allocator);\n\n    var fail_idx: usize = 0;\n    while (fail_idx < 4) : (fail_idx += 1) {\n        var fa = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_idx });\n        if (sol.PairBuffers.init(fa.allocator(), 16, 1, 2)) |*pb_val| {\n            var pb = pb_val.*;\n            pb.deinit(fa.allocator());\n            break;\n        } else |_| {}\n    }\n}\n"
+  },
+  {
+    "id": "p5_comptime_field_sum",
+    "tier": 2,
+    "topic": "zig/comptime-reflection",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn sumIntFields(s: anytype) i64` in `solution.zig`.\nUse `@typeInfo` (e.g., `info.field_names` / `info.field_types` in Zig 0.17+) and `inline for` to iterate over all fields of struct `s`, summing every `.int` or `.comptime_int` field (widened via `@as(i64, @intCast(...))`) while ignoring non-integer fields (`[]const u8`, `bool`, `f64`, etc.).",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p5_comptime_field_sum\" {\n    const S = struct {\n        a: u8,\n        name: []const u8,\n        b: i32,\n        flag: bool,\n        c: i16,\n    };\n    const v = S{ .a = 10, .name = \"ok\", .b = -25, .flag = true, .c = 100 };\n    try std.testing.expectEqual(@as(i64, 85), sol.sumIntFields(v));\n}\n"
+  },
+  {
+    "id": "p6_json_config",
+    "tier": 1,
+    "topic": "zig/json-stdlib",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub const ServerConfig = struct { host: []u8, port: u16, tls: bool, pub fn deinit(self: *ServerConfig, allocator: std.mem.Allocator) void }` and `pub fn parseServerConfig(allocator: std.mem.Allocator, raw_json: []const u8) !ServerConfig` in `solution.zig`.\nParse JSON like `{\"host\":\"127.0.0.1\",\"port\":8443,\"tls\":true}`, dupe `host` onto `allocator`, clean up `std.json.Parsed` before returning, and ensure zero leaks.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p6_json_config\" {\n    const a = std.testing.allocator;\n    var cfg = try sol.parseServerConfig(a, \"{\\\"host\\\":\\\"localhost\\\",\\\"port\\\":8080,\\\"tls\\\":true}\");\n    defer cfg.deinit(a);\n    try std.testing.expectEqualStrings(\"localhost\", cfg.host);\n    try std.testing.expectEqual(@as(u16, 8080), cfg.port);\n    try std.testing.expect(cfg.tls);\n    try std.testing.expectError(error.SyntaxError, sol.parseServerConfig(a, \"{bad\"));\n}\n"
+  },
+  {
+    "id": "p7_packed_flags",
+    "tier": 2,
+    "topic": "zig/packed-endian",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub const PacketHeader = packed struct(u16) { version: u4, kind: u4, flags: u8 }` plus:\n- `pub fn encodeHeader(h: PacketHeader) [2]u8` (big-endian bytes of `@as(u16, @bitCast(h))`)\n- `pub fn decodeHeader(bytes: [2]u8) PacketHeader`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p7_packed_flags\" {\n    const h = sol.PacketHeader{ .version = 2, .kind = 9, .flags = 0xAB };\n    const raw = sol.encodeHeader(h);\n    const back = sol.decodeHeader(raw);\n    try std.testing.expectEqual(@as(u4, 2), back.version);\n    try std.testing.expectEqual(@as(u4, 9), back.kind);\n    try std.testing.expectEqual(@as(u8, 0xAB), back.flags);\n}\n"
+  },
+  {
+    "id": "p8_labeled_rle",
+    "tier": 2,
+    "topic": "zig/labeled-switch-fsm",
+    "solution_file": "solution.zig",
+    "prompt": "Implement byte run-length encoding in `solution.zig`:\n- `pub fn rleEncode(allocator: std.mem.Allocator, data: []const u8) ![]u8`: encodes runs as `(count: u8, byte: u8)` pairs (max run 255 per chunk).\n- `pub fn rleDecode(allocator: std.mem.Allocator, encoded: []const u8) ![]u8`: returns `error.InvalidInput` if `encoded.len % 2 != 0` or any count is 0.",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p8_labeled_rle\" {\n    const a = std.testing.allocator;\n    const enc = try sol.rleEncode(a, \"aaabbbbbcc\");\n    defer a.free(enc);\n    try std.testing.expectEqualSlices(u8, &.{ 3, 'a', 5, 'b', 2, 'c' }, enc);\n    const dec = try sol.rleDecode(a, enc);\n    defer a.free(dec);\n    try std.testing.expectEqualStrings(\"aaabbbbbcc\", dec);\n    try std.testing.expectError(error.InvalidInput, sol.rleDecode(a, &.{ 1 }));\n    try std.testing.expectError(error.InvalidInput, sol.rleDecode(a, &.{ 0, 'x' }));\n}\n"
+  },
+  {
+    "id": "p9_simd_threshold",
+    "tier": 3,
+    "topic": "zig/simd-vectors",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub fn countAboveThreshold(data: []const f32, thresh: f32) usize` in `solution.zig` using `@Vector(8, f32)` SIMD comparisons plus a scalar tail loop for remaining elements (`data.len % 8`).",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p9_simd_threshold\" {\n    const vals = [_]f32{ 0.5, 1.5, 2.0, -3.0, 4.1, 0.9, 1.0, 9.9, 1.1, 0.0, 2.5 };\n    try std.testing.expectEqual(@as(usize, 6), sol.countAboveThreshold(&vals, 1.0));\n    try std.testing.expectEqual(@as(usize, 0), sol.countAboveThreshold(&.{}, 0.0));\n}\n"
+  },
+  {
+    "id": "p10_string_intern",
+    "tier": 2,
+    "topic": "zig/testing-leaks",
+    "solution_file": "solution.zig",
+    "prompt": "Implement `pub const StringPool = struct { ... }` in `solution.zig` using unmanaged containers (`std.StringHashMapUnmanaged(u32)` and `std.ArrayList([]u8)`):\n- `pub fn init() StringPool`\n- `pub fn deinit(self: *StringPool, allocator: std.mem.Allocator) void`\n- `pub fn intern(self: *StringPool, allocator: std.mem.Allocator, s: []const u8) !u32` (returns existing id if already interned, else dupes `s`, stores it, and returns new 0-based id)\n- `pub fn get(self: *const StringPool, id: u32) ?[]const u8`",
+    "harness": "const std = @import(\"std\");\nconst sol = @import(\"solution.zig\");\n\ntest \"p10_string_intern\" {\n    const a = std.testing.allocator;\n    var pool = sol.StringPool.init();\n    defer pool.deinit(a);\n\n    const id0 = try pool.intern(a, \"alpha\");\n    const id1 = try pool.intern(a, \"beta\");\n    const id0_again = try pool.intern(a, \"alpha\");\n    try std.testing.expectEqual(id0, id0_again);\n    try std.testing.expect(id0 != id1);\n    try std.testing.expectEqualStrings(\"alpha\", pool.get(id0).?);\n    try std.testing.expectEqualStrings(\"beta\", pool.get(id1).?);\n    try std.testing.expectEqual(@as(?[]const u8, null), pool.get(99));\n}\n"
+  }
+]

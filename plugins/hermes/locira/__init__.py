@@ -54,8 +54,13 @@ _TRIVIAL_RE = re.compile(
 SYSTEM_PROMPT_BLOCK = """\
 You have Locira cognitive long-term memory active (Dual-Brain: Permanent Brain + active Project Brain, including imported Ferro memories).
 - Recalled Locira context (graduated playbooks, facts, warnings, active pokes, SIM history, and emergent self taste) may be injected before a turn.
-- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, and `memory_self_profile`.
+- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, `memory_discovery_verify`, and `memory_self_profile`.
 - Lessons only graduate to Permanent Basal Ganglia after repeated verified success across distinct sessions; bad advice quarantines to Amygdala."""
+
+SYSTEM_PROMPT_BLOCK_READ_ONLY = """\
+You have Locira cognitive long-term memory active in READ-ONLY mode (Dual-Brain: Permanent Brain + active Project Brain).
+- Recalled Locira context (graduated playbooks, facts, warnings, and methodology rules) may be injected before a turn.
+- Use `memory_recall` (read-only) to retrieve verified patterns, syntax rules, and Amygdala warnings. Do NOT attempt to save or write memories during this session."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,9 @@ def _read_profile_env_value(hermes_home: Optional[str], key: str) -> str:
 
 
 def _resolve_locira_home(hermes_home: Optional[str]) -> str:
+    override = os.environ.get("LOCIRA_HOME_OVERRIDE", "").strip()
+    if override:
+        return os.path.expanduser(override)
     mem_cfg = _read_profile_memory_cfg(hermes_home)
     cfg_home = str(mem_cfg.get("locira_home") or "").strip()
     if cfg_home:
@@ -185,6 +193,42 @@ def _resolve_sync_turns(hermes_home: Optional[str]) -> bool:
     if env_val:
         return env_val.strip().lower() not in ("0", "false", "no", "off")
     return True
+
+
+def _resolve_read_only(hermes_home: Optional[str]) -> bool:
+    mem_cfg = _read_profile_memory_cfg(hermes_home)
+    if "locira_read_only" in mem_cfg and mem_cfg["locira_read_only"] is not None:
+        val = mem_cfg["locira_read_only"]
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() in ("1", "true", "yes", "on")
+    env_val = _read_profile_env_value(hermes_home, "LOCIRA_READ_ONLY") or os.environ.get("LOCIRA_READ_ONLY", "")
+    if env_val:
+        return env_val.strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
+def _resolve_project_root(hermes_home: Optional[str]) -> Optional[str]:
+    override = os.environ.get("LOCIRA_PROJECT_ROOT_OVERRIDE", "").strip()
+    if override:
+        return os.path.expanduser(override)
+    mem_cfg = _read_profile_memory_cfg(hermes_home)
+    cfg_proj = str(mem_cfg.get("locira_project_root") or "").strip()
+    if cfg_proj:
+        return os.path.expanduser(cfg_proj)
+    env_proj = _read_profile_env_value(hermes_home, "LOCIRA_PROJECT_ROOT") or os.environ.get("LOCIRA_PROJECT_ROOT", "").strip()
+    if env_proj:
+        return os.path.expanduser(env_proj)
+    return None
+
+
+_READ_ONLY_BLOCKED_TOOLS = frozenset({
+    "memory_remember",
+    "memory_lesson_add",
+    "memory_lesson_outcome",
+    "memory_curiosity_seed",
+    "memory_discovery_verify",
+})
 
 
 def _format_brief(brief: dict[str, Any]) -> tuple[str, int]:
@@ -242,6 +286,8 @@ class LociraMemoryProvider:
         self._session_id = ""
         self._include_private = False
         self._sync_turns = True
+        self._read_only = False
+        self._project_root: Optional[str] = None
         self._closed = False
         self._unavailable_reason = ""
         self._threads: list[threading.Thread] = []
@@ -271,6 +317,8 @@ class LociraMemoryProvider:
         self._hermes_home = kwargs.get("hermes_home") or None
         self._locira_home = _resolve_locira_home(self._hermes_home)
         self._sync_turns = _resolve_sync_turns(self._hermes_home)
+        self._read_only = _resolve_read_only(self._hermes_home)
+        self._project_root = _resolve_project_root(self._hermes_home)
         self._workspace = kwargs.get("agent_workspace") or os.getcwd()
         self._agent_context = str(kwargs.get("agent_context") or "primary")
         self._session_id = str(session_id or "")
@@ -282,7 +330,7 @@ class LociraMemoryProvider:
         self._drain_threads()
 
     def system_prompt_block(self) -> str:
-        return SYSTEM_PROMPT_BLOCK
+        return SYSTEM_PROMPT_BLOCK_READ_ONLY if self._read_only else SYSTEM_PROMPT_BLOCK
 
     def _run_cli(
         self,
@@ -295,7 +343,13 @@ class LociraMemoryProvider:
         env["LOCIRA_HOME"] = self._locira_home
         cmd = [self._bin]
         if allow_project:
-            proj = _find_project_root(self._workspace, os.path.expanduser("~"))
+            proj = None
+            if self._project_root:
+                dot = Path(self._project_root) / ".locira"
+                if dot.is_dir() and not (dot / "permanent").exists():
+                    proj = self._project_root
+            if not proj:
+                proj = _find_project_root(self._workspace, os.path.expanduser("~"))
             if proj:
                 cmd.extend(["--project", proj])
         cmd.extend(["--json", *args])
@@ -373,7 +427,7 @@ class LociraMemoryProvider:
         messages: Optional[list[dict[str, Any]]] = None,
         turn_author: Optional[dict[str, Any]] = None,
     ) -> None:
-        if self._agent_context != "primary" or self._closed or not self._sync_turns:
+        if self._agent_context != "primary" or self._closed or not self._sync_turns or self._read_only:
             return
         text = str(user_content or "").strip()
         low = text.lower()
@@ -386,6 +440,8 @@ class LociraMemoryProvider:
             "[important:",
             "a background fan-out unit",
             "[the user sent an image",
+            "you are solving a deliberate-practice",
+            "exam task for ",
         )
         if (
             not text
@@ -418,7 +474,7 @@ class LociraMemoryProvider:
         self._spawn(job, name=f"locira-sync-{sid[:24]}")
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
-        return [
+        schemas = [
             {
                 "name": "memory_recall",
                 "description": "Recall memories, graduated playbooks, warnings, pokes, and SIM context from Locira.",
@@ -528,6 +584,20 @@ class LociraMemoryProvider:
                 },
             },
             {
+                "name": "memory_discovery_verify",
+                "description": "Record empirical verification or refutation for an existing Locira discovery.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "item_id": {"type": "integer"},
+                        "outcome": {"type": "string", "enum": ["verified", "debunked"]},
+                        "note": {"type": "string"},
+                    },
+                    "required": ["item_id", "outcome"],
+                },
+            },
+            {
                 "name": "memory_self_profile",
                 "description": "Inspect Locira's emergent self-model (temperament, likes, dislikes, mind-changes).",
                 "parameters": {
@@ -538,9 +608,14 @@ class LociraMemoryProvider:
                 },
             },
         ]
+        if self._read_only:
+            return [s for s in schemas if s["name"] not in _READ_ONLY_BLOCKED_TOOLS]
+        return schemas
 
     def handle_tool_call(self, name: str, args: dict[str, Any], **kwargs: Any) -> str:
         args = args or {}
+        if self._read_only and name in _READ_ONLY_BLOCKED_TOOLS:
+            return json.dumps({"ok": False, "error": "Locira memory is in read-only mode"})
         try:
             if name == "memory_recall":
                 cmd = ["recall", str(args.get("query", "")), "--budget", str(int(args.get("token_budget") or 1500))]
@@ -625,6 +700,15 @@ class LociraMemoryProvider:
                 cmd = ["curiosity", "seed", str(args.get("question") or "")]
                 if args.get("topic_path"):
                     cmd.extend(["--topic", str(args["topic_path"])])
+                res = self._run_cli(cmd, timeout=5.0)
+                return json.dumps(res or {"ok": False}, ensure_ascii=False)
+
+            if name == "memory_discovery_verify":
+                item_id = int(args.get("item_id"))
+                outcome = str(args.get("outcome") or "verified").strip()
+                cmd = ["curiosity", "verify", str(item_id), "--outcome", outcome]
+                if args.get("note"):
+                    cmd.extend(["--note", str(args["note"])])
                 res = self._run_cli(cmd, timeout=5.0)
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 

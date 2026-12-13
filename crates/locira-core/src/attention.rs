@@ -4,7 +4,7 @@ use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, T
 use regex::Regex;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 fn birthday_re() -> &'static Regex {
@@ -263,21 +263,28 @@ pub fn local_hour(now_ts: i64) -> u8 {
 
 pub fn build_poke_prompt(item: &AttentionItem, autonomy: AutonomyLevel) -> String {
     if item.kind == AttentionKind::CuriosityGap {
+        let propose_step = if autonomy == AutonomyLevel::Propose {
+            "\n7. In your final reply in Hermes, summarize what you discovered, what you empirically tested (and whether it worked or failed), and any suggested next steps, ending with an explicit question asking the user if they want you to proceed (for example: \"Would you like me to proceed with any of these next steps?\") so they see it and can reply to approve."
+        } else {
+            ""
+        };
         return format!(
             "[LOCIRA CURIOSITY RESEARCH POKE #{id} (curiosity_gap, score={score:.2})]\n\
 Topic: {title}\n\
 Gap Details: {body}\n\
-Constraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). Only write distilled knowledge back to Locira memory.\n\
+Constraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). You MAY run empirical verification experiments inside /tmp and use your real research/dev tools freely — check already-installed local tools/runtimes (or an existing local Docker image) first to save time, and if needed for testing, you may download docs, packages, or toolchains into /tmp. Leaving /tmp files behind is fine if rm is restricted; never retry blocked rm/cleanup commands. Only persist distilled knowledge and test results back to Locira memory (via the `memory_*` / `locira_*` tools; NEVER run raw SQLite queries or inserts against `brain.db`).\n\
 Study Playbook:\n\
-1. Call `locira_recall` on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n\
-2. Research 2+ diverse sources focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n\
-3. Save concise mechanistic principles (not raw copied articles) via `locira_remember(kind=\"fact\", origin=\"self_researched\", sources=[...], novelty_score=..., relevance_score=...)` and wire graph edges via `locira_link` (`caused_by`, `supports`, `relates_to`, `contradicts`). Record a provisional rule via `locira_record_lesson` if a clear repeatable procedure emerges.\n\
-4. Optionally queue at most 1-2 crisp follow-up questions with `locira_curiosity_seed` if further depth is warranted.\n\
-5. Resolve this poke when finished: `locira_poke_resolve(id={id}, status=\"done\", note=\"<concise summary>\")`.",
+1. Call `memory_recall` (or `locira_recall`) on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n\
+2. Research 2+ diverse sources (using web search when available) focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n\
+3. Empirically test the theory whenever testable (compile/run a minimal probe in /tmp, run a check/query, or test against real state using local runtimes/containers or `/tmp` installs) to verify whether it actually works or fails here — do not log untested guesses as confirmed fact. If something still cannot be tested locally, rely on authoritative source/web verification and mark the verdict `PARTIAL`.\n\
+4. Log both the mechanism and an explicit verdict line (`VERDICT: VERIFIED`, `VERDICT: REFUTED`, or `PARTIAL`) via `memory_remember` / `locira_remember` (with `kind=\"fact\"`, `origin=\"self_researched\"`, `sources=[...]`, `novelty_score=...`, `relevance_score=...`) — Locira auto-validates explicit empirical verdicts without manual review, and you can also call `locira_discovery_verify` / `memory_discovery_verify` to verify or debunk an existing discovery directly. If `locira_link` is available, wire graph edges (`caused_by`, `supports`, `relates_to`, `contradicts`); otherwise rely on automatic linking rather than editing SQLite directly. If a test disproves a theory or hits a pitfall, explicitly save an Amygdala warning via `memory_remember` / `locira_remember` (`kind=\"warning\"`, `origin=\"self_researched\"`, ...) so future sessions avoid it. Record a provisional rule via `memory_lesson_add` / `locira_record_lesson` only for verified repeatable procedures.\n\
+5. Optionally queue at most 1-2 crisp follow-up questions with `memory_curiosity_seed` / `locira_curiosity_seed` if further depth or a follow-up experiment is warranted.\n\
+6. If `locira_poke_resolve` is available, resolve this poke when finished (`status=\"done\"`, `note=\"<concise summary + test verdict>\"`); otherwise Locira marks it Done automatically when your run finishes cleanly.{propose_step}",
             id = item.id,
             score = item.score,
             title = item.title,
             body = item.body,
+            propose_step = propose_step,
         );
     }
 
@@ -299,7 +306,7 @@ Instruction: Share this newly researched insight concisely with the user in 2-3 
             "Surface this alert concisely to the user and do not modify files automatically."
         }
         AutonomyLevel::Propose => {
-            "READ-ONLY INVESTIGATION MODE: inspect relevant context/files, draft an actionable recommendation or plan, save notes via Locira if useful, and do NOT modify code or run destructive commands."
+            "READ-ONLY INVESTIGATION MODE: inspect relevant context/files, draft a concise summary of your findings and an actionable plan, save notes via Locira if useful, and do NOT modify code or run destructive commands. In your reply in Hermes, present the proposed work clearly and end with an explicit question asking the user if they want you to proceed (for example: \"Would you like me to go ahead and do this?\") so they see it and can reply to approve."
         }
         AutonomyLevel::AutoAct => {
             "AUTONOMOUS ACTION MODE: resolve this item cleanly inside the target project using Locira memory/SIM, verify your work, and call locira_poke_resolve when finished."
@@ -349,7 +356,6 @@ pub fn executor_command_preview(
             "hermes".into(),
             vec![
                 "chat".into(),
-                "-Q".into(),
                 "--oneshot".into(),
                 "-q".into(),
                 prompt.to_string(),
@@ -536,8 +542,10 @@ pub fn build_executor_command_with_title(
                     }
                 }
             }
-            args.push("-Q".into());
             args.push("--oneshot".into());
+            if cfg.hermes_yolo && !extra_args.iter().any(|a| a == "--yolo") {
+                args.push("--yolo".into());
+            }
             if !model.is_empty() {
                 args.push("-m".into());
                 args.push(model.to_string());
@@ -707,6 +715,25 @@ pub async fn dispatch_poke(
     cfg: &AttentionSection,
     dry_run: bool,
 ) -> AttentionDispatchResult {
+    dispatch_poke_with_log(item, cfg, dry_run, None).await
+}
+
+pub async fn dispatch_poke_with_log(
+    item: &AttentionItem,
+    cfg: &AttentionSection,
+    dry_run: bool,
+    on_chunk: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+) -> AttentionDispatchResult {
+    dispatch_poke_with_log_and_env(item, cfg, dry_run, on_chunk, None).await
+}
+
+pub async fn dispatch_poke_with_log_and_env(
+    item: &AttentionItem,
+    cfg: &AttentionSection,
+    dry_run: bool,
+    on_chunk: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    extra_env: Option<&[(String, String)]>,
+) -> AttentionDispatchResult {
     let autonomy = item
         .autonomy
         .unwrap_or_else(|| AutonomyLevel::from_str(&cfg.default_autonomy));
@@ -853,19 +880,51 @@ pub async fn dispatch_poke(
     let hermes_prof_env = hermes_prof.clone();
     let timeout_secs = cfg.dispatch_timeout_secs.clamp(60, 7200);
     let exec_prog_err = prog.clone();
+    let launched_preview_line = format!("[Launched] {preview}\n");
+    let extra_env_owned: Vec<(String, String)> = extra_env.unwrap_or(&[]).to_vec();
 
     let exec_res = tokio::task::spawn_blocking(move || {
         use std::io::Read;
+        fn spawn_stream_reader<R: Read + Send + 'static>(
+            pipe: Option<R>,
+            cb: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+        ) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || -> Vec<u8> {
+                let mut buf = Vec::new();
+                if let Some(mut r) = pipe {
+                    let mut tmp = [0u8; 512];
+                    loop {
+                        match r.read(&mut tmp) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                buf.extend_from_slice(&tmp[..n]);
+                                if let Some(ref f) = cb {
+                                    f(&String::from_utf8_lossy(&tmp[..n]));
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                buf
+            })
+        }
+
         let mut cmd = std::process::Command::new(&resolved_prog);
         cmd.args(&args_run)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
+            .env("PYTHONUNBUFFERED", "1")
+            .env("NO_COLOR", "1")
             .env("LOCIRA_POKE_ID", &item_id_str)
             .env("LOCIRA_POKE_TITLE", &item_title)
             .env("LOCIRA_POKE_PROMPT", &prompt_env)
             .env("LOCIRA_POKE_JSON", &item_json)
             .env("LOCIRA_POKE_AUTONOMY", &autonomy_str);
+        for (k, v) in &extra_env_owned {
+            cmd.env(k, v);
+        }
         if exec_name == "hermes"
             && !hermes_prof_env.is_empty()
             && !hermes_prof_env.eq_ignore_ascii_case("default")
@@ -877,22 +936,11 @@ pub async fn dispatch_poke(
         }
 
         let mut child = cmd.spawn().map_err(|e| format!("Failed to execute '{exec_prog_err}': {e}"))?;
-        let out_pipe = child.stdout.take();
-        let err_pipe = child.stderr.take();
-        let out_reader = std::thread::spawn(move || -> Vec<u8> {
-            let mut buf = Vec::new();
-            if let Some(mut r) = out_pipe {
-                let _ = r.read_to_end(&mut buf);
-            }
-            buf
-        });
-        let err_reader = std::thread::spawn(move || -> Vec<u8> {
-            let mut buf = Vec::new();
-            if let Some(mut r) = err_pipe {
-                let _ = r.read_to_end(&mut buf);
-            }
-            buf
-        });
+        if let Some(ref f) = on_chunk {
+            f(&launched_preview_line);
+        }
+        let out_reader = spawn_stream_reader(child.stdout.take(), on_chunk.clone());
+        let err_reader = spawn_stream_reader(child.stderr.take(), on_chunk);
 
         let started = std::time::Instant::now();
         let deadline = Duration::from_secs(timeout_secs);
@@ -924,16 +972,22 @@ pub async fn dispatch_poke(
 
     match exec_res {
         Ok(Ok((status, stdout, stderr))) => {
+            fn tail_chars(s: &str, max_chars: usize) -> String {
+                let total = s.chars().count();
+                if total <= max_chars {
+                    s.to_string()
+                } else {
+                    let skip = total - max_chars;
+                    format!("…{}", s.chars().skip(skip).collect::<String>())
+                }
+            }
             let stdout_s = String::from_utf8_lossy(&stdout);
             let stderr_s = String::from_utf8_lossy(&stderr);
-            let combined = format!(
-                "{}{}",
-                stdout_s.trim(),
-                if stderr_s.trim().is_empty() { "" } else { " | " }
-            );
-            let combined_full = format!("{combined}{}", stderr_s.trim());
-            let excerpt = combined_full.chars().take(280).collect::<String>();
+            let stdout_t = stdout_s.trim();
+            let stderr_t = stderr_s.trim();
             if status.success() {
+                let src = if !stdout_t.is_empty() { stdout_t } else { stderr_t };
+                let excerpt = tail_chars(src, 600);
                 AttentionDispatchResult {
                     poke_id: item.id,
                     executor,
@@ -945,6 +999,17 @@ pub async fn dispatch_poke(
                     error: None,
                 }
             } else {
+                let err_tail = if !stderr_t.is_empty() && !stdout_t.is_empty() {
+                    format!(
+                        "{} | {}",
+                        tail_chars(stderr_t, 360),
+                        tail_chars(stdout_t, 240)
+                    )
+                } else if !stderr_t.is_empty() {
+                    tail_chars(stderr_t, 600)
+                } else {
+                    tail_chars(stdout_t, 600)
+                };
                 AttentionDispatchResult {
                     poke_id: item.id,
                     executor,
@@ -952,11 +1017,11 @@ pub async fn dispatch_poke(
                     dry_run: false,
                     launched: false,
                     command_preview: preview,
-                    output_excerpt: Some(excerpt.clone()),
-                    error: Some(if excerpt.is_empty() {
+                    output_excerpt: Some(err_tail.clone()),
+                    error: Some(if err_tail.is_empty() {
                         format!("Exited with status {status}")
                     } else {
-                        format!("Exited with status {status}: {excerpt}")
+                        format!("Exited with status {status}: {err_tail}")
                     }),
                 }
             }
@@ -1058,6 +1123,7 @@ pub async fn test_attention_channel(cfg: &AttentionSection, mode: &str) -> serde
             "ok": res.launched && res.error.is_none(),
             "mode": "live",
             "hermes_desktop": cfg.hermes_desktop,
+            "hermes_yolo": cfg.hermes_yolo,
             "hermes_session_mode": cfg.hermes_session_mode,
             "dispatch_result": res,
         });
@@ -1081,6 +1147,7 @@ pub async fn test_attention_channel(cfg: &AttentionSection, mode: &str) -> serde
         "executor": cfg.executor,
         "hermes_profile": cfg.hermes_profile,
         "hermes_desktop": cfg.hermes_desktop,
+        "hermes_yolo": cfg.hermes_yolo,
         "hermes_session_mode": cfg.hermes_session_mode,
         "desktop_notify": cfg.desktop_notify,
         "command_preview": res.command_preview,
@@ -1463,7 +1530,6 @@ mod tests {
                 "hermes".into(),
                 vec![
                     "chat".into(),
-                    "-Q".into(),
                     "--oneshot".into(),
                     "-q".into(),
                     "hello".into()
@@ -1482,7 +1548,9 @@ mod tests {
         assert!(res.dry_run);
         assert!(!res.launched);
         assert!(res.command_preview.starts_with("claude -p"));
-        assert!(res.output_excerpt.unwrap().contains("READ-ONLY INVESTIGATION MODE"));
+        let excerpt = res.output_excerpt.unwrap();
+        assert!(excerpt.contains("READ-ONLY INVESTIGATION MODE"));
+        assert!(excerpt.contains("asking the user if they want you to proceed"));
     }
 
     #[test]
@@ -1494,6 +1562,12 @@ mod tests {
         assert!(prompt.contains("LOCIRA CURIOSITY RESEARCH POKE"));
         assert!(prompt.contains("STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES"));
         assert!(prompt.contains("self_researched"));
+        assert!(prompt.contains("Empirically test"));
+        assert!(prompt.contains("/tmp"));
+        assert!(prompt.contains("asking the user if they want you to proceed"));
+
+        let auto_prompt = build_poke_prompt(&item, AutonomyLevel::AutoAct);
+        assert!(!auto_prompt.contains("asking the user if they want you to proceed"));
 
         let mut share = sample_item();
         share.kind = AttentionKind::DiscoveryShare;
@@ -1517,7 +1591,7 @@ mod tests {
         let res = dispatch_poke(&item, &cfg, true).await;
         assert!(res.dry_run);
         assert!(res.command_preview.contains("hermes -p boss chat --source desktop -c \"Locira #42:"));
-        assert!(res.command_preview.contains("--create-if-missing -Q --oneshot -m qwen4 -q"));
+        assert!(res.command_preview.contains("--create-if-missing --oneshot -m qwen4 -q"));
         assert!(build_hermes_desktop_title(&item).chars().count() <= 60);
 
         let dry_json = test_attention_channel(&cfg, "dry_run").await;
@@ -1535,7 +1609,7 @@ mod tests {
         cfg.hermes_session_mode = "bot_chat".into();
         let res_bot = dispatch_poke(&item, &cfg, true).await;
         assert!(res_bot.command_preview.contains("hermes -p boss chat --in "));
-        assert!(res_bot.command_preview.contains("--source desktop -c \"Bot Chat\" --create-if-missing -Q --oneshot -m qwen4 -q"));
+        assert!(res_bot.command_preview.contains("--source desktop -c \"Bot Chat\" --create-if-missing --oneshot -m qwen4 -q"));
 
         // When hermes_desktop is disabled, revert to classic headless oneshot command
         cfg.hermes_desktop = false;
@@ -1545,7 +1619,7 @@ mod tests {
         assert!(!res_silent.command_preview.contains("--create-if-missing"));
         assert!(res_silent
             .command_preview
-            .contains("hermes -p boss chat -Q --oneshot -m qwen4 -q"));
+            .contains("hermes -p boss chat --oneshot -m qwen4 -q"));
 
         // Verify OpenClaw & other harness command builders with model/args overrides
         for (ex, flag_check) in [
@@ -1579,8 +1653,13 @@ mod tests {
         std::fs::create_dir_all(&hermes_dir).unwrap();
         let cfg = AttentionSection::default();
         assert_eq!(effective_attention_concurrency(&cfg, true, false), 4);
-        assert_eq!(effective_attention_concurrency(&cfg, false, false), 1);
+        assert_eq!(effective_attention_concurrency(&cfg, false, false), 4);
         assert_eq!(effective_attention_concurrency(&cfg, true, true), 1);
+
+        let mut custom = cfg.clone();
+        custom.max_concurrent = 1;
+        assert_eq!(effective_attention_concurrency(&custom, false, false), 1);
+        assert_eq!(effective_attention_concurrency(&custom, true, false), 4);
 
         // Sleep running forces busy
         let (idle_sleep, msg_sleep) = detect_system_idle_with_load(&base, true, 0, 1000, Some(0.1));
@@ -1614,5 +1693,71 @@ mod tests {
         assert!(msg_load.contains("System busy"));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn curiosity_guardrail_and_tail_error_excerpt() {
+        let mut item = sample_item();
+        item.kind = AttentionKind::CuriosityGap;
+        let prompt = build_poke_prompt(&item, AutonomyLevel::Propose);
+        assert!(prompt.contains("use your real research/dev tools freely"));
+        assert!(prompt.contains("download docs, packages, or toolchains into /tmp"));
+        assert!(prompt.contains("never retry blocked rm/cleanup commands"));
+        assert!(prompt.contains("NEVER run raw SQLite queries or inserts"));
+        assert!(prompt.contains("`memory_remember`"));
+        assert!(prompt.contains("PARTIAL"));
+
+        let mut cfg = AttentionSection::default();
+        cfg.executor = "custom".into();
+        // Emit >700 chars of prefix banner before failing with the true error at the tail.
+        cfg.executor_cmd = "printf '%0.sX' {1..700}; echo ''; echo 'REAL_TAIL_FAILURE' >&2; exit 1".into();
+        cfg.default_autonomy = "propose".into();
+        let res = dispatch_poke_with_log(&item, &cfg, false, None).await;
+        assert!(!res.launched);
+        let err = res.error.unwrap_or_default();
+        assert!(
+            err.contains("REAL_TAIL_FAILURE"),
+            "expected tail error to survive instead of prefix, got: {err}"
+        );
+
+        let mut env_cfg = AttentionSection::default();
+        env_cfg.executor = "custom".into();
+        env_cfg.executor_cmd = "printf '%s|%s' \"$LOCIRA_HOME_OVERRIDE\" \"$LOCIRA_PROJECT_ROOT_OVERRIDE\"".into();
+        env_cfg.default_autonomy = "propose".into();
+        let env_pairs = vec![
+            ("LOCIRA_HOME_OVERRIDE".into(), "/tmp/override_lh".into()),
+            ("LOCIRA_PROJECT_ROOT_OVERRIDE".into(), "/tmp/override_proj".into()),
+        ];
+        let env_res = dispatch_poke_with_log_and_env(&item, &env_cfg, false, None, Some(&env_pairs)).await;
+        assert!(env_res.launched);
+        assert!(
+            env_res.output_excerpt.unwrap_or_default().contains("/tmp/override_lh|/tmp/override_proj"),
+            "expected extra_env override values to propagate to spawned executor"
+        );
+    }
+
+    #[test]
+    fn hermes_yolo_flag_toggles_cleanly_without_duplication() {
+        let mut cfg = AttentionSection::default();
+        cfg.executor = "hermes".into();
+        cfg.hermes_desktop = false;
+        cfg.hermes_yolo = false;
+        let (prog, args_off) =
+            build_executor_command_with_title(&cfg, "hello", None, None).expect("command");
+        assert_eq!(prog, "hermes");
+        assert!(args_off.contains(&"--oneshot".to_string()));
+        assert!(!args_off.contains(&"--yolo".to_string()));
+
+        cfg.hermes_yolo = true;
+        let (_, args_on) =
+            build_executor_command_with_title(&cfg, "hello", None, None).expect("command");
+        let oneshot_idx = args_on.iter().position(|a| a == "--oneshot").unwrap();
+        assert_eq!(args_on.get(oneshot_idx + 1).map(String::as_str), Some("--yolo"));
+        assert_eq!(args_on.iter().filter(|a| *a == "--yolo").count(), 1);
+
+        cfg.executor_args = "--yolo --verbose".into();
+        let (_, args_dedup) =
+            build_executor_command_with_title(&cfg, "hello", None, None).expect("command");
+        assert_eq!(args_dedup.iter().filter(|a| *a == "--yolo").count(), 1);
     }
 }

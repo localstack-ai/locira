@@ -1,0 +1,42 @@
+[
+  {
+    "topic": "lean4/core-tactics",
+    "question": "In Lean 4 (4.12+), what are the exact roles and differences between simp, omega, grind, decide, rfl, and funext, and what common Lean 3 tactic names no longer exist?"
+  },
+  {
+    "topic": "lean4/induction-generalization",
+    "question": "In Lean 4, how do you generalize accumulator parameters (`induction xs generalizing acc`, `fun_induction`) so inductive hypotheses are strong enough for tail-recursive proofs?"
+  },
+  {
+    "topic": "lean4/list-and-simp-lemmas",
+    "question": "In core Lean 4 (without Mathlib), what are the exact List theorem names (`List.reverse_append`, `List.length_filter`, `List.count_cons`, `List.map_append`, `List.foldl_append`) and how does `simp [List.reverse_cons]` work?"
+  },
+  {
+    "topic": "lean4/nonlinear-arith",
+    "question": "In core Lean 4 without Mathlib's `ring` tactic, how do you prove quadratic or cubic Nat identities (like sum of squares or Fibonacci identities) cleanly using `Nat.mul_add`, `Nat.add_mul`, `Nat.left_distrib`, and `omega`?"
+  },
+  {
+    "topic": "lean4/inductive-relations",
+    "question": "In Lean 4, how do you define and prove properties over inductive `Prop` relations (like `Even`, `Sorted`, `RTC`, `BST`) using `induction h`, `cases h`, `rcases`, and `constructor`?"
+  },
+  {
+    "topic": "lean4/dependent-types-vec",
+    "question": "In Lean 4, how do you write proofs over length-indexed vectors `Vec α n` when `Nat.add` associativity or `0 + n = n` requires `match` / `cases` or `Nat.zero_add`?"
+  },
+  {
+    "topic": "lean4/verified-compiler",
+    "question": "In Lean 4, how do you prove stack-machine compiler correctness (`run (compile e ++ prog) stk = run prog (eval e :: stk)`) by generalizing both the continuation program `prog` and the stack `stk`?"
+  },
+  {
+    "topic": "lean4/sorting-invariants",
+    "question": "In Lean 4, how do you prove `insertionSort` preserves `Sorted` and element `count` cleanly by proving helper lemmas on `insert x xs` first?"
+  },
+  {
+    "topic": "lean4/termination-wf",
+    "question": "In Lean 4, how do `termination_by` and `decreasing_by` work for recursive functions like Euclidean `gcd` or custom recursion, and how does `Nat.mod_lt` discharge termination?"
+  },
+  {
+    "topic": "lean4/bst-invariants",
+    "question": "In Lean 4, how do you formalize Binary Search Tree invariants (`AllLt`, `AllGt`, `BST`) and prove `mem x (insert k t) = (x == k || mem x t)`?"
+  }
+]

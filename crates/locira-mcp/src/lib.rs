@@ -322,8 +322,22 @@ pub fn mcp_tool_definitions() -> Value {
                     "properties": {
                         "limit": { "type": "integer" },
                         "unshared_only": { "type": "boolean" },
-                        "topic_path": { "type": "string" }
+                        "topic_path": { "type": "string" },
+                        "include_resolved": { "type": "boolean" }
                     }
+                }
+            },
+            {
+                "name": "locira_discovery_verify",
+                "description": "Record an empirical verification or refutation for a self-researched discovery, removing it from pending review.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": { "type": "integer" },
+                        "outcome": { "type": "string", "enum": ["verified", "debunked"] },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["item_id", "outcome"]
                 }
             },
             {
@@ -1034,9 +1048,27 @@ async fn call_tool(
                 .get("unshared_only")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let include_resolved = args
+                .get("include_resolved")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let topic = args.get("topic_path").and_then(|v| v.as_str());
-            let items = store.list_discoveries(limit, unshared, topic)?;
+            let items = store.list_discoveries_filtered(limit, unshared, topic, include_resolved)?;
             serde_json::to_value(items)?
+        }
+        "locira_discovery_verify" => {
+            let item_id = args
+                .get("item_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| anyhow::anyhow!("Missing required integer field: item_id"))?;
+            let outcome = args
+                .get("outcome")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow::anyhow!("Missing required string field: outcome"))?;
+            let note = args.get("note").and_then(|v| v.as_str());
+            store
+                .record_discovery_feedback(item_id, outcome, note, "mcp_agent")
+                .await?
         }
         "locira_self_profile" => {
             let prof = store.get_self_profile()?;
@@ -1124,7 +1156,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);
