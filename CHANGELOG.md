@@ -2,6 +2,12 @@
 
 All notable changes to Locira are documented in this file. The workspace version in [Cargo.toml](./Cargo.toml) is indexed on every push/release.
 
+## [1.1.1] - 2026-12-13
+
+### Documentation
+- Rewrote `README.md` into an approachable quick-start overview with a **Heads Up** testing disclaimer noting primary day-to-day testing with `Inkling-2-Mini-IQ4R` and `Hermes` (`Hermes Agent`).
+- Added [`docs/TECHNICAL_PAPER.md`](./docs/TECHNICAL_PAPER.md) with the complete architecture, scoring equations, schema details, and benchmark tables.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
