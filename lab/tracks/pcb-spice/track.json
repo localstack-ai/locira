@@ -1,0 +1,13 @@
+{
+  "id": "pcb-spice",
+  "name": "Coupled Circuit & KiCad PCB Design (ngspice + kicad-cli)",
+  "description": "End-to-end hardware engineering: synthesize SPICE circuits verified by ngspice and matching manufacturable KiCad PCBs verified by netlist-equivalence, kicad-cli DRC, and physical DFM rules.",
+  "solution_file": "board.kicad_pcb",
+  "solution_files": ["circuit.cir", "board.kicad_pcb"],
+  "compiler_version_cmd": [
+    "sh",
+    "-c",
+    "printf 'ngspice %s | kicad-cli %s\\n' \"$(ngspice --version 2>&1 | grep -m1 -oE '[0-9]+(\\.[0-9]+)*' || echo unknown)\" \"$(kicad-cli --version 2>&1 | head -n1)\""
+  ],
+  "practice_test_hint": "ngspice -b circuit.cir && kicad-cli pcb drc --format json --severity-all --exit-code-violations board.kicad_pcb"
+}

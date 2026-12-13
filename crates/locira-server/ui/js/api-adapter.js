@@ -263,6 +263,11 @@
       }).then(function (r) { return r.ok ? r.json() : null; });
     },
 
+    getStats: function (base) {
+      if (!base) return Promise.resolve(null);
+      return getJSON(base, "/v1/viewer/stats").catch(function () { return null; });
+    },
+
     loadTraces: function (base, limit) {
       if (!base) return Promise.resolve({ traces: makeDemoTraces() });
       var cap = Math.max(1, Math.min(200, limit || 50));

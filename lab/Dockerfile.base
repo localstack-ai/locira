@@ -18,6 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     python3-pip \
     python3-yaml \
+    nodejs \
+    npm \
     && rm -rf /var/lib/apt/lists/*
 
 # Rename default uid-1000 ubuntu user to labuser so bind mounts from uid 1000 host match cleanly
@@ -41,11 +43,16 @@ RUN mkdir -p /opt/hermes-agent && \
     chmod -R a+rX /opt/hermes-agent /opt/hermes-venv && \
     ln -sf /opt/hermes-venv/bin/hermes /usr/local/bin/hermes
 
-# Install Locira binary, Hermes plugin, setup helper, and lab runner scripts
+# Install Pi Coding Agent globally via npm
+RUN (npm install -g @earendil-works/pi-coding-agent || npm install -g @mariozechner/pi-coding-agent) && \
+    pi --version
+
+# Install Locira binary, Hermes/Pi plugins, setup helper, and lab runner scripts
 COPY locira /usr/local/bin/locira
 RUN chmod 0755 /usr/local/bin/locira
 
 COPY plugins/hermes/locira/__init__.py /opt/locira/plugins/hermes/locira/__init__.py
+COPY plugins/pi/locira.ts /opt/locira/plugins/pi/locira.ts
 COPY scripts/install-agents.py /opt/locira/scripts/install-agents.py
 COPY runner/ /opt/lab/
 RUN SITE_DIR=$(/opt/hermes-venv/bin/python -c "import site; print(site.getsitepackages()[0])") && \

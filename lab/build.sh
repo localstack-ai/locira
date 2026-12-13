@@ -19,7 +19,7 @@ fi
 
 STAGE_DIR="$SCRIPT_DIR/.build-stage"
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR/plugins/hermes/locira" "$STAGE_DIR/scripts" "$STAGE_DIR/runner"
+mkdir -p "$STAGE_DIR/plugins/hermes/locira" "$STAGE_DIR/plugins/pi" "$STAGE_DIR/scripts" "$STAGE_DIR/runner"
 
 cleanup() {
   rm -rf "$STAGE_DIR"
@@ -28,6 +28,7 @@ trap cleanup EXIT
 
 cp "$LOCIRA_BIN" "$STAGE_DIR/locira"
 cp "$REPO_DIR/plugins/hermes/locira/__init__.py" "$STAGE_DIR/plugins/hermes/locira/__init__.py"
+cp "$REPO_DIR/plugins/pi/locira.ts" "$STAGE_DIR/plugins/pi/locira.ts"
 cp "$REPO_DIR/scripts/install-agents.py" "$STAGE_DIR/scripts/install-agents.py"
 cp "$SCRIPT_DIR/runner/"*.py "$STAGE_DIR/runner/"
 
@@ -68,6 +69,7 @@ echo "[lab/build] Verifying installed versions inside ${IMAGE_TAG}..."
 docker run --rm "$IMAGE_TAG" sh -c '
   set -e
   echo "hermes: $(hermes --version 2>&1 | head -n1)"
+  echo "pi: $(pi --version 2>&1 | head -n1)"
   echo "locira: $(locira --version)"
   cat /opt/track/track.json
 '

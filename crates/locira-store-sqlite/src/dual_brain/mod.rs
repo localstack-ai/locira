@@ -3279,6 +3279,70 @@ impl DualBrainStore {
         })
     }
 
+    /// Lightweight read-only change snapshot (`(total_items, newest_item, latest_recall_id)`)
+    /// used by the live UI telemetry watcher to notice external SQLite writers (CLI / stdio MCP / Hermes).
+    pub fn live_change_snapshot(&self) -> (usize, Option<(i64, BrainRegion, String)>, Option<String>) {
+        let mut total_items: usize = 0;
+        let mut newest: Option<(i64, i64, BrainRegion, String)> = None;
+
+        for db in [Some(&self.permanent_db), self.project_db.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok((cnt, latest_row)) = db.read(|conn| {
+                let c: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM items WHERE deleted_at IS NULL",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                let row: Option<(i64, i64, String, String)> = conn
+                    .query_row(
+                        "SELECT created_at, id, brain_region, title FROM items
+                         WHERE deleted_at IS NULL
+                         ORDER BY created_at DESC, id DESC LIMIT 1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()
+                    .unwrap_or(None);
+                Ok((c, row))
+            }) {
+                total_items += cnt.max(0) as usize;
+                if let Some((created_at, id, reg_s, title)) = latest_row {
+                    let reg = BrainRegion::from_str(&reg_s).unwrap_or(BrainRegion::Hippocampus);
+                    let replace = match &newest {
+                        None => true,
+                        Some((prev_ts, prev_id, _, _)) => {
+                            (created_at, id) > (*prev_ts, *prev_id)
+                        }
+                    };
+                    if replace {
+                        newest = Some((created_at, id, reg, title));
+                    }
+                }
+            }
+        }
+
+        let latest_recall_id = self
+            .permanent_db
+            .read(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT recall_id FROM recall_traces ORDER BY id DESC LIMIT 1",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?)
+            })
+            .ok()
+            .flatten();
+
+        let newest_item = newest.map(|(_, id, reg, title)| (id, reg, title));
+        (total_items, newest_item, latest_recall_id)
+    }
+
     pub fn get_settings_map(&self) -> HashMap<String, Value> {
         self.config.read().to_settings_map()
     }

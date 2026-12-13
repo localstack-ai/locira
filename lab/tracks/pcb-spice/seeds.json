@@ -1,0 +1,42 @@
+[
+  {
+    "topic": "pcb-spice/kicad9-sexpr",
+    "question": "In KiCad 9.0 (`kicad-cli pcb drc --format json --severity-all`), what is the minimal valid `.kicad_pcb` S-expression structure (header, layers, setup, net table, `Edge.Cuts` `gr_rect`, bare footprint names without library colons, `property \"Reference\"`, `pad`, `segment`, `via`, and `embedded_fonts no`) that passes DRC with zero errors and zero warnings?"
+  },
+  {
+    "topic": "pcb-spice/kicad-zones-pcbnew",
+    "question": "In KiCad 9 headless Python (`pcbnew.LoadBoard`, `pcbnew.ZONE_FILLER(b).Fill(b.Zones())`, `b.Save`), how do you fill `GND` copper zones on `B.Cu` or `In1.Cu` so `(filled_polygon ...)` exists and `kicad-cli pcb drc --severity-all` passes without `isolated_copper` or clearance violations?"
+  },
+  {
+    "topic": "pcb-spice/netlist-parity",
+    "question": "How do you maintain exact pin-number and netlist equivalence between a SPICE `.subckt dut` (`R`/`C`/`L`, directional `D` anode=1/cathode=2, `Q` C=1/B=2/E=3, `M` D=1/G=2/S=3, `X`/`U` `OPAMP_STD` INP=1/INN=2/VCC=3/VEE=4/OUT=5) and KiCad footprints + `J*` external port connectors?"
+  },
+  {
+    "topic": "pcb-spice/ngspice-syntax",
+    "question": "In `ngspice-45` batch mode (`ngspice -b`), how do `.subckt`, `.op`, `.ac dec`, `.tran ... uic`, `.four`, and `meas` commands work cleanly without syntax or convergence errors for diode, BJT, MOSFET, and op-amp circuits?"
+  },
+  {
+    "topic": "pcb-spice/active-filters",
+    "question": "How do you size a 2nd-order Sallen-Key Butterworth low-pass or high-pass filter (`R1=R2=R`, `C1=2*C2` for LPF, or `C1=C2=C`, `R2=2*R1` for HPF) and verify `-3 dB` cutoff and `-40 dB/dec` rolloff in `ngspice`?"
+  },
+  {
+    "topic": "pcb-spice/bjt-mosfet-power",
+    "question": "How do you bias a BJT (`Q2N2222` / `Q2N2907`) for stable quiescent current or Class-AB diode-biased push-pull output, and size a Schottky flyback diode (`D1N5819`) + gate resistors for an `MN_PWR` inductive or buck power stage?"
+  },
+  {
+    "topic": "pcb-spice/nonlinear-opamp",
+    "question": "How do you design an op-amp Schmitt trigger (exact hysteresis thresholds), precision diode-in-loop peak detector, and Wien-bridge oscillator with anti-parallel `D1N4148` soft amplitude stabilization that starts reliably in `.tran`?"
+  },
+  {
+    "topic": "pcb-spice/dfm-decoupling-vias",
+    "question": "What programmatic PCB layout pattern guarantees clean `Edge.Cuts` pad clearance (`>= 1.0 mm`), connector placement near edges, decoupling capacitors within `5.5 mm` of IC supply pins, wider power traces, and `GND` via stitching without DRC trace/via overlaps?"
+  },
+  {
+    "topic": "pcb-spice/diff-pair-and-4layer",
+    "question": "How do you programmatically route and serpentine-match differential pair trace lengths (`VINP`/`VINN`) to within `<= 1.0 mm` delta, and configure a 4-layer (`F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu`) stackup in KiCad 9?"
+  },
+  {
+    "topic": "pcb-spice/hv-creepage-keepout",
+    "question": "How do you partition a PCB across a forbidden high-voltage creepage keepout strip (e.g., `x` in `[18, 23]` mm) using wide-pitch bridging components and isolated copper zones so zero traces, vias, pads, or zone fills enter the strip?"
+  }
+]

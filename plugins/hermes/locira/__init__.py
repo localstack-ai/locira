@@ -6,6 +6,7 @@ Mastery Gate lessons, Ferro-compatible Attention Pokes, SIM, and Bounded RSI.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +56,7 @@ SYSTEM_PROMPT_BLOCK = """\
 You have Locira cognitive long-term memory active (Dual-Brain: Permanent Brain + active Project Brain, including imported Ferro memories).
 - Recalled Locira context (graduated playbooks, facts, warnings, active pokes, SIM history, and emergent self taste) may be injected before a turn.
 - Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, `memory_discovery_verify`, and `memory_self_profile`.
+- Save non-obvious tool rules, syntax requirements, and recurring errors with `memory_remember` / `memory_lesson_add` as soon as you discover them — do not wait until the end of the session in case a turn or time limit is reached.
 - Lessons only graduate to Permanent Basal Ganglia after repeated verified success across distinct sessions; bad advice quarantines to Amygdala."""
 
 SYSTEM_PROMPT_BLOCK_READ_ONLY = """\
@@ -296,6 +298,9 @@ class LociraMemoryProvider:
         self._prefetch_cache: dict[str, dict[str, Any]] = {}
         self._prefetch_gen: dict[str, int] = {}
         self._last_status = None
+        self._wrote_memory_this_session = False
+        self._distilled_error_hashes: set[str] = set()
+        self._session_distilled = False
 
     @property
     def name(self) -> str:
@@ -324,6 +329,9 @@ class LociraMemoryProvider:
         self._session_id = str(session_id or "")
         self._include_private = bool(kwargs.get("include_private", False))
         self._closed = False
+        self._wrote_memory_this_session = False
+        self._distilled_error_hashes = set()
+        self._session_distilled = False
 
     def shutdown(self) -> None:
         self._closed = True
@@ -639,6 +647,8 @@ class LociraMemoryProvider:
                 if args.get("permanent"):
                     cmd.append("--permanent")
                 res = self._run_cli(cmd, timeout=5.0)
+                if res is not None:
+                    self._wrote_memory_this_session = True
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
             if name == "memory_lesson_add":
@@ -659,6 +669,8 @@ class LociraMemoryProvider:
                 if args.get("anti_pattern"):
                     cmd.extend(["--anti", str(args["anti_pattern"])])
                 res = self._run_cli(cmd, timeout=5.0)
+                if res is not None:
+                    self._wrote_memory_this_session = True
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
             if name == "memory_lesson_outcome":
@@ -701,6 +713,8 @@ class LociraMemoryProvider:
                 if args.get("topic_path"):
                     cmd.extend(["--topic", str(args["topic_path"])])
                 res = self._run_cli(cmd, timeout=5.0)
+                if res is not None:
+                    self._wrote_memory_this_session = True
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
             if name == "memory_discovery_verify":
@@ -731,13 +745,192 @@ class LociraMemoryProvider:
         return None
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
+        if not self._session_distilled:
+            self._session_distilled = True
+            self._distill_session_messages(messages or [], trigger="session_end")
         self._drain_threads()
 
     def on_session_switch(self, new_session_id: str, **kwargs: Any) -> None:
         self._session_id = str(new_session_id or "")
+        self._wrote_memory_this_session = False
+        self._distilled_error_hashes = set()
+        self._session_distilled = False
 
     def on_pre_compress(self, messages: list[dict[str, Any]]) -> str:
+        self._distill_session_messages(messages or [], trigger="pre_compress")
         return ""
+
+    @staticmethod
+    def _msg_text(content: Any) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for blk in content:
+                if isinstance(blk, dict) and blk.get("type") == "text":
+                    parts.append(str(blk.get("text") or ""))
+                elif isinstance(blk, str):
+                    parts.append(blk)
+            return "\n".join(parts)
+        return str(content or "")
+
+    @staticmethod
+    def _extract_subject(messages: list[dict[str, Any]]) -> str:
+        skip_prefixes = (
+            "you are solving a deliberate-practice",
+            "before coding,",
+            "after verifying",
+            "wall-clock time limit",
+            "this is a closed-book",
+            "web search is enabled",
+            "first check any recalled",
+            "requirements:",
+            "specification:",
+        )
+        for msg in messages:
+            if msg.get("role") != "user":
+                continue
+            txt = LociraMemoryProvider._msg_text(msg.get("content"))
+            for raw_ln in txt.splitlines():
+                ln = raw_ln.strip()
+                if not ln:
+                    continue
+                low = ln.lower()
+                if any(low.startswith(p) for p in skip_prefixes):
+                    continue
+                if low.startswith("exam task for ") and "—" in ln:
+                    _, _, rhs = ln.partition("—")
+                    ln = rhs.strip()
+                elif low.startswith("task id:"):
+                    ln = ln[len("task id:"):].strip()
+                elif low.startswith("goal:"):
+                    ln = ln[len("goal:"):].strip()
+                ln = re.sub(r"[`*]+", "", ln).strip()
+                if len(ln) >= 6:
+                    return ln[:72]
+        return "active session"
+
+    def _distill_session_messages(self, messages: list[dict[str, Any]], *, trigger: str) -> None:
+        if self._closed or self._read_only or self._agent_context != "primary" or not messages:
+            return
+
+        first_user = next((self._msg_text(m.get("content")).lower() for m in messages if m.get("role") == "user"), "")
+        if any(
+            mk in first_user
+            for mk in ("[locira attention poke", "[locira curiosity", "[locira discovery", "[cronjob ")
+        ):
+            return
+
+        tool_msgs = []
+        for m in messages:
+            if m.get("role") != "tool":
+                continue
+            tname = str(m.get("name") or "").lower()
+            if tname.startswith(("memory_", "locira_")):
+                continue
+            raw_txt = self._msg_text(m.get("content")).lstrip()
+            if raw_txt.startswith('{"brief_id":'):
+                continue
+            tool_msgs.append(m)
+
+        tool_count = len(tool_msgs)
+        if tool_count < 3:
+            return
+
+        subject = self._extract_subject(messages)
+        ansi_re = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+        err_re = re.compile(
+            r"\b(error|failed|failure|traceback|exception|violation|unconnected|aborted|"
+            r"syntax|cannot|no such|exit code|returncode|missing|drc|invalid|rejected|"
+            r"shorting|clearance|fatal|timed out)\b",
+            re.IGNORECASE,
+        )
+        noise_re = re.compile(r"(?:adding duplicate image handler|^\[terminal\]\s+ran\s+|\"brief_id\")", re.IGNORECASE)
+
+        err_lines: list[str] = []
+        seen_norm: set[str] = set()
+        total_err_chars = 0
+        for m in tool_msgs:
+            raw = ansi_re.sub("", self._msg_text(m.get("content")))
+            for raw_ln in raw.splitlines():
+                ln = re.sub(r"\s+", " ", raw_ln).strip()
+                if len(ln) < 8 or noise_re.search(ln):
+                    continue
+                if not err_re.search(ln):
+                    continue
+                snip = ln[:200]
+                norm = snip.lower()
+                if norm in seen_norm:
+                    continue
+                seen_norm.add(norm)
+                if total_err_chars + len(snip) > 1000 or len(err_lines) >= 8:
+                    break
+                err_lines.append(snip)
+                total_err_chars += len(snip)
+
+        takeaway = ""
+        for m in reversed(messages):
+            if m.get("role") == "assistant":
+                t = re.sub(r"\s+", " ", self._msg_text(m.get("content"))).strip()
+                if t:
+                    takeaway = t[:300]
+                    break
+
+        last_non_sys = next((m for m in reversed(messages) if m.get("role") != "system"), {})
+        last_role = last_non_sys.get("role")
+        limit_re = re.compile(r"\b(max turns|max iterations|turn limit|run budget|budget exhausted|timed out)\b", re.IGNORECASE)
+        limit_hit = (
+            last_role == "tool"
+            or (last_role == "assistant" and bool(limit_re.search(takeaway)))
+            or (tool_count >= 12 and not self._wrote_memory_this_session)
+        )
+
+        digest_src = subject + "\n" + "\n".join(err_lines) + "\n" + takeaway[:160]
+        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
+        if digest in self._distilled_error_hashes:
+            return
+
+        try:
+            if err_lines or limit_hit:
+                self._distilled_error_hashes.add(digest)
+                if err_lines:
+                    title = f"Session warning ({subject[:36]}): {err_lines[0][:56]}"
+                else:
+                    title = f"Incomplete session ({subject[:40]}): limit hit ({tool_count} tools)"
+                body_parts = [
+                    f"Subject: {subject}",
+                    f"Trigger: {trigger} (tool_calls={tool_count}, limit_hit={limit_hit})",
+                ]
+                if err_lines:
+                    body_parts.append("Observed tool diagnostics:\n" + "\n".join(f"- {ln}" for ln in err_lines))
+                if takeaway:
+                    body_parts.append(f"Last note: {takeaway}")
+                self._run_cli(
+                    ["remember", "--kind", "warning", "--title", title[:120], "--content", "\n".join(body_parts)[:1800]],
+                    timeout=6.0,
+                )
+                if trigger == "session_end" and err_lines and not self._wrote_memory_this_session:
+                    q = (
+                        f"Why did '{err_lines[0][:140]}' occur during '{subject[:60]}', "
+                        f"and what exact tool syntax, file format, or workflow fixes it?"
+                    )
+                    self._run_cli(["curiosity", "seed", q, "--permanent"], timeout=6.0)
+            elif trigger == "session_end" and not self._wrote_memory_this_session and tool_count >= 4 and takeaway:
+                self._distilled_error_hashes.add(digest)
+                self._run_cli(
+                    [
+                        "remember",
+                        "--kind",
+                        "episode",
+                        "--title",
+                        f"Session episode: {subject[:64]}",
+                        "--content",
+                        f"Tools executed: {tool_count}.\nTakeaway: {takeaway[:400]}",
+                    ],
+                    timeout=6.0,
+                )
+        except Exception as exc:
+            logger.debug("locira session distillation failed: %s", exc)
 
     def on_delegation(self, task: str, result: str, **kwargs: Any) -> None:
         return None

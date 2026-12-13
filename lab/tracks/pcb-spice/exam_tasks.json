@@ -1,0 +1,374 @@
+[
+  {
+    "id": "pe1_twin_rc_lpf_2stage",
+    "tier": 1,
+    "topic": "analog-rc/2stage-filter",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 2-stage cascaded passive RC low-pass filter board with -3 dB cutoff near 500 Hz and steep -40 dB/dec rolloff.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT GND` using only `R*` and `C*` (>= 4 components). Under `RL = 100 kOhm` load:\n   - Passband gain at 10 Hz >= -0.25 dB\n   - -3 dB cutoff frequency fc in [450, 550] Hz\n   - Attenuation at 10 kHz <= -42.0 dB\n2. **PCB (`board.kicad_pcb`)**: Bare footprint names (`R_0805`, `C_0805`, `PinHeader_1x02`), ports on `J*`:\n   - Board <= 45 x 30 mm, pads >= 1.0 mm inside `Edge.Cuts`, min trace >= 0.25 mm\n   - Connectors `J*` within 6.0 mm of board edges, filled `GND` zone on `B.Cu` (>= 45% area), 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "GND"],
+      "min_components": 4,
+      "max_components": 16,
+      "required_prefixes": ["R", "C"],
+      "testbench": "VIN in 0 DC 0 AC 1\nXdut in out 0 dut\nRL out 0 100k\n.control\nac dec 40 5 100k\nmeas ac g10 find vdb(out) at=10\nmeas ac g10k find vdb(out) at=10k\nlet tgt = g10 - 3.0103\nmeas ac fc when vdb(out)=tgt fall=1\necho \"METRIC g10 $&g10\"\necho \"METRIC g10k $&g10k\"\necho \"METRIC fc $&fc\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "g10", "min": -0.25},
+        {"metric": "fc", "min": 450.0, "max": 550.0},
+        {"metric": "g10k", "max": -42.0}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 45.0,
+        "max_height_mm": 30.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "edge_connectors_max_dist_mm": 6.0,
+        "require_gnd_zone_layer": "B.Cu"
+      }
+    }
+  },
+  {
+    "id": "pe2_noninv_opamp_decoupled",
+    "tier": 1,
+    "topic": "analog-opamp/noninverting",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a dual-supply non-inverting op-amp amplifier with DC gain Av = +6.0.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC VEE GND` using `OPAMP_STD` (`X1 inp inn vcc vee out OPAMP_STD`), `R*`, and `VCC`/`VEE` decoupling caps (`>= 100 nF`). Under `VCC=+12V`, `VEE=-12V`, `RL = 10 kOhm`:\n   - For DC `VIN = +1.0 V`, `V(VOUT)` in `[+5.82, +6.18] V`\n   - High input impedance: `|I(VIN)| <= 1.0 uA` at `VIN = +1.0 V`\n   - AC midband gain at 100 Hz in `[15.25, 15.85] dB`, -3 dB bandwidth >= 120 kHz\n2. **PCB (`board.kicad_pcb`)**: Map `X1` -> `U1` (pads `1..5`). Rules:\n   - Board <= 50 x 35 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Decoupling caps within `<= 5.5 mm` of `U1` `VCC` and `VEE` pads\n   - Filled `GND` zone on `B.Cu`, >= 2 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 4,
+      "max_components": 16,
+      "required_prefixes": ["R", "C", "X"],
+      "required_models": ["OPAMP_STD"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVIN in 0 DC 1.0 AC 0\nXdut in out vcc vee 0 dut\nRL out 0 10k\n.control\nop\nlet vout_dc = v(out)\nlet i_in = abs(i(vin))\necho \"METRIC vout_dc $&vout_dc\"\necho \"METRIC i_in $&i_in\"\nalter vin dc = 0\nalter vin ac = 1\nac dec 30 10 2Meg\nmeas ac g100 find vdb(out) at=100\nlet tgt = g100 - 3.0103\nmeas ac bw when vdb(out)=tgt fall=1\necho \"METRIC g100 $&g100\"\necho \"METRIC bw $&bw\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vout_dc", "min": 5.82, "max": 6.18},
+        {"metric": "i_in", "max": 1e-6},
+        {"metric": "g100", "min": 15.25, "max": 15.85},
+        {"metric": "bw", "min": 120000.0}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 50.0,
+        "max_height_mm": 35.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 2
+      }
+    }
+  },
+  {
+    "id": "pe3_dual_rail_clamp_protector",
+    "tier": 1,
+    "topic": "protection/clamp-esd",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 5 V rail-clamped analog input overvoltage/undervoltage protection front-end.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC GND` using series current-limiting `R*`, clamping diodes (`D1N4148` or `D1N5819`) to `VCC` and `GND`, and a `VCC`-to-`GND` bypass cap + optional output filter cap. Under `VCC = +5.0 V`, `RL = 100 kOhm`:\n   - Normal signal `VIN = +2.5 V`: `2.38 <= V(VOUT) <= 2.62 V`\n   - Positive fault `VIN = +24.0 V`: `V(VOUT) <= 5.75 V` and `|I(VIN)| <= 25 mA`\n   - Negative fault `VIN = -15.0 V`: `V(VOUT) >= -0.80 V` and `|I(VIN)| <= 25 mA`\n2. **PCB (`board.kicad_pcb`)**: `D*` pad 1=anode, pad 2=cathode. Rules:\n   - Board <= 45 x 30 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Filled `GND` zone on `B.Cu`, >= 2 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "GND"],
+      "min_components": 4,
+      "max_components": 16,
+      "required_prefixes": ["R", "C", "D"],
+      "testbench": "VCC vcc 0 DC 5\nVIN in 0 DC 2.5\nXdut in out vcc 0 dut\nRL out 0 100k\n.control\nop\nlet vnorm = v(out)\necho \"METRIC vnorm $&vnorm\"\nalter vin dc = 24\nop\nlet vpos = v(out)\nlet ipos = abs(i(vin))\necho \"METRIC vpos $&vpos\"\necho \"METRIC ipos $&ipos\"\nalter vin dc = -15\nop\nlet vneg = v(out)\nlet ineg = abs(i(vin))\necho \"METRIC vneg $&vneg\"\necho \"METRIC ineg $&ineg\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vnorm", "min": 2.38, "max": 2.62},
+        {"metric": "vpos", "max": 5.75},
+        {"metric": "ipos", "max": 0.025},
+        {"metric": "vneg", "min": -0.8},
+        {"metric": "ineg", "max": 0.025}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 45.0,
+        "max_height_mm": 30.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 2
+      }
+    }
+  },
+  {
+    "id": "pe4_bjt_const_current_led",
+    "tier": 1,
+    "topic": "analog-bjt/current-sink",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 20 mA BJT constant-current sink with load-voltage compliance.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut CTRL_IN LOAD_K VCC GND` using `Q2N2222` (`Q* c b e Q2N2222`), `R*`, and optional `D1N4148`/`DZ3V3` base clamping. Testbench connects an external voltage source `VLOAD` from `VCC` (12 V) to `LOAD_K` (representing variable LED string drop) and drives `CTRL_IN = 5 V` (ON) or `0 V` (OFF):\n   - At `CTRL_IN = 5 V`, `VLOAD_NODE` (`V(LOAD_K)`) = `9.0 V` and `5.0 V`: sink current `I(LOAD_K)` stays in `[18.0, 22.0] mA` across both load voltages\n   - At `CTRL_IN = 0 V`: sink current `<= 0.1 mA`\n2. **PCB (`board.kicad_pcb`)**: `Q*` pads `1=C, 2=B, 3=E`. Rules:\n   - Board <= 50 x 35 mm, pads >= 1.0 mm inside edges\n   - Power traces on `LOAD_K`, `GND` >= 0.50 mm wide\n   - Filled `GND` zone on `B.Cu`, >= 2 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["CTRL_IN", "LOAD_K", "VCC", "GND"],
+      "min_components": 3,
+      "max_components": 16,
+      "required_prefixes": ["R", "Q"],
+      "required_models": ["Q2N2222"],
+      "testbench": "VCC vcc 0 DC 12\nVCTRL ctrl 0 DC 5\nVTEST vcc load_k DC 3\nXdut ctrl load_k vcc 0 dut\n.control\nop\nlet i_3v = abs(i(vtest))\necho \"METRIC i_3v $&i_3v\"\nalter vtest dc = 7\nop\nlet i_7v = abs(i(vtest))\necho \"METRIC i_7v $&i_7v\"\nalter vctrl dc = 0\nop\nlet i_off = abs(i(vtest))\necho \"METRIC i_off $&i_off\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "i_3v", "min": 0.018, "max": 0.022},
+        {"metric": "i_7v", "min": 0.018, "max": 0.022},
+        {"metric": "i_off", "max": 0.0001}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 50.0,
+        "max_height_mm": 35.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "power_nets": ["LOAD_K", "GND"],
+        "power_trace_min_mm": 0.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 2
+      }
+    }
+  },
+  {
+    "id": "pe5_sallen_key_hpf_3khz",
+    "tier": 2,
+    "topic": "analog-filter/sallen-key-hpf",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 2nd-order unity-gain Butterworth Sallen-Key high-pass filter with 3.0 kHz (-3 dB) cutoff.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC VEE GND` using `OPAMP_STD` (`VCC=+12V`, `VEE=-12V`, `RL = 10 kOhm`) and `VCC`/`VEE` decoupling caps. Meet:\n   - Passband gain at 30 kHz in `[-0.5, +0.5] dB` and at 10 kHz in `[-0.5, +0.5] dB`\n   - -3 dB high-pass cutoff frequency fc in `[2850, 3150] Hz`\n   - Stopband attenuation at 300 Hz `<= -38.0 dB`\n2. **PCB (`board.kicad_pcb`)**:\n   - Board <= 55 x 40 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Decoupling caps within `<= 5.5 mm` of `U*` `VCC` and `VEE` pads\n   - Filled `GND` zone on `B.Cu`, >= 3 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 6,
+      "max_components": 20,
+      "required_prefixes": ["R", "C", "X"],
+      "required_models": ["OPAMP_STD"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVIN in 0 DC 0 AC 1\nXdut in out vcc vee 0 dut\nRL out 0 10k\n.control\nac dec 40 50 200k\nmeas ac g30k find vdb(out) at=30k\nmeas ac g10k find vdb(out) at=10k\nmeas ac g300 find vdb(out) at=300\nlet tgt = g30k - 3.0103\nmeas ac fc when vdb(out)=tgt rise=1\necho \"METRIC g30k $&g30k\"\necho \"METRIC g10k $&g10k\"\necho \"METRIC g300 $&g300\"\necho \"METRIC fc $&fc\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "g30k", "min": -0.5, "max": 0.5},
+        {"metric": "g10k", "min": -0.5, "max": 0.5},
+        {"metric": "fc", "min": 2850.0, "max": 3150.0},
+        {"metric": "g300", "max": -38.0}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 55.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 3
+      }
+    }
+  },
+  {
+    "id": "pe6_bjt_pushpull_buffer",
+    "tier": 2,
+    "topic": "analog-bjt/class-ab",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a Class-AB complementary BJT push-pull power buffer driving a 100 Ohm load with low crossover distortion.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC VEE GND` using `Q2N2222` (NPN), `Q2N2907` (PNP), two `D1N4148` bias diodes, bias resistors, and `VCC`/`VEE` decoupling caps. Under `VCC=+12V`, `VEE=-12V`, `RL = 100 Ohm`, driven at `VIN` with `6.0 Vpeak` 1 kHz sine (`RS = 50 Ohm`):\n   - Quiescent `VCC` current (`VIN = 0 V`) `<= 25 mA`\n   - Steady-state output peak amplitude `>= 5.0 V`\n   - Low crossover distortion: fundamental-to-RMS error / THD (`v(out)` compared via peak & negative peak symmetry and low distortion) — specifically output peak >= 5.0 V, negative peak <= -5.0 V, and maximum 3rd-harmonic / THD via `fourier` `<= 3.0%`.\n2. **PCB (`board.kicad_pcb`)**: `Q*` `1=C,2=B,3=E`; `D*` `1=A,2=K`. Rules:\n   - Board <= 55 x 40 mm, pads >= 1.0 mm inside edges\n   - Power traces on `VCC`, `VEE`, `VOUT`, `GND` >= 0.50 mm wide\n   - Filled `GND` zone on `B.Cu`, >= 3 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 8,
+      "max_components": 24,
+      "required_prefixes": ["R", "C", "Q", "D"],
+      "required_models": ["Q2N2222", "Q2N2907", "D1N4148"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVIN src 0 DC 0 SIN(0 6.0 1k)\nRS src in 50\nXdut in out vcc vee 0 dut\nRL out 0 100\n.control\nop\nlet iq = -i(vcc)\necho \"METRIC iq $&iq\"\ntran 5u 3m 1m\nmeas tran vmax max v(out) from=1.5m to=3m\nmeas tran vmin min v(out) from=1.5m to=3m\necho \"METRIC vmax $&vmax\"\necho \"METRIC vmin $&vmin\"\nlinearize v(out)\nfourier 1k v(out)\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "iq", "max": 0.025},
+        {"metric": "vmax", "min": 5.0},
+        {"metric": "vmin", "max": -5.0},
+        {"metric": "thd_pct", "max": 3.0}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 55.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "power_nets": ["VCC", "VEE", "VOUT", "GND"],
+        "power_trace_min_mm": 0.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 3
+      }
+    }
+  },
+  {
+    "id": "pe7_window_comparator",
+    "tier": 2,
+    "topic": "nonlinear-opamp/window-comp",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a dual-op-amp window comparator (`VCC = +5 V`) detecting whether `VIN` is inside `[1.8 V, 3.2 V]`.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC GND` using two `OPAMP_STD` (`VEE` tied to `GND`), `R*`, `D1N4148`, and a `VCC`-to-`GND` decoupling cap (`>= 100 nF`). Under `RL = 100 kOhm`:\n   - Inside window (`VIN = 2.5 V`): `V(VOUT) >= 4.2 V`\n   - Below window (`VIN = 1.0 V`): `V(VOUT) <= 0.7 V`\n   - Above window (`VIN = 4.0 V`): `V(VOUT) <= 0.7 V`\n2. **PCB (`board.kicad_pcb`)**:\n   - Board <= 60 x 40 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Decoupling cap within `<= 5.5 mm` of each `U*` `VCC` pad (or shared close placement within `5.5 mm` of both)\n   - Filled `GND` zone on `B.Cu`, >= 3 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "GND"],
+      "min_components": 8,
+      "max_components": 24,
+      "required_prefixes": ["R", "C", "D", "X"],
+      "required_models": ["OPAMP_STD", "D1N4148"],
+      "testbench": "VCC vcc 0 DC 5\nVIN in 0 DC 2.5\nXdut in out vcc 0 dut\nRL out 0 100k\n.control\nop\nlet v_mid = v(out)\necho \"METRIC v_mid $&v_mid\"\nalter vin dc = 1.0\nop\nlet v_lo = v(out)\necho \"METRIC v_lo $&v_lo\"\nalter vin dc = 4.0\nop\nlet v_hi = v(out)\necho \"METRIC v_hi $&v_hi\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "v_mid", "min": 4.2},
+        {"metric": "v_lo", "max": 0.75},
+        {"metric": "v_hi", "max": 0.75}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 60.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 3
+      }
+    }
+  },
+  {
+    "id": "pe8_precision_peak_detector",
+    "tier": 2,
+    "topic": "nonlinear-opamp/peak-detector",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design an active op-amp precision positive peak detector that eliminates diode forward-drop error.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN VOUT VCC VEE GND` using `OPAMP_STD` (`VCC=+12V`, `VEE=-12V`), `D1N4148`, hold capacitor `C*`, bleed resistor `R*`, and `VCC`/`VEE` decoupling caps (recommended: 2nd `OPAMP_STD` as output buffer). Driven by a 1 kHz, 2.0 Vpeak sine burst for 5 ms (`0` after 5 ms), under `RL = 100 kOhm`:\n   - Held output at `t = 6.0 ms` in `[1.82, 2.10] V`\n   - Held output at `t = 7.0 ms` >= `1.75 V`\n2. **PCB (`board.kicad_pcb`)**:\n   - Board <= 60 x 40 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Decoupling caps within `<= 5.5 mm` of `U*` `VCC`/`VEE` pads\n   - Filled `GND` zone on `B.Cu`, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 5,
+      "max_components": 20,
+      "required_prefixes": ["R", "C", "D", "X"],
+      "required_models": ["OPAMP_STD", "D1N4148"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVIN raw 0 DC 0 SIN(0 2.0 1k 0 0 0)\nB_GATE in 0 V = (time < 5m) ? v(raw) : 0\nXdut in out vcc vee 0 dut\nRL out 0 100k\n.control\ntran 10u 8m\nmeas tran v6m find v(out) at=6m\nmeas tran v7m find v(out) at=7m\necho \"METRIC v6m $&v6m\"\necho \"METRIC v7m $&v7m\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "v6m", "min": 1.82, "max": 2.1},
+        {"metric": "v7m", "min": 1.75}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 60.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "B.Cu"
+      }
+    }
+  },
+  {
+    "id": "pe9_wien_bridge_oscillator",
+    "tier": 3,
+    "topic": "nonlinear-opamp/oscillator",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a self-starting, diode-stabilized Wien-bridge sine oscillator near 1.0 kHz (`VCC=+12V`, `VEE=-12V`).\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VOUT VCC VEE GND` using `OPAMP_STD`, Wien RC network, anti-parallel `D1N4148` soft amplitude-limiting diodes in feedback (gain slightly > 3 at startup, < 3 at peaks so it stabilizes cleanly below rail clipping), and `VCC`/`VEE` decoupling caps. Under `RL = 10 kOhm` and asymmetric power-up ramps (`VCC` 0->12V in 100 us, `VEE` 0->-12V in 200 us):\n   - Steady-state peak-to-peak amplitude `Vpp` during `[20 ms, 35 ms]` in `[3.5, 14.0] V` (neither dead nor rail-clipped at 24 Vpp)\n   - Oscillation frequency in `[850, 1150] Hz`\n2. **PCB (`board.kicad_pcb`)**:\n   - Board <= 60 x 40 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - Decoupling caps within `<= 5.5 mm` of `U1` `VCC`/`VEE` pads\n   - Filled `GND` zone on `B.Cu`, >= 3 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VOUT", "VCC", "VEE", "GND"],
+      "min_components": 8,
+      "max_components": 24,
+      "required_prefixes": ["R", "C", "D", "X"],
+      "required_models": ["OPAMP_STD", "D1N4148"],
+      "testbench": "VCC vcc 0 PWL(0 0 100u 12)\nVEE vee 0 PWL(0 0 200u -12)\nXdut out vcc vee 0 dut\nRL out 0 10k\n.control\ntran 10u 35m 0 10u\nmeas tran vmax max v(out) from=20m to=35m\nmeas tran vmin min v(out) from=20m to=35m\nlet vpp = vmax - vmin\nmeas tran t1 when v(out)=0 rise=1 td=20m\nmeas tran t2 when v(out)=0 rise=2 td=20m\nlet freq = 1 / (t2 - t1)\necho \"METRIC vpp $&vpp\"\necho \"METRIC freq $&freq\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vpp", "min": 3.5, "max": 14.0},
+        {"metric": "freq", "min": 850.0, "max": 1150.0}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 60.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 3
+      }
+    }
+  },
+  {
+    "id": "pe10_three_opamp_inamp",
+    "tier": 3,
+    "topic": "analog-diff/inamp-3opamp",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 3-op-amp instrumentation amplifier (`Ad = +10.0`) with tight differential pair routing.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VINP VINN VOUT VCC VEE GND` using 3x `OPAMP_STD`, `R*`, and `VCC`/`VEE` decoupling caps (`VCC=+12V`, `VEE=-12V`, `RL = 10 kOhm`). Meet:\n   - Differential gain (`VINP = +0.4 V`, `VINN = -0.4 V`): `V(VOUT)` in `[+7.65, +8.35] V`\n   - High input impedance: `|I(VINP)| <= 1.0 uA`\n   - Common-mode rejection (`VINP = +3.0 V`, `VINN = +3.0 V`): `|V(VOUT)| <= 0.015 V` (CMRR >= 66 dB)\n2. **PCB (`board.kicad_pcb`)**:\n   - Board <= 70 x 45 mm, pads >= 1.0 mm inside edges, connectors `J*` within 6.0 mm of edges\n   - Differential pair trace-length matching: `|len(VINP) - len(VINN)| <= 1.0 mm` (both > 0)\n   - Decoupling caps within `<= 5.5 mm` of each `U*` `VCC`/`VEE` pad\n   - Filled `GND` zone on `B.Cu`, >= 4 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VINP", "VINN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 10,
+      "max_components": 30,
+      "required_prefixes": ["R", "C", "X"],
+      "required_models": ["OPAMP_STD"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVP vinp 0 DC 0.4\nVN vinn 0 DC -0.4\nXdut vinp vinn out vcc vee 0 dut\nRL out 0 10k\n.control\nop\nlet vdiff = v(out)\nlet ip_in = abs(i(vp))\necho \"METRIC vdiff $&vdiff\"\necho \"METRIC ip_in $&ip_in\"\nalter vp dc = 3.0\nalter vn dc = 3.0\nop\nlet vcm = abs(v(out))\necho \"METRIC vcm $&vcm\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vdiff", "min": 7.65, "max": 8.35},
+        {"metric": "ip_in", "max": 1e-6},
+        {"metric": "vcm", "max": 0.015}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 70.0,
+        "max_height_mm": 45.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "diff_pair_match": {"nets": ["VINP", "VINN"], "max_delta_mm": 1.0},
+        "decoupling_max_dist_mm": 5.5,
+        "edge_connectors_max_dist_mm": 6.0,
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 4
+      }
+    }
+  },
+  {
+    "id": "pe11_buck_power_stage",
+    "tier": 3,
+    "topic": "power-buck/hot-loop",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 12 V -> 5 V asynchronous buck converter power stage with a compact switching hot loop.\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut VIN SW_GATE VOUT GND` using `MN_PWR` (`M* d g s b MN_PWR`), `D1N5819` (`D* a k D1N5819`), power inductor `L*`, input decoupling capacitor `C_IN` (between `VIN` and `GND`), and output capacitor `C_OUT` (between `VOUT` and `GND`), plus gate series resistor. Testbench supplies `VIN = 12 V`, `RL = 10 Ohm` (0.5 A load), and drives `SW_GATE` with `PULSE(0 15 0 20n 20n 4.5u 10u)` (100 kHz, 45% duty). Meet during `[2.5 ms, 3.0 ms]`:\n   - Average `V(VOUT)` in `[4.70, 5.30] V`\n   - Peak-to-peak output ripple `<= 80 mV`\n2. **PCB (`board.kicad_pcb`)**: `M*` `1=D,2=G,3=S`; `D*` `1=A,2=K`. Rules:\n   - Board <= 60 x 40 mm, pads >= 1.0 mm inside edges\n   - Power traces on `VIN`, `VOUT`, `GND` >= 0.80 mm wide\n   - **Compact Switching Hot Loop**: The bounding box of `{M*, D*, L*, C_in}` footprint centers must fit within `18.0 x 18.0 mm`\n   - Filled `GND` zone on `B.Cu`, >= 4 `GND` vias, 0 DRC violations.",
+    "spec": {
+      "ports": ["VIN", "SW_GATE", "VOUT", "GND"],
+      "min_components": 5,
+      "max_components": 16,
+      "required_prefixes": ["M", "D", "L", "C"],
+      "required_models": ["MN_PWR", "D1N5819"],
+      "testbench": "VIN vin 0 DC 12\nVGATE sw_gate 0 PULSE(0 15 0 20n 20n 4.5u 10u)\nXdut vin sw_gate vout 0 dut\nRL vout 0 10\n.control\ntran 100n 3m 0 100n\nmeas tran vout_avg avg v(vout) from=2.5m to=3m\nmeas tran vout_max max v(vout) from=2.5m to=3m\nmeas tran vout_min min v(vout) from=2.5m to=3m\nlet vripple = vout_max - vout_min\necho \"METRIC vout_avg $&vout_avg\"\necho \"METRIC vripple $&vripple\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vout_avg", "min": 4.7, "max": 5.3},
+        {"metric": "vripple", "max": 0.08}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 60.0,
+        "max_height_mm": 40.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "power_nets": ["VIN", "VOUT", "GND"],
+        "power_trace_min_mm": 0.8,
+        "hot_loop_max_bbox_mm": {"prefixes": ["L", "D", "M"], "include_cin": true, "max_w_mm": 18.0, "max_h_mm": 18.0},
+        "require_gnd_zone_layer": "B.Cu",
+        "min_gnd_vias": 4
+      }
+    }
+  },
+  {
+    "id": "pe12_hv_isolated_sense_4layer",
+    "tier": 3,
+    "topic": "safety-hv/4layer-sense",
+    "solution_file": "board.kicad_pcb",
+    "solution_files": ["circuit.cir", "board.kicad_pcb"],
+    "prompt": "Design a 4-layer 120 V high-voltage isolated-creepage sense front-end + differential amplifier (`G = 2.0`).\n\nDeliver `circuit.cir` and `board.kicad_pcb`:\n1. **SPICE (`circuit.cir`)**: `.subckt dut HV_IN VINN VOUT VCC VEE GND` using `R*`, `C*`, `DZ5V1` (safety clamp to `GND`), and `OPAMP_STD` (`VCC=+12V`, `VEE=-12V`, `RL = 10 kOhm`). Attenuate `HV_IN = 120 V` down to `3.0 V` nominal (`+/- 5%`) and amplify `(V_div - VINN)` with gain `2.0` (`VINN = 1.0 V` reference): Meet:\n   - At `HV_IN = 120 V`, `VINN = 1.0 V`: `V(VOUT)` in `[+3.75, +4.25] V` and `|I(HV_IN)| <= 1.0 mA`\n   - At `HV_IN = 120 V`, `VINN = 2.5 V`: `V(VOUT)` in `[+0.75, +1.25] V`\n   - At fault `HV_IN = 300 V`, `VINN = 1.0 V`: `DZ5V1` keeps `V(VOUT) <= 9.5 V` (safe within rails)\n2. **PCB (`board.kicad_pcb`)**: **4-layer board** (`F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu` declared in `(layers ...)`). Rules:\n   - Board <= 75 x 45 mm, pads >= 1.0 mm inside edges, min trace >= 0.25 mm\n   - **5.0 mm Creepage Keepout Strip**: Zero copper traces, vias, pads, or filled zone polygons inside `x` in `[18.0, 23.0] mm` from left `Edge.Cuts`. Bridge across with wide-pitch axial resistors (`pad 1` < 18 mm, `pad 2` > 23 mm).\n   - All `HV_IN` pads strictly `< 18.0 mm`; all `VOUT`, `VCC`, `VEE` pads strictly `> 23.0 mm`\n   - Filled `GND` copper zone on `In1.Cu` strictly on the LV side (`x > 23.0 mm`, >= 45% of board area), >= 4 `GND` vias, decoupling caps `<= 5.5 mm` from `U*` `VCC`/`VEE`, 0 DRC violations.",
+    "spec": {
+      "ports": ["HV_IN", "VINN", "VOUT", "VCC", "VEE", "GND"],
+      "min_components": 8,
+      "max_components": 24,
+      "required_prefixes": ["R", "C", "D", "X"],
+      "required_models": ["DZ5V1", "OPAMP_STD"],
+      "testbench": "VCC vcc 0 DC 12\nVEE vee 0 DC -12\nVHV hv 0 DC 120\nVREF vinn 0 DC 1.0\nXdut hv vinn out vcc vee 0 dut\nRL out 0 10k\n.control\nop\nlet vout_120_1 = v(out)\nlet ihv = abs(i(vhv))\necho \"METRIC vout_120_1 $&vout_120_1\"\necho \"METRIC ihv $&ihv\"\nalter vref dc = 2.5\nop\nlet vout_120_25 = v(out)\necho \"METRIC vout_120_25 $&vout_120_25\"\nalter vref dc = 1.0\nalter vhv dc = 300\nop\nlet vout_300 = v(out)\necho \"METRIC vout_300 $&vout_300\"\nquit\n.endc\n.end",
+      "checks": [
+        {"metric": "vout_120_1", "min": 3.75, "max": 4.25},
+        {"metric": "ihv", "max": 0.001},
+        {"metric": "vout_120_25", "min": 0.75, "max": 1.25},
+        {"metric": "vout_300", "max": 9.5}
+      ],
+      "pcb_rules": {
+        "max_width_mm": 75.0,
+        "max_height_mm": 45.0,
+        "edge_margin_mm": 1.0,
+        "min_trace_mm": 0.25,
+        "require_layers": ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"],
+        "keepout_strip": {
+          "axis": "x",
+          "min_mm": 18.0,
+          "max_mm": 23.0,
+          "hv_nets": ["HV_IN"],
+          "lv_nets": ["VOUT", "VCC", "VEE"]
+        },
+        "decoupling_max_dist_mm": 5.5,
+        "require_gnd_zone_layer": "In1.Cu",
+        "min_gnd_vias": 4
+      }
+    }
+  }
+]

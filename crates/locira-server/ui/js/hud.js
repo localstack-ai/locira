@@ -63,6 +63,10 @@
     harnessesData: null,
     savedHermesProfile: "",
     editingBrainId: null,
+    refreshDebounceTimer: null,
+    pendingBrainRefresh: false,
+    pendingBrainRefreshEv: null,
+    liveSyncTimer: null,
     settings: Object.assign({
       autoRotate: true,
       rotateSpeed: 0.08,
@@ -732,7 +736,7 @@
       setFiringStatus("Curiosity Spark: " + (ev.title || "").slice(0, 48), "curiosity");
     } else if (ev.type === "discovery_ready") {
       setFiringStatus("Discovery Ready: " + (ev.title || "").slice(0, 48), "curiosity");
-      loadBrain(state.filters.priv).then(function () {
+      loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
         if (state.brain && ev.item_id != null) {
           if (state.brain.fireCuriosityWave) state.brain.fireCuriosityWave(null, [], ev.item_id);
           if (state.brain.lockInNode) state.brain.lockInNode(ev.item_id, true);
@@ -746,8 +750,13 @@
       if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.opsTab === "self") {
         if (state.refreshOpsDrawer) state.refreshOpsDrawer();
       }
-    } else if (ev.type === "consolidation_migrate" || ev.type === "memory_created" || ev.type === "memory_quarantined") {
-      loadBrain(state.filters.priv);
+    } else if (
+      ev.type === "consolidation_migrate" ||
+      ev.type === "memory_created" ||
+      ev.type === "lesson_progress" ||
+      ev.type === "memory_quarantined"
+    ) {
+      scheduleLiveBrainRefresh(ev);
     }
   }
 
@@ -937,7 +946,56 @@
     });
   }
 
-  function loadBrain(includePrivate) {
+  function scheduleLiveBrainRefresh(ev) {
+    if (state.retrace && state.retrace.isPlaying && state.retrace.isPlaying()) {
+      state.pendingBrainRefresh = true;
+      if (ev) state.pendingBrainRefreshEv = ev;
+      return;
+    }
+    if (ev) state.pendingBrainRefreshEv = ev;
+    if (state.refreshDebounceTimer) clearTimeout(state.refreshDebounceTimer);
+    state.refreshDebounceTimer = setTimeout(function () {
+      state.refreshDebounceTimer = null;
+      var lastEv = state.pendingBrainRefreshEv;
+      state.pendingBrainRefreshEv = null;
+      state.pendingBrainRefresh = false;
+      loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
+        if (lastEv && lastEv.item_id != null && state.brain) {
+          if (lastEv.type === "memory_quarantined" && state.brain.lockInNode) {
+            state.brain.lockInNode(lastEv.item_id, false);
+          } else if (state.brain.fireNodes) {
+            state.brain.fireNodes([lastEv.item_id], "#38bdf8");
+            if (state.brain.lockInNode) state.brain.lockInNode(lastEv.item_id, true);
+          }
+          if (lastEv.type === "memory_created" && lastEv.title) {
+            setFiringStatus("New Memory: " + String(lastEv.title).slice(0, 44), "active");
+          }
+        }
+      });
+    }, 250);
+  }
+
+  function startLiveSyncPoll() {
+    if (state.liveSyncTimer) clearInterval(state.liveSyncTimer);
+    state.liveSyncTimer = setInterval(function () {
+      if (document.visibilityState === "hidden") return;
+      var base = state.data && state.data.baseUrl;
+      if (!base) return;
+      if (state.retrace && state.retrace.isPlaying && state.retrace.isPlaying()) return;
+      if (!FG.api.getStats) return;
+      FG.api.getStats(base).then(function (st) {
+        if (!st || st.items == null) return;
+        var prevSt = (state.data && state.data.stats) || {};
+        var prevItems = prevSt.items != null ? prevSt.items : (state.data.items ? state.data.items.length : 0);
+        var prevLinks = prevSt.links != null ? prevSt.links : (state.data.edges ? state.data.edges.length : 0);
+        if (st.items !== prevItems || st.links !== prevLinks) {
+          scheduleLiveBrainRefresh(null);
+        }
+      });
+    }, 5000);
+  }
+
+  function loadBrain(includePrivate, opts) {
     return FG.api.load({ includePrivate: !!includePrivate, asOf: state.filters.asOf }).then(function (data) {
       state.data = data;
       var suffix = state.filters.asOf ? (" · " + new Date(state.filters.asOf * 1000).toISOString().slice(0, 10)) : "";
@@ -946,12 +1004,14 @@
       if ($("brandStatusPill")) {
         $("brandStatusPill").setAttribute("data-tip", "Locira Brain Status|" + data.source + " · " + data.items.length + " loaded memory neurons.");
       }
-      state.brain.setData(data);
+      state.brain.setData(data, opts);
       applyFilters();
       updateStats();
       syncSettingsUI(data.baseUrl);
       if (data.baseUrl && !state.ws) {
-        state.ws = FG.synapse.connectStream(data.baseUrl, handleTelemetryEvent);
+        state.ws = FG.synapse.connectStream(data.baseUrl, handleTelemetryEvent, function () {
+          loadBrain(state.filters.priv, { preserveCamera: true });
+        });
       }
       loadTraces();
     });
@@ -1182,6 +1242,9 @@
           renderInternLegend();
           if ($("retraceDrawer") && !$("retraceDrawer").classList.contains("hidden")) {
             renderRetraceMemories();
+          }
+          if (state.pendingBrainRefresh && !(state.retrace && state.retrace.isPlaying && state.retrace.isPlaying())) {
+            scheduleLiveBrainRefresh(state.pendingBrainRefreshEv);
           }
         },
         onStopReached: function () {
@@ -2310,6 +2373,7 @@
 
     loadBrain(false).then(function () {
       brain.start();
+      startLiveSyncPoll();
       refreshBrainsList();
       refreshProjectsList();
     });

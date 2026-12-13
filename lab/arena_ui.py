@@ -566,10 +566,32 @@ def main() -> int:
             run_num = int(st.get("run_number") or idx)
             ctl_mem = st.get("control_memory", "none")
             is_skip = ctl_mem == "skip"
+
+            loc_passed = int(loc.get("passed", 0) or 0)
+            loc_total = int(loc.get("total", 0) or 0)
+            ctl_passed = 0 if is_skip else int(ctl.get("passed", 0) or 0)
+            ctl_total = 0 if is_skip else int(ctl.get("total", 0) or 0)
+
+            loc_time = round(float(loc.get("total_elapsed_s", 0.0) or 0.0), 2)
+            ctl_time = 0.0 if is_skip else round(float(ctl.get("total_elapsed_s", 0.0) or 0.0), 2)
+
+            loc_tok = int(loc.get("total_tokens", 0) or 0)
+            ctl_tok = 0 if is_skip else int(ctl.get("total_tokens", 0) or 0)
+
+            loc_tasks = loc.get("tasks") or []
+            ctl_tasks = [] if is_skip else (ctl.get("tasks") or [])
+            loc_timeouts = sum(1 for t in loc_tasks if isinstance(t, dict) and t.get("timed_out"))
+            ctl_timeouts = 0 if is_skip else sum(1 for t in ctl_tasks if isinstance(t, dict) and t.get("timed_out"))
+
+            study_totals = st.get("study_totals") or {}
+            study_loc = study_totals.get("locira") or {}
+            study_ctl = study_totals.get("control") or {}
+
             summaries.append(
                 {
                     "run_id": rd.name,
                     "run_number": run_num,
+                    "agent": st.get("agent", "hermes"),
                     "track": st.get("track", "-"),
                     "model": st.get("model", "-"),
                     "brain_profile": st.get("brain_profile", "fresh"),
@@ -584,16 +606,79 @@ def main() -> int:
                     "winner": "locira" if is_skip else winner,
                     "h2h_record": "Locira only" if is_skip else f"{rec.get('locira_wins', 0)}-{rec.get('control_wins', 0)}-{rec.get('ties', 0)}",
                     "locira_tps": loc.get("avg_output_tps", 0.0),
-                    "control_tps": ctl.get("avg_output_tps", 0.0),
+                    "control_tps": 0.0 if is_skip else ctl.get("avg_output_tps", 0.0),
                     "locira_avg_turns": loc.get("avg_turns", 0.0),
-                    "control_avg_turns": ctl.get("avg_turns", 0.0),
+                    "control_avg_turns": 0.0 if is_skip else ctl.get("avg_turns", 0.0),
                     "locira_avg_time": loc.get("avg_elapsed_s", 0.0),
-                    "control_avg_time": ctl.get("avg_elapsed_s", 0.0),
+                    "control_avg_time": 0.0 if is_skip else ctl.get("avg_elapsed_s", 0.0),
+                    "locira_passed": loc_passed,
+                    "locira_total": loc_total,
+                    "control_passed": ctl_passed,
+                    "control_total": ctl_total,
+                    "locira_total_time": loc_time,
+                    "control_total_time": ctl_time,
+                    "locira_total_tokens": loc_tok,
+                    "control_total_tokens": ctl_tok,
+                    "locira_input_tokens": int(loc.get("input_tokens", 0) or 0),
+                    "control_input_tokens": 0 if is_skip else int(ctl.get("input_tokens", 0) or 0),
+                    "locira_output_tokens": int(loc.get("output_tokens", 0) or 0),
+                    "control_output_tokens": 0 if is_skip else int(ctl.get("output_tokens", 0) or 0),
+                    "locira_reasoning_tokens": int(loc.get("reasoning_tokens", 0) or 0),
+                    "control_reasoning_tokens": 0 if is_skip else int(ctl.get("reasoning_tokens", 0) or 0),
+                    "locira_cache_read_tokens": int(loc.get("cache_read_tokens", 0) or 0),
+                    "control_cache_read_tokens": 0 if is_skip else int(ctl.get("cache_read_tokens", 0) or 0),
+                    "locira_avg_tokens": float(loc.get("avg_tokens_per_task", 0.0) or 0.0),
+                    "control_avg_tokens": 0.0 if is_skip else float(ctl.get("avg_tokens_per_task", 0.0) or 0.0),
+                    "locira_total_turns": int(loc.get("total_turns", 0) or 0),
+                    "control_total_turns": 0 if is_skip else int(ctl.get("total_turns", 0) or 0),
+                    "locira_total_tool_calls": int(loc.get("total_tool_calls", 0) or 0),
+                    "control_total_tool_calls": 0 if is_skip else int(ctl.get("total_tool_calls", 0) or 0),
+                    "locira_timeouts": loc_timeouts,
+                    "control_timeouts": ctl_timeouts,
+                    "locira_tokens_per_solved": round(loc_tok / loc_passed, 1) if loc_passed > 0 else 0.0,
+                    "control_tokens_per_solved": round(ctl_tok / ctl_passed, 1) if ctl_passed > 0 else 0.0,
+                    "locira_time_per_solved": round(loc_time / loc_passed, 2) if loc_passed > 0 else 0.0,
+                    "control_time_per_solved": round(ctl_time / ctl_passed, 2) if ctl_passed > 0 else 0.0,
+                    "study_locira_tokens": int(study_loc.get("total_tokens", 0) or 0),
+                    "study_control_tokens": 0 if is_skip else int(study_ctl.get("total_tokens", 0) or 0),
                     "brain_items": (st.get("locira_telemetry") or {}).get("items", 0),
                 }
             )
         summaries.sort(key=lambda x: (x["run_number"], x["run_id"]))
         return summaries, active_rid
+
+    def find_stock_baseline_arm(track: str) -> dict[str, Any] | None:
+        candidates: list[tuple[int, str, dict[str, Any]]] = []
+        raw_dirs = [rd for rd in RUNS_DIR.iterdir() if rd.is_dir() and not rd.name.startswith(".")]
+        for idx, rd in enumerate(raw_dirs, start=1):
+            st, metrics, _ = read_run_data(rd, is_live=False)
+            if not st or not metrics:
+                continue
+            if st.get("control_memory") == "skip":
+                continue
+            if track and st.get("track") != track:
+                continue
+            latest = metrics[-1]
+            ctl_arm = ((latest or {}).get("arms") or {}).get("control") or {}
+            if not (ctl_arm.get("tasks") or []):
+                continue
+            run_num = int(st.get("run_number") or idx)
+            candidates.append(
+                (
+                    run_num,
+                    rd.name,
+                    {
+                        "run_number": run_num,
+                        "run_id": rd.name,
+                        "label": st.get("control_label", "Hermes Stock Brain"),
+                        "arm": ctl_arm,
+                    },
+                )
+            )
+        if not candidates:
+            return None
+        candidates.sort(key=lambda x: (x[0], x[1]))
+        return candidates[-1][2]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -655,7 +740,8 @@ def main() -> int:
                     return self._send_json(404, {"error": f"Run '{rid}' not found"})
                 live, _pid, active_rid = check_active_pid()
                 st, metrics, log_tail = read_run_data(rdir, is_live=bool(live and active_rid == rid))
-                return self._send_json(200, {"state": st, "metrics": metrics, "log_tail": log_tail})
+                stock_ref = find_stock_baseline_arm(st.get("track", "")) if st.get("control_memory") == "skip" else None
+                return self._send_json(200, {"state": st, "metrics": metrics, "log_tail": log_tail, "stock_baseline_ref": stock_ref})
 
             runs, active_rid = summarize_runs()
             pick_id = active_rid or (runs[-1]["run_id"] if runs else "")
@@ -664,6 +750,7 @@ def main() -> int:
                 st, metrics, log_tail = read_run_data(RUNS_DIR / pick_id, is_live=is_live_pick)
             else:
                 st, metrics, log_tail = {"status": "idle", "phase": "ready"}, [], ""
+            stock_ref = find_stock_baseline_arm(st.get("track", "")) if st.get("control_memory") == "skip" else None
 
             html_bytes = render_dashboard_html(
                 st,
@@ -673,6 +760,7 @@ def main() -> int:
                 brains=list_brains(),
                 runs=runs,
                 log_tail=log_tail,
+                stock_baseline_ref=stock_ref,
             ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -696,6 +784,10 @@ def main() -> int:
                 track = str(req.get("track") or "zig-latest").strip()
                 if not (TRACKS_DIR / track).is_dir():
                     return self._send_json(400, {"ok": False, "error": f"Unknown track: {track}"})
+
+                agent = str(req.get("agent") or "hermes").strip().lower()
+                if agent not in ("hermes", "pi"):
+                    agent = "hermes"
 
                 run_id = f"{track}_{time.strftime('%Y%m%d_%H%M%S')}"
                 run_dir = RUNS_DIR / run_id
@@ -722,6 +814,8 @@ def main() -> int:
                     run_id,
                     "--track",
                     track,
+                    "--agent",
+                    agent,
                     "--model",
                     model,
                     "--reasoning",
@@ -746,6 +840,8 @@ def main() -> int:
                     str(int(req.get("exam_time_limit", 600))),
                     "--study-time-limit",
                     str(int(req.get("study_time_limit", 600))),
+                    "--max-turns",
+                    str(max(5, int(req.get("max_turns", 60)))),
                     "--max-cycles",
                     str(int(req.get("max_cycles", 4))),
                     "--exam-subset",
@@ -759,6 +855,8 @@ def main() -> int:
                 ]
                 if req.get("serialize_llm"):
                     cmd.append("--serialize-llm")
+                if req.get("no_seeds"):
+                    cmd.append("--no-seeds")
 
                 stop_host_brain_ui()
                 proc = subprocess.Popen(
@@ -850,6 +948,9 @@ def main() -> int:
                 except Exception:
                     req = {}
                 track = str(req.get("track") or "zig-latest").strip()
+                agent = str(req.get("agent") or "hermes").strip().lower()
+                if agent not in ("hermes", "pi"):
+                    agent = "hermes"
                 brain_profile = re.sub(r"[^a-zA-Z0-9._-]", "_", str(req.get("brain_profile") or "main").strip()) or "main"
                 if brain_profile == "fresh":
                     return self._send_json(400, {"ok": False, "error": "Select a persistent brain profile (not 'fresh') to sleep & consolidate."})
@@ -898,9 +999,9 @@ def main() -> int:
                     dcmd.extend(["-v", f"{models_dir.resolve()}:/opt/locira-models:ro"])
                 dcmd.extend([
                     image_tag, "sh", "-c",
-                    f"python3 -u /opt/lab/worker.py init --arm locira --memory-backend locira --endpoint '{loc_ep}' --model '{model}' >/dev/null && "
+                    f"python3 -u /opt/lab/worker.py init --agent '{agent}' --arm locira --memory-backend locira --endpoint '{loc_ep}' --model '{model}' >/dev/null && "
                     "(locira ui --host 0.0.0.0 --port 8777 --project /lab/brain/workspace </dev/null >/dev/null 2>&1 &) && "
-                    "python3 -u /opt/lab/worker.py sleep-and-backup --arm locira"
+                    f"python3 -u /opt/lab/worker.py sleep-and-backup --agent '{agent}' --arm locira"
                 ])
 
                 def _sleep_worker() -> None:

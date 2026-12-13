@@ -601,6 +601,16 @@ fn find_auto_project_root(cwd: &Path, user_home: &Path) -> Option<PathBuf> {
     }
 }
 
+fn read_runtime_telemetry_url(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    val.get("telemetry_url")
+        .and_then(|u| u.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fallback: &str) -> String {
     if let Some(env_url) = env_override {
         let t = env_url.trim();
@@ -608,14 +618,14 @@ fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fa
             return t.to_string();
         }
     }
-    let rt_path = locira_home.join("ui-runtime.json");
-    if let Ok(raw) = std::fs::read_to_string(&rt_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(url) = val.get("telemetry_url").and_then(|u| u.as_str()) {
-                let t = url.trim();
-                if !t.is_empty() {
-                    return t.to_string();
-                }
+    if let Some(url) = read_runtime_telemetry_url(&locira_home.join("ui-runtime.json")) {
+        return url;
+    }
+    if let Some(home_dir) = std::env::var_os("HOME").map(PathBuf::from) {
+        let primary_rt = home_dir.join(".locira").join("ui-runtime.json");
+        if primary_rt.parent() != Some(locira_home) {
+            if let Some(url) = read_runtime_telemetry_url(&primary_rt) {
+                return url;
             }
         }
     }
@@ -1151,7 +1161,7 @@ async fn main() -> Result<()> {
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let infer = Arc::new(CpuInferenceProvider::new(&home));
-            let (tx, _rx) = broadcast::channel(128);
+            let (tx, _rx) = broadcast::channel(1024);
             let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
             let researcher = Arc::new(
                 LeadResearcher::new(store.clone(), infer, store.config.read().clone())
@@ -1201,7 +1211,7 @@ async fn main() -> Result<()> {
             let infer = Arc::new(CpuInferenceProvider::new(&home));
             let cfg = store.config.read().clone();
             if transport == "http" {
-                let (tx, _rx) = broadcast::channel(128);
+                let (tx, _rx) = broadcast::channel(1024);
                 let tel: Arc<dyn TelemetrySink> =
                     Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
                 let researcher = Arc::new(

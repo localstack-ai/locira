@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 HERMES_HOME = Path("/home/labuser/.hermes")
+PI_HOME = Path("/home/labuser/.pi/agent")
 STATE_DIR = Path("/lab/state")
 BRAIN_DIR = Path("/lab/brain")
 LOCIRA_HOME = (BRAIN_DIR / "locira_home") if (BRAIN_DIR / "locira_home").is_dir() else (STATE_DIR / "locira_home")
@@ -26,6 +27,7 @@ MODELS_DIR = Path("/opt/locira-models")
 TRACK_DIR = Path("/opt/track")
 LOCIRA_BIN = "/usr/local/bin/locira"
 HERMES_BIN = "/usr/local/bin/hermes"
+PI_BIN = shutil.which("pi") or "/usr/local/bin/pi"
 LOG_FILE = STATE_DIR / "worker.log"
 
 
@@ -44,10 +46,12 @@ def base_env(arm: str) -> dict[str, str]:
     env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
     if arm == "locira":
         env["LOCIRA_HOME"] = str(LOCIRA_HOME)
+        env["LOCIRA_PROJECT_ROOT"] = str(WORKSPACE_DIR)
         if (MODELS_DIR / "manifest.json").exists():
             env["LOCIRA_MODELS_DIR"] = str(MODELS_DIR)
     else:
         env.pop("LOCIRA_HOME", None)
+        env.pop("LOCIRA_PROJECT_ROOT", None)
         env.pop("LOCIRA_MODELS_DIR", None)
     return env
 
@@ -251,13 +255,218 @@ def run_hermes(
             qfile.unlink()
 
 
+def load_agent_meta() -> dict[str, Any]:
+    meta_path = STATE_DIR / "agent_meta.json"
+    if meta_path.is_file():
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {"agent": "hermes", "model": "Inkling-2-Mini-IQ4R", "reasoning": "low", "max_turns": 60}
+
+
+def _map_pi_thinking(reasoning: str | None) -> str:
+    norm = (reasoning or "low").strip().lower()
+    if norm == "none":
+        return "off"
+    if norm == "max":
+        return "xhigh"
+    if norm in ("off", "minimal", "low", "medium", "high", "xhigh"):
+        return norm
+    return "low"
+
+
+def parse_pi_jsonl_usage(stdout: str, fallback_elapsed_s: float = 0.0) -> tuple[dict[str, Any], str]:
+    """Parse Pi --mode json JSONL events into standard lab telemetry and last assistant text."""
+    in_tok = 0
+    out_tok = 0
+    cr_tok = 0
+    cw_tok = 0
+    rs_tok = 0
+    turns = 0
+    tool_calls = 0
+    messages = 0
+    dur_ms = 0.0
+    fallback_agent_msgs: list[dict[str, Any]] = []
+    last_text = ""
+
+    for raw_ln in (stdout or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln.startswith("{"):
+            continue
+        try:
+            ev = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        etype = ev.get("type")
+        if etype == "tool_execution_start":
+            tool_calls += 1
+        elif etype == "message_end":
+            messages += 1
+            msg = ev.get("message") or {}
+            if msg.get("role") == "assistant":
+                turns += 1
+                u = msg.get("usage") or {}
+                in_tok += int(u.get("input", 0) or 0)
+                out_tok += int(u.get("output", 0) or 0)
+                cr_tok += int(u.get("cacheRead", 0) or 0)
+                cw_tok += int(u.get("cacheWrite", 0) or 0)
+                rs_tok += int(u.get("reasoning", 0) or 0)
+                dur_ms += float(msg.get("durationMs", 0) or 0.0)
+                for blk in msg.get("content") or []:
+                    if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
+                        last_text = str(blk["text"])
+        elif etype == "agent_end":
+            msgs = ev.get("messages")
+            if isinstance(msgs, list):
+                fallback_agent_msgs = msgs
+
+    if turns == 0 and fallback_agent_msgs:
+        messages = len(fallback_agent_msgs)
+        for msg in fallback_agent_msgs:
+            if not isinstance(msg, dict):
+                continue
+            role = msg.get("role")
+            if role == "toolResult":
+                tool_calls += 1
+            elif role == "assistant":
+                turns += 1
+                u = msg.get("usage") or {}
+                in_tok += int(u.get("input", 0) or 0)
+                out_tok += int(u.get("output", 0) or 0)
+                cr_tok += int(u.get("cacheRead", 0) or 0)
+                cw_tok += int(u.get("cacheWrite", 0) or 0)
+                rs_tok += int(u.get("reasoning", 0) or 0)
+                dur_ms += float(msg.get("durationMs", 0) or 0.0)
+
+    dur_s = (dur_ms / 1000.0) if dur_ms > 10.0 else max(0.01, float(fallback_elapsed_s))
+    usage = {
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "cache_read_tokens": cr_tok,
+        "cache_write_tokens": cw_tok,
+        "reasoning_tokens": rs_tok,
+        "total_tokens": in_tok + out_tok,
+        "turns": turns,
+        "tool_calls": tool_calls,
+        "messages": messages,
+        "llm_duration_s": round(dur_s, 2),
+        "output_tps": round(out_tok / max(0.01, dur_s), 1),
+    }
+    return usage, last_text
+
+
+def run_pi(
+    *,
+    arm: str,
+    prompt: str,
+    workdir: Path,
+    max_turns: int = 60,
+    timeout: int = 300,
+    run_budget: int | None = None,
+    reasoning: str | None = None,
+) -> dict[str, Any]:
+    workdir.mkdir(parents=True, exist_ok=True)
+    meta = load_agent_meta()
+    model = str(meta.get("model") or "Inkling-2-Mini-IQ4R")
+    eff_reasoning = reasoning if reasoning is not None else str(meta.get("reasoning") or "low")
+    thinking = _map_pi_thinking(eff_reasoning)
+    eff_timeout = int(run_budget) if (run_budget and run_budget > 0) else int(timeout)
+
+    cmd = [
+        PI_BIN,
+        "--model",
+        f"local/{model}",
+        "--thinking",
+        thinking,
+        "--mode",
+        "json",
+        "--no-session",
+        "--no-mcp",
+    ]
+    if arm != "locira":
+        cmd.append("--no-extensions")
+    cmd.extend(["-p", prompt])
+
+    env = base_env(arm)
+    env["PI_MAX_TURNS"] = str(max_turns)
+
+    t0 = time.perf_counter()
+    timed_out = False
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(workdir),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=eff_timeout)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.terminate()
+        try:
+            stdout, stderr = proc.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+        rc = -1
+
+    elapsed_s = round(time.perf_counter() - t0, 2)
+    usage, last_text = parse_pi_jsonl_usage(stdout or "", elapsed_s)
+    return {
+        "returncode": rc,
+        "timed_out": timed_out,
+        "elapsed_s": elapsed_s,
+        "usage": usage,
+        "stdout_tail": (last_text or stdout or "")[-800:],
+        "stderr_tail": (f"Timed out after {eff_timeout}s\n" if timed_out else "") + (stderr or "")[-500:],
+    }
+
+
+def run_agent(
+    *,
+    agent: str,
+    arm: str,
+    prompt: str,
+    workdir: Path,
+    max_turns: int = 60,
+    timeout: int = 300,
+    run_budget: int | None = None,
+    reasoning: str | None = None,
+) -> dict[str, Any]:
+    if agent == "pi":
+        return run_pi(
+            arm=arm,
+            prompt=prompt,
+            workdir=workdir,
+            max_turns=max_turns,
+            timeout=timeout,
+            run_budget=run_budget,
+            reasoning=reasoning,
+        )
+    return run_hermes(
+        arm=arm,
+        prompt=prompt,
+        workdir=workdir,
+        max_turns=max_turns,
+        timeout=timeout,
+        run_budget=run_budget,
+        reasoning=reasoning,
+    )
+
+
 def verify_task(task: dict[str, Any], workdir: Path) -> dict[str, Any]:
     p = subprocess.run(
         [sys.executable, str(TRACK_DIR / "verify.py"), "--workdir", str(workdir)],
         input=json.dumps(task),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=90,
     )
     if p.returncode != 0 and not p.stdout.strip():
         return {
@@ -331,10 +540,13 @@ def collect_locira_telemetry() -> dict[str, Any]:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
+    agent = getattr(args, "agent", "hermes") or "hermes"
     memory_backend = args.memory_backend or ("locira" if args.arm == "locira" else "hermes-stock")
     setup_cmd = [
         sys.executable,
         "/opt/lab/setup_hermes.py",
+        "--agent",
+        agent,
         "--arm",
         args.arm,
         "--memory-backend",
@@ -345,6 +557,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         args.model,
         "--reasoning",
         args.reasoning,
+        "--max-turns",
+        str(args.max_turns),
         "--track-dir",
         str(TRACK_DIR),
     ]
@@ -354,47 +568,95 @@ def cmd_init(args: argparse.Namespace) -> int:
     track_meta = json.loads((TRACK_DIR / "track.json").read_text(encoding="utf-8"))
     ver_cmd = track_meta.get("compiler_version_cmd", ["true"])
     vp = subprocess.run(ver_cmd, capture_output=True, text=True)
-    hp = subprocess.run([HERMES_BIN, "--version"], env=base_env(args.arm), capture_output=True, text=True)
-
     setup_res["compiler_version"] = (vp.stdout or vp.stderr).strip().splitlines()[0] if (vp.stdout or vp.stderr).strip() else ""
-    setup_res["hermes_version"] = (hp.stdout or hp.stderr).strip().splitlines()[0] if (hp.stdout or hp.stderr).strip() else ""
+    if agent == "pi":
+        pp = subprocess.run([PI_BIN, "--version"], env=base_env(args.arm), capture_output=True, text=True)
+        setup_res["pi_version"] = (pp.stdout or pp.stderr).strip().splitlines()[0] if (pp.stdout or pp.stderr).strip() else ""
+    else:
+        hp = subprocess.run([HERMES_BIN, "--version"], env=base_env(args.arm), capture_output=True, text=True)
+        setup_res["hermes_version"] = (hp.stdout or hp.stderr).strip().splitlines()[0] if (hp.stdout or hp.stderr).strip() else ""
     if memory_backend == "locira":
         setup_res["telemetry"] = collect_locira_telemetry()
 
-    log(f"init arm={args.arm} backend={memory_backend} ok=True compiler={setup_res['compiler_version']}")
+    log(f"init agent={agent} arm={args.arm} backend={memory_backend} ok=True compiler={setup_res['compiler_version']}")
     print(json.dumps(setup_res))
     return 0
 
 
-def build_practice_prompt(task: dict[str, Any], track_meta: dict[str, Any], arm: str, memory_backend: str) -> str:
+def _format_file_list(files: list[str]) -> str:
+    quoted = [f"`{f}`" for f in files]
+    if len(quoted) <= 1:
+        return quoted[0] if quoted else ""
+    if len(quoted) == 2:
+        return f"{quoted[0]} and {quoted[1]}"
+    return ", ".join(quoted[:-1]) + f", and {quoted[-1]}"
+
+
+def build_practice_prompt(
+    task: dict[str, Any],
+    track_meta: dict[str, Any],
+    arm: str,
+    memory_backend: str,
+    *,
+    agent: str = "hermes",
+) -> str:
     sol_file = task.get("solution_file", track_meta.get("solution_file", "solution.zig"))
+    sol_files = task.get("solution_files") or track_meta.get("solution_files") or [sol_file]
     test_hint = track_meta.get("practice_test_hint", "zig test")
     mem_guide = ""
     if memory_backend == "locira":
-        mem_guide = (
-            "Before coding, check your recalled Locira context and optionally call `memory_recall` / `locira_recall` for relevant "
-            "patterns, syntax rules, and Amygdala warnings on this topic.\n"
-            "After verifying your solution with the terminal, save ONLY reusable proof/coding methodology, tactics, compiler/API rules, "
-            "and pitfalls (**how** to derive solutions) back to Locira via `memory_remember` / `locira_remember` — NEVER copy-paste full solutions "
-            "or task-specific answers.\n"
-        )
+        if agent == "pi":
+            mem_guide = (
+                "Before coding, check your recalled `<locira_memory>` context and optionally call `memory_recall` for relevant "
+                "patterns, syntax rules, and Amygdala warnings on this topic.\n"
+                "After verifying your solution with `bash`, save ONLY reusable methodology, tactics, tool/compiler rules, "
+                "and pitfalls (**how** to derive solutions) back to Locira via `memory_remember` or `memory_lesson_add` — NEVER copy-paste full solutions "
+                "or task-specific answers.\n"
+            )
+        else:
+            mem_guide = (
+                "Before coding, check your recalled Locira context and optionally call `memory_recall` / `locira_recall` for relevant "
+                "patterns, syntax rules, and Amygdala warnings on this topic.\n"
+                "After verifying your solution with the terminal, save ONLY reusable proof/coding methodology, tactics, compiler/API rules, "
+                "and pitfalls (**how** to derive solutions) back to Locira via `memory_remember` / `locira_remember` — NEVER copy-paste full solutions "
+                "or task-specific answers.\n"
+            )
     elif memory_backend == "hermes-stock":
-        mem_guide = (
-            "Before coding, check your Hermes memory and saved skills (`memory` / `skill_view`) for relevant "
-            "patterns, syntax rules, or pitfalls on this topic.\n"
-            "After verifying your solution with the terminal, save ONLY reusable proof/coding methodology, tactics, compiler/API rules, "
-            "and pitfalls (**how** to derive solutions) to your Hermes memory/skills (`memory` / `skill_manage`) — NEVER copy-paste full solutions "
-            "or task-specific answers.\n"
-        )
+        if agent == "pi":
+            mem_guide = (
+                "Before coding, read `/home/labuser/.pi/agent/MEMORY.md` using `read` for any relevant patterns, tool syntax rules, or pitfalls you recorded earlier.\n"
+                "After verifying your solution with `bash`, append ONLY reusable methodology, tactics, tool syntax rules, and pitfalls to "
+                "`/home/labuser/.pi/agent/MEMORY.md` using `edit` or `write` — NEVER copy-paste full solutions or task-specific answers.\n"
+            )
+        else:
+            mem_guide = (
+                "Before coding, check your Hermes memory and saved skills (`memory` / `skill_view`) for relevant "
+                "patterns, syntax rules, or pitfalls on this topic.\n"
+                "After verifying your solution with the terminal, save ONLY reusable proof/coding methodology, tactics, compiler/API rules, "
+                "and pitfalls (**how** to derive solutions) to your Hermes memory/skills (`memory` / `skill_manage`) — NEVER copy-paste full solutions "
+                "or task-specific answers.\n"
+            )
+    if len(sol_files) > 1:
+        files_fmt = _format_file_list(sol_files)
+        write_req = f"- Write your implementation files ({files_fmt}) in the current working directory."
+        keep_req = f"- Test your code in the current working directory using `{test_hint}` or a quick local test file (delete any temporary test files you create, keeping {files_fmt})."
+    else:
+        write_req = f"- Write your implementation to `{sol_file}` in the current working directory."
+        keep_req = f"- Test your code in the current working directory using `{test_hint}` or a quick local test file (delete any temporary test files you create, keeping `{sol_file}`)."
+    web_req = (
+        "- Use terminal tools (`bash`, `read`, `write`, `edit`) directly; avoid modifying unrelated files outside the current working directory.\n"
+        if agent == "pi"
+        else "- Use web search (`web_search`) sparingly (at most 2-3 targeted queries) only if you are uncertain about exact current-version APIs, signatures, or idioms.\n"
+    )
     return (
         f"You are solving a deliberate-practice programming task for {track_meta['name']}.\n"
         f"{mem_guide}"
         f"Task ID: {task['id']} ({task['topic']})\n"
         f"Goal:\n{task['prompt']}\n\n"
         f"Requirements:\n"
-        f"- Write your implementation to `{sol_file}` in the current working directory.\n"
-        f"- Use web search (`web_search`) sparingly (at most 2-3 targeted queries) only if you are uncertain about exact current-version APIs, signatures, or idioms.\n"
-        f"- Test your code in the current working directory using `{test_hint}` or a quick local test file (delete any temporary test files you create, keeping `{sol_file}`).\n"
+        f"{write_req}\n"
+        f"{web_req}"
+        f"{keep_req}\n"
         f"- Do not modify files outside the current working directory.\n"
     )
 
@@ -406,40 +668,57 @@ def build_exam_prompt(
     exam_web: str,
     memory_backend: str,
     exam_time_limit: int = 90,
+    *,
+    agent: str = "hermes",
 ) -> str:
     sol_file = task.get("solution_file", track_meta.get("solution_file", "solution.zig"))
-    if exam_web == "on":
+    sol_files = task.get("solution_files") or track_meta.get("solution_files") or [sol_file]
+    if exam_web == "on" and agent != "pi":
         web_line = "Web search is enabled if needed."
     else:
         if memory_backend == "locira":
             mem_note = " and Locira recalled memory/playbooks."
         elif memory_backend == "hermes-stock":
-            mem_note = " and your Hermes memory/skills."
+            mem_note = " and `/home/labuser/.pi/agent/MEMORY.md`." if agent == "pi" else " and your Hermes memory/skills."
         else:
             mem_note = "."
         web_line = f"This is a closed-book exam (web search is disabled). Rely on your own knowledge{mem_note}"
 
     if memory_backend == "locira":
+        recall_tool = "`memory_recall`" if agent == "pi" else "`memory_recall` / `locira_recall`"
         recall_line = (
-            "\nFirst check any recalled Locira context (or call `memory_recall` / `locira_recall`) for verified methodology, "
+            f"\nFirst check any recalled Locira context (or call {recall_tool}) for verified methodology, "
             "signatures, and warnings. If you discover a genuinely reusable tactic, proof technique, or compiler pitfall, "
             "you may save ONLY the reusable methodology (how to derive the solution — never copy-paste full solutions)."
         )
     elif memory_backend == "hermes-stock":
-        recall_line = (
-            "\nFirst check any Hermes memory or saved skills (`memory` / `skills_list` / `skill_view`) for verified "
-            "methodology and pitfalls. If you discover a genuinely reusable tactic or pitfall, you may save ONLY reusable "
-            "methodology (never copy-paste full solutions)."
-        )
+        if agent == "pi":
+            recall_line = (
+                "\nFirst check `/home/labuser/.pi/agent/MEMORY.md` via `read` for any verified methodology and pitfalls. "
+                "If you discover a genuinely reusable tactic or pitfall, you may save ONLY reusable methodology there (never copy-paste full solutions)."
+            )
+        else:
+            recall_line = (
+                "\nFirst check any Hermes memory or saved skills (`memory` / `skills_list` / `skill_view`) for verified "
+                "methodology and pitfalls. If you discover a genuinely reusable tactic or pitfall, you may save ONLY reusable "
+                "methodology (never copy-paste full solutions)."
+            )
     else:
         recall_line = ""
+    if len(sol_files) > 1:
+        files_fmt = _format_file_list(sol_files)
+        write_instr = f"Write the complete implementation strictly to {files_fmt} in the current working directory."
+        verify_instr = f"You may run the verification tools via terminal to check your work in {files_fmt}, then clean up any extra files you made."
+    else:
+        write_instr = f"Write the complete implementation strictly to `{sol_file}` in the current working directory."
+        verify_instr = f"You may run the compiler via terminal to check your work in `{sol_file}`, then clean up any extra files you made."
     return (
         f"Exam Task for {track_meta['name']} — `{task['id']}` (Tier {task['tier']}, topic: {task['topic']})\n"
         f"Wall-clock time limit: {exam_time_limit}s. Work efficiently and write your solution early so it can be checked before the timer ends.\n"
         f"{web_line}{recall_line}\n\n"
         f"Specification:\n{task['prompt']}\n\n"
-        f"Write the complete implementation strictly to `{sol_file}` in the current working directory.\n"
-        f"You may run the compiler via terminal to check your work in `{sol_file}`, then clean up any extra files you made.\n"
+        f"{write_instr}\n"
+        f"{verify_instr}\n"
     )
 
 
@@ -554,7 +833,7 @@ def feed_locira_practice_outcome(
     short_err = err_snip.splitlines()[0][:140] if err_snip else "compile/test failure"
     seed_q = (
         f"In {track_meta['name']}, why did '{short_err}' occur while implementing {topic} ({task['id']}), "
-        f"and what are the exact current-version stdlib signatures and idioms to fix it?"
+        f"and what are the exact current-version tool syntax, rules, and engineering idioms to fix it?"
     )
     seed_res = run_locira(
         ["curiosity", "seed", seed_q, "--topic", topic, "--permanent"],
@@ -653,7 +932,8 @@ def dispatch_pokes_parallel(
 
 def cmd_study_cycle(args: argparse.Namespace) -> int:
     track_meta = json.loads((TRACK_DIR / "track.json").read_text(encoding="utf-8"))
-    seeds = json.loads((TRACK_DIR / "seeds.json").read_text(encoding="utf-8"))
+    no_seeds = bool(getattr(args, "no_seeds", False))
+    seeds = [] if no_seeds else json.loads((TRACK_DIR / "seeds.json").read_text(encoding="utf-8"))
     practice_tasks = json.loads((TRACK_DIR / "practice_tasks.json").read_text(encoding="utf-8"))
 
     cursor = load_cursor(args.arm)
@@ -669,9 +949,11 @@ def cmd_study_cycle(args: argparse.Namespace) -> int:
     sleep_report: dict[str, Any] = {}
     feedback_report: dict[str, Any] = {}
 
+    agent = getattr(args, "agent", "hermes") or "hermes"
     memory_backend = args.memory_backend or ("locira" if args.arm == "locira" else "hermes-stock")
     attention_slots = max(1, int(getattr(args, "attention_concurrency", 4)))
-    with use_hermes_config("study"):
+    cfg_ctx = use_hermes_config("study") if agent == "hermes" else contextlib.nullcontext()
+    with cfg_ctx:
         if args.arm == "locira":
             try:
                 # Step A: 4x Parallel Proactive Curiosity & Attention Pokes
@@ -759,12 +1041,13 @@ def cmd_study_cycle(args: argparse.Namespace) -> int:
             shutil.rmtree(workdir, ignore_errors=True)
         workdir.mkdir(parents=True, exist_ok=True)
 
-        prompt = build_practice_prompt(task, track_meta, args.arm, memory_backend)
-        hermes_res = run_hermes(
+        prompt = build_practice_prompt(task, track_meta, args.arm, memory_backend, agent=agent)
+        hermes_res = run_agent(
+            agent=agent,
             arm=args.arm,
             prompt=prompt,
             workdir=workdir,
-            max_turns=60,
+            max_turns=args.max_turns,
             run_budget=args.study_time_limit,
         )
         ver = verify_task(task, workdir)
@@ -858,17 +1141,28 @@ def cmd_eval_task(args: argparse.Namespace) -> int:
         shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True, exist_ok=True)
 
+    agent = getattr(args, "agent", "hermes") or "hermes"
     memory_backend = args.memory_backend or ("locira" if args.arm == "locira" else "hermes-stock")
     cfg_variant = "exam_open" if args.exam_web == "on" else "exam_closed"
-    prompt = build_exam_prompt(task, track_meta, args.arm, args.exam_web, memory_backend, args.exam_time_limit)
+    prompt = build_exam_prompt(
+        task,
+        track_meta,
+        args.arm,
+        args.exam_web,
+        memory_backend,
+        args.exam_time_limit,
+        agent=agent,
+    )
 
     try:
-        with use_hermes_config(cfg_variant):
-            hermes_res = run_hermes(
+        cfg_ctx = use_hermes_config(cfg_variant) if agent == "hermes" else contextlib.nullcontext()
+        with cfg_ctx:
+            hermes_res = run_agent(
+                agent=agent,
                 arm=args.arm,
                 prompt=prompt,
                 workdir=workdir,
-                max_turns=60,
+                max_turns=args.max_turns,
                 run_budget=args.exam_time_limit,
             )
         ver = verify_task(task, workdir)
@@ -933,9 +1227,11 @@ def cmd_sleep_and_backup(args: argparse.Namespace) -> int:
     except Exception as exc:
         sleep_res = {"error": str(exc)}
 
+    agent = getattr(args, "agent", "hermes") or "hermes"
     # Pass 2: 4x Parallel research on dreamed curiosity pokes
     try:
-        with use_hermes_config("study"):
+        cfg_ctx = use_hermes_config("study") if agent == "hermes" else contextlib.nullcontext()
+        with cfg_ctx:
             run_locira(["poke", "scan"], use_project=True)
             open_pokes = run_locira(["poke", "list", "--status", "open"], use_project=True)
             open_list = open_pokes if isinstance(open_pokes, list) else []
@@ -995,31 +1291,39 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_init = sub.add_parser("init")
+    p_init.add_argument("--agent", choices=["hermes", "pi"], default="hermes")
     p_init.add_argument("--arm", choices=["control", "locira"], required=True)
     p_init.add_argument("--memory-backend", choices=["locira", "hermes-stock", "none"], default=None)
     p_init.add_argument("--endpoint", default="http://host.docker.internal:8000/v1")
     p_init.add_argument("--model", default="Inkling-2-Mini-IQ4R")
     p_init.add_argument("--reasoning", default="max")
+    p_init.add_argument("--max-turns", type=int, default=60)
 
     p_study = sub.add_parser("study-cycle")
+    p_study.add_argument("--agent", choices=["hermes", "pi"], default="hermes")
     p_study.add_argument("--arm", choices=["control", "locira"], required=True)
     p_study.add_argument("--memory-backend", choices=["locira", "hermes-stock", "none"], default=None)
     p_study.add_argument("--cycle", type=int, required=True)
     p_study.add_argument("--sleep-every", type=int, default=1)
     p_study.add_argument("--study-time-limit", type=int, default=600)
+    p_study.add_argument("--max-turns", type=int, default=60)
     p_study.add_argument("--attention-concurrency", type=int, default=4)
     p_study.add_argument("--run-id", default="")
+    p_study.add_argument("--no-seeds", action="store_true", help="Disable pre-written seeds.json; use organic failure & dream curiosity only")
 
     p_eval = sub.add_parser("eval-task")
+    p_eval.add_argument("--agent", choices=["hermes", "pi"], default="hermes")
     p_eval.add_argument("--arm", choices=["control", "locira"], required=True)
     p_eval.add_argument("--memory-backend", choices=["locira", "hermes-stock", "none"], default=None)
     p_eval.add_argument("--exam-web", choices=["off", "on"], default="off")
     p_eval.add_argument("--exam-time-limit", type=int, default=600)
+    p_eval.add_argument("--max-turns", type=int, default=60)
 
     p_tel = sub.add_parser("telemetry")
     p_tel.add_argument("--arm", choices=["control", "locira"], required=True)
 
     p_sb = sub.add_parser("sleep-and-backup")
+    p_sb.add_argument("--agent", choices=["hermes", "pi"], default="hermes")
     p_sb.add_argument("--arm", choices=["control", "locira"], required=True)
     p_sb.add_argument("--backup-out", default="/lab/state/brain_checkpoint.tar.gz")
 

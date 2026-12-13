@@ -1003,7 +1003,9 @@
       var layoutTransitioning = false;
       var nodes = [];
       var nodeById = {};
+      var nodesByRawId = {};
       var lastEdges = [];
+      var hasInitializedCamera = false;
       var neuronBaseGeo = createBiologicalNeuronGeometry();
       var neuronMat = FG.synapse.createNeuronMaterial();
       var instMesh = null;
@@ -1298,10 +1300,17 @@
         return tubeNet;
       }
 
+      function resolveNodesForId(id) {
+        if (id == null) return [];
+        if (nodeById[id]) return [nodeById[id]];
+        var raw = Math.abs(Number(id)) % 1000000000;
+        return nodesByRawId[raw] || [];
+      }
+
       var prevPosById = {};
       var prevProvById = {};
 
-      function rebuildGeometry(data) {
+      function rebuildGeometry(data, opts) {
         for (var pi = 0; pi < nodes.length; pi++) {
           var pn = nodes[pi];
           if (pn && pn.item) {
@@ -1320,6 +1329,7 @@
         lastEdges = data.edges || [];
         nodes = [];
         nodeById = {};
+        nodesByRawId = {};
         fireMap = {};
         litNodeMap = {};
         retraceGlowMap = {};
@@ -1330,7 +1340,13 @@
         currentScale = computeBrainScale(count);
         brainShell.group.scale.setScalar(currentScale);
         DEFAULT_CAM.dist = currentScale * 4.2;
-        camState.dist = DEFAULT_CAM.dist;
+        if (!(opts && opts.preserveCamera && hasInitializedCamera)) {
+          camState.dist = DEFAULT_CAM.dist;
+          hasInitializedCamera = true;
+        } else {
+          var zb = getZoomBounds();
+          camState.dist = Math.max(zb.minD, Math.min(zb.maxD, camState.dist));
+        }
         camera.far = Math.max(320, currentScale * 18);
         camera.updateProjectionMatrix();
         scene.fog.density = 0.012 * (6.2 / currentScale);
@@ -1416,6 +1432,9 @@
           };
           nodes.push(node);
           nodeById[it.id] = node;
+          var rawKey = Math.abs(Number(it.id)) % 1000000000;
+          if (!nodesByRawId[rawKey]) nodesByRawId[rawKey] = [];
+          nodesByRawId[rawKey].push(node);
 
           dummy.position.copy(node.pos);
           dummy.quaternion.copy(quat);
@@ -1635,20 +1654,26 @@
       }
 
       function lightNodeNowOrLater(id, colorHex, delaySec, scoresMap) {
-        var n = nodeById[id];
-        if (!n) return;
-        litNodeMap[id] = true;
+        var resolved = resolveNodesForId(id);
+        if (!resolved.length) return;
         var fireTime = clock.elapsedTime + (delaySec || 0.0);
         var c = new THREE.Color(colorHex || "#38bdf8");
-        fireMap[id] = { t: fireTime, color: c };
-        instAttrFireColor.setXYZ(n.idx, c.r, c.g, c.b);
-        instAttrFireColor.needsUpdate = true;
-        if (scoresMap && scoresMap[id]) n.scoreBreakdown = scoresMap[id];
+        resolved.forEach(function (n) {
+          var nid = n.item.id;
+          litNodeMap[nid] = true;
+          fireMap[nid] = { t: fireTime, color: c };
+          if (instAttrFireColor) instAttrFireColor.setXYZ(n.idx, c.r, c.g, c.b);
+          if (scoresMap) {
+            if (scoresMap[id]) n.scoreBreakdown = scoresMap[id];
+            else if (scoresMap[nid]) n.scoreBreakdown = scoresMap[nid];
+          }
+        });
+        if (instAttrFireColor) instAttrFireColor.needsUpdate = true;
       }
 
       return {
         nodes: nodes,
-        setData: function (data) { rebuildGeometry(data); },
+        setData: function (data, opts) { rebuildGeometry(data, opts); },
         setSettings: function (s) {
           settings = Object.assign(settings, s || {});
           teamRig.layout(currentScale, settings.showLabels);
@@ -1759,14 +1784,24 @@
           var m = teamRig.members[internKey] || teamRig.members.researcher;
           if (m) m.activeUntil = nowT + 2.4;
 
-          var validIds = (nodeIds || []).filter(function (id) { return !!nodeById[id]; });
-          if (!validIds.length) return;
+          var validNodes = [];
+          var seenValid = {};
+          (nodeIds || []).forEach(function (id) {
+            resolveNodesForId(id).forEach(function (n) {
+              if (!seenValid[n.item.id]) {
+                seenValid[n.item.id] = true;
+                validNodes.push(n);
+              }
+            });
+          });
+          if (!validNodes.length) return;
+          var validIds = validNodes.map(function (n) { return n.item.id; });
 
           // Launch colored translucent tubes from intern person into top 3 entry neurons
-          var entryIds = validIds.slice(0, 3);
-          entryIds.forEach(function (eid, idx) {
+          var entryNodes = validNodes.slice(0, 3);
+          entryNodes.forEach(function (en, idx) {
             if (m && layoutMode === "brain") {
-              addBeam(m.worldAnchor, nodeById[eid].pos, colorHex, nowT + idx * 0.05, 0.55);
+              addBeam(m.worldAnchor, en.pos, colorHex, nowT + idx * 0.05, 0.55);
             }
           });
 
@@ -1781,7 +1816,8 @@
           validIds.forEach(function (id) { hitSet[id] = true; });
           var tracedTracts = {};
 
-          entryIds.forEach(function (eid) {
+          entryNodes.forEach(function (en) {
+            var eid = en.item.id;
             var links1 = adjByNodeId[eid] || [];
             links1.forEach(function (lk, idx1) {
               if (hitSet[lk.neighborId] || idx1 < 2) {
@@ -1807,13 +1843,20 @@
           var nowT = clock.elapsedTime;
           var resMember = teamRig.members.researcher;
           if (resMember) resMember.activeUntil = nowT + 3.0;
-          var valid = (selectedIds || []).filter(function (id) { return !!nodeById[id]; });
-          valid.forEach(function (id) {
-            lightNodeNowOrLater(id, "#facc15", 0.0, scoresMap);
+          var validNodes = [];
+          var seenSel = {};
+          (selectedIds || []).forEach(function (id) {
+            resolveNodesForId(id).forEach(function (n) {
+              if (!seenSel[n.item.id]) {
+                seenSel[n.item.id] = true;
+                validNodes.push(n);
+                lightNodeNowOrLater(n.item.id, "#facc15", 0.0, scoresMap ? { [n.item.id]: scoresMap[id] || scoresMap[n.item.id] } : null);
+              }
+            });
           });
-          valid.slice(0, 4).forEach(function (id, idx) {
+          validNodes.slice(0, 4).forEach(function (n, idx) {
             if (resMember && layoutMode === "brain") {
-              addBeam(nodeById[id].pos, resMember.worldAnchor, colorHex || "#ffffff", nowT + idx * 0.06, 0.65);
+              addBeam(n.pos, resMember.worldAnchor, colorHex || "#ffffff", nowT + idx * 0.06, 0.65);
             }
           });
         },
@@ -1842,15 +1885,17 @@
 
           var targets = [];
           var seen = {};
-          if (sourceItemId != null && nodeById[sourceItemId]) {
-            targets.push(sourceItemId);
-            seen[sourceItemId] = true;
+          var srcNode = resolveNodesForId(sourceItemId)[0] || null;
+          if (srcNode) {
+            targets.push(srcNode.item.id);
+            seen[srcNode.item.id] = true;
           }
           (relatedIds || []).forEach(function (rid) {
             if (targets.length >= 4) return;
-            if (!seen[rid] && nodeById[rid]) {
-              targets.push(rid);
-              seen[rid] = true;
+            var rn = resolveNodesForId(rid)[0];
+            if (rn && !seen[rn.item.id]) {
+              targets.push(rn.item.id);
+              seen[rn.item.id] = true;
             }
           });
           if (!targets.length) {
@@ -1871,23 +1916,23 @@
             lightNodeNowOrLater(tid, col, layoutMode === "brain" ? 0.35 + idx * 0.05 : 0.0);
           });
 
-          if (sourceItemId != null && adjByNodeId[sourceItemId]) {
-            adjByNodeId[sourceItemId].slice(0, 3).forEach(function (lk, idx) {
+          if (srcNode && adjByNodeId[srcNode.item.id]) {
+            adjByNodeId[srcNode.item.id].slice(0, 3).forEach(function (lk, idx) {
               pulseTract(lk.tractIdx, lk.forward, "#38bdf8", nowT + 0.35 + idx * 0.06, 0.80);
               lightNodeNowOrLater(lk.neighborId, "#a855f7", 0.55);
             });
           }
 
-          if (discoveryId != null && nodeById[discoveryId]) {
-            var discNode = nodeById[discoveryId];
-            if (sourceItemId != null && nodeById[sourceItemId]) {
-              addBeam(nodeById[sourceItemId].pos, discNode.pos, "#2dd4bf", nowT + 0.35, 0.70);
+          var discNode = resolveNodesForId(discoveryId)[0] || null;
+          if (discNode) {
+            if (srcNode) {
+              addBeam(srcNode.pos, discNode.pos, "#2dd4bf", nowT + 0.35, 0.70);
             }
             if (pfcMember && layoutMode === "brain") {
               addBeam(discNode.pos, pfcMember.worldAnchor, "#facc15", nowT + 0.65, 0.75);
             }
-            lightNodeNowOrLater(discoveryId, "#38bdf8", 0.25);
-            lightNodeNowOrLater(discoveryId, "#facc15", 0.65);
+            lightNodeNowOrLater(discNode.item.id, "#38bdf8", 0.25);
+            lightNodeNowOrLater(discNode.item.id, "#facc15", 0.65);
           }
         },
 
@@ -1896,8 +1941,14 @@
           var nowT = clock.elapsedTime;
           var dirMap = {};
           edgePairs.forEach(function (p) {
-            dirMap[p[0] + ":" + p[1]] = true;
-            dirMap[p[1] + ":" + p[0]] = false;
+            var aList = resolveNodesForId(p[0]);
+            var bList = resolveNodesForId(p[1]);
+            aList.forEach(function (na) {
+              bList.forEach(function (nb) {
+                dirMap[na.item.id + ":" + nb.item.id] = true;
+                dirMap[nb.item.id + ":" + na.item.id] = false;
+              });
+            });
             lightNodeNowOrLater(p[0], colorHex, 0.05);
             lightNodeNowOrLater(p[1], colorHex, 0.25);
           });
@@ -1938,7 +1989,7 @@
           camera.updateProjectionMatrix();
           renderer.setSize(window.innerWidth, window.innerHeight);
         },
-        getNodeById: function (id) { return nodeById[id] || null; },
+        getNodeById: function (id) { return resolveNodesForId(id)[0] || null; },
         getAllNodes: function () { return nodes; },
         setRetraceController: function (ctrl) {
           retraceCtrl = ctrl || null;
@@ -1952,7 +2003,7 @@
             worldGroup: worldGroup,
             retraceGroup: retraceGroup,
             getScale: function () { return currentScale; },
-            getNodeById: function (id) { return nodeById[id] || null; },
+            getNodeById: function (id) { return resolveNodesForId(id)[0] || null; },
             getAllNodes: function () { return nodes; },
             getTeamAnchor: function (k) {
               var m = teamRig.members[k];

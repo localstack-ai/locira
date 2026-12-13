@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import errno
 import json
 import os
 import re
@@ -231,6 +232,7 @@ def compute_h2h(loc: dict[str, Any], ctl: dict[str, Any], *, skip_control: bool 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Side-by-side Hermes vs. Locira Hermes container lab")
     ap.add_argument("--track", default="zig-latest")
+    ap.add_argument("--agent", choices=["hermes", "pi"], default="hermes", help="Agent harness to evaluate")
     ap.add_argument("--model", default="Inkling-2-Mini-IQ4R")
     ap.add_argument("--control-model", default=None, help="Optional model override for control container")
     ap.add_argument("--locira-model", default=None, help="Optional model override for locira container")
@@ -249,9 +251,11 @@ def main() -> int:
     ap.add_argument("--exam-web", choices=["off", "on"], default="off")
     ap.add_argument("--exam-time-limit", type=int, default=600, help="Wall-clock seconds allowed per exam task")
     ap.add_argument("--study-time-limit", type=int, default=600, help="Wall-clock seconds allowed per study task")
+    ap.add_argument("--max-turns", type=int, default=60, help="Maximum Hermes tool-calling turns per task")
     ap.add_argument("--exam-subset", type=int, default=0, help="0 = all exam tasks; >0 = first N tasks")
     ap.add_argument("--max-cycles", type=int, default=4, help="Cycles per run (0 = single non-stop run)")
     ap.add_argument("--serialize-llm", action="store_true", help="Run control and locira turns sequentially")
+    ap.add_argument("--no-seeds", action="store_true", help="Disable pre-written track seeds.json (organic curiosity only)")
     ap.add_argument("--web-min-interval", type=float, default=20.0)
     ap.add_argument("--web-max-per-hour", type=int, default=30)
     ap.add_argument("--web-max-per-session", type=int, default=4)
@@ -266,11 +270,12 @@ def main() -> int:
     arm_endpoints = {arm: (args.control_endpoint or args.endpoint if arm == "control" else args.locira_endpoint or args.endpoint) for arm in active_arms}
     arm_models = {arm: (args.control_model or args.model if arm == "control" else args.locira_model or args.model) for arm in active_arms}
     arm_backends = {arm: (args.control_memory if arm == "control" else args.locira_memory) for arm in active_arms}
-    control_label = (
-        "Skipped (Locira Only)"
-        if skip_control
-        else ("Hermes Stock Brain" if args.control_memory == "hermes-stock" else "Control (No Memory)")
-    )
+    if skip_control:
+        control_label = "Skipped (Locira Only)"
+    elif args.agent == "pi":
+        control_label = "Pi Stock Memory" if args.control_memory == "hermes-stock" else "Pi (No Memory)"
+    else:
+        control_label = "Hermes Stock Brain" if args.control_memory == "hermes-stock" else "Control (No Memory)"
 
     track_dir = LAB_DIR / "tracks" / args.track
     if not track_dir.is_dir():
@@ -334,12 +339,21 @@ def main() -> int:
 
     dash_srv = None
     if not args.no_dashboard_server:
-        dash_srv, _dash_thread = start_dashboard_server(
-            port=args.dashboard_port,
-            get_snapshot=get_snapshot,
-            on_stop=lambda: stop_event.set(),
-        )
-        print(f"[lab] Live Scientific Dashboard: http://127.0.0.1:{args.dashboard_port}/", flush=True)
+        try:
+            dash_srv, _dash_thread = start_dashboard_server(
+                port=args.dashboard_port,
+                get_snapshot=get_snapshot,
+                on_stop=lambda: stop_event.set(),
+            )
+            print(f"[lab] Live Scientific Dashboard: http://127.0.0.1:{args.dashboard_port}/", flush=True)
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                print(
+                    f"[lab] Arena UI already running on http://127.0.0.1:{args.dashboard_port}/ — reusing existing server.",
+                    flush=True,
+                )
+            else:
+                raise
 
     def run_single(run_id: str, run_number: int) -> None:
         run_dir = RUNS_DIR / run_id
@@ -383,6 +397,7 @@ def main() -> int:
         state: dict[str, Any] = {
             "run_id": run_id,
             "run_number": run_number,
+            "agent": args.agent,
             "brain_profile": args.brain_profile,
             "persistent_brain": persistent_brain,
             "control_memory": args.control_memory,
@@ -391,6 +406,9 @@ def main() -> int:
             "track": args.track,
             "track_name": track_meta["name"],
             "model": args.model,
+            "reasoning": args.reasoning,
+            "max_turns": args.max_turns,
+            "no_seeds": bool(args.no_seeds),
             "arm_models": arm_models,
             "endpoint": args.endpoint,
             "arm_endpoints": arm_endpoints,
@@ -425,11 +443,12 @@ def main() -> int:
             for name in containers.values():
                 subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
-        rlog(f"[lab] === Starting Run #{run_number}: {run_id} (brain={args.brain_profile}, opponent={args.control_memory}) ===")
+        rlog(f"[lab] === Starting Run #{run_number}: {run_id} (agent={args.agent}, brain={args.brain_profile}, opponent={args.control_memory}) ===")
         rlog(f"[lab] Locira 3D Brain Visualizer: http://127.0.0.1:{args.brain_ui_port}/")
         persist_snapshot()
 
         try:
+            subprocess.run(["docker", "rm", "-f", "locira-lab-brain-ui"], capture_output=True)
             for arm, cname in containers.items():
                 subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
                 dcmd = [
@@ -490,6 +509,8 @@ def main() -> int:
                             containers[a],
                             [
                                 "init",
+                                "--agent",
+                                args.agent,
                                 "--arm",
                                 a,
                                 "--memory-backend",
@@ -500,6 +521,8 @@ def main() -> int:
                                 arm_models[a],
                                 "--reasoning",
                                 args.reasoning,
+                                "--max-turns",
+                                str(args.max_turns),
                             ],
                             timeout=180,
                         )
@@ -542,6 +565,8 @@ def main() -> int:
                                 containers[arm],
                                 [
                                     "eval-task",
+                                    "--agent",
+                                    args.agent,
                                     "--arm",
                                     arm,
                                     "--memory-backend",
@@ -550,6 +575,8 @@ def main() -> int:
                                     args.exam_web,
                                     "--exam-time-limit",
                                     str(args.exam_time_limit),
+                                    "--max-turns",
+                                    str(args.max_turns),
                                 ],
                                 stdin_obj=task,
                                 timeout=max(240, args.exam_time_limit + 120),
@@ -655,25 +682,32 @@ def main() -> int:
 
                 def do_study(a: str) -> dict[str, Any]:
                     try:
+                        study_cmd = [
+                            "study-cycle",
+                            "--agent",
+                            args.agent,
+                            "--arm",
+                            a,
+                            "--memory-backend",
+                            arm_backends[a],
+                            "--cycle",
+                            str(cycle),
+                            "--sleep-every",
+                            str(args.sleep_every),
+                            "--study-time-limit",
+                            str(args.study_time_limit),
+                            "--max-turns",
+                            str(args.max_turns),
+                            "--attention-concurrency",
+                            "4",
+                            "--run-id",
+                            run_id,
+                        ]
+                        if args.no_seeds:
+                            study_cmd.append("--no-seeds")
                         return docker_exec_json(
                             containers[a],
-                            [
-                                "study-cycle",
-                                "--arm",
-                                a,
-                                "--memory-backend",
-                                arm_backends[a],
-                                "--cycle",
-                                str(cycle),
-                                "--sleep-every",
-                                str(args.sleep_every),
-                                "--study-time-limit",
-                                str(args.study_time_limit),
-                                "--attention-concurrency",
-                                "4",
-                                "--run-id",
-                                run_id,
-                            ],
+                            study_cmd,
                             timeout=max(1500, args.study_time_limit + 900),
                         )
                     except Exception as exc:
@@ -740,7 +774,7 @@ def main() -> int:
             persist_snapshot()
             rlog(f"[lab] Running end-of-run sleep, dreaming, RSI & backup for Run #{run_number}...")
             try:
-                sb = docker_exec_json(containers["locira"], ["sleep-and-backup", "--arm", "locira"], timeout=1200)
+                sb = docker_exec_json(containers["locira"], ["sleep-and-backup", "--agent", args.agent, "--arm", "locira"], timeout=1200)
                 with lock:
                     state["end_sleep"] = sb
                     if sb.get("telemetry"):

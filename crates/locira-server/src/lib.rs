@@ -1348,6 +1348,170 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         }
     });
 
+    // Live DB Sync Watcher: polls SQLite every 2s while a browser WebSocket client is connected so
+    // external CLI / stdio MCP / Hermes writes and recalls appear automatically with zero page refresh.
+    let db_srv = srv.clone();
+    tokio::spawn(async move {
+        use std::collections::VecDeque;
+        let mut rx_seen = db_srv.default.telemetry_tx.subscribe();
+        let mut seen_recalls: VecDeque<String> = VecDeque::with_capacity(256);
+        let mut seen_items: VecDeque<i64> = VecDeque::with_capacity(256);
+        let mut baselines: HashMap<PathBuf, (usize, Option<i64>, Option<String>)> = HashMap::new();
+
+        fn remember_seen<T: PartialEq>(q: &mut VecDeque<T>, val: T) {
+            if !q.contains(&val) {
+                if q.len() >= 256 {
+                    q.pop_front();
+                }
+                q.push_back(val);
+            }
+        }
+
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+            // Drain any telemetry already broadcast through WebSocket so we never double-emit.
+            loop {
+                match rx_seen.try_recv() {
+                    Ok(raw) => {
+                        if let Ok(ev) = serde_json::from_str::<TelemetryEvent>(&raw) {
+                            match ev {
+                                TelemetryEvent::RecallStart { recall_id, .. }
+                                | TelemetryEvent::BriefReady { recall_id, .. } => {
+                                    remember_seen(&mut seen_recalls, recall_id);
+                                }
+                                TelemetryEvent::MemoryCreated { item_id, .. } => {
+                                    remember_seen(&mut seen_items, item_id);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+
+            let mut stores: Vec<Arc<DualBrainStore>> = vec![db_srv.default.store.clone()];
+            {
+                let cache_guard = db_srv.cache.read();
+                for cached in cache_guard.values() {
+                    if !stores.iter().any(|s| s.locira_home == cached.store.locira_home) {
+                        stores.push(cached.store.clone());
+                    }
+                }
+            }
+
+            let has_clients = db_srv.default.telemetry_tx.receiver_count() > 1;
+            for st in stores {
+                let st_bg = st.clone();
+                let Ok((total_items, newest_item, latest_recall_id)) =
+                    tokio::task::spawn_blocking(move || st_bg.live_change_snapshot()).await
+                else {
+                    continue;
+                };
+                let newest_id = newest_item.as_ref().map(|(id, _, _)| *id);
+                let key = st.locira_home.clone();
+
+                let Some((prev_total, prev_newest_id, prev_recall)) = baselines.get(&key).cloned()
+                else {
+                    baselines.insert(key, (total_items, newest_id, latest_recall_id));
+                    continue;
+                };
+
+                baselines.insert(key, (total_items, newest_id, latest_recall_id.clone()));
+                if !has_clients {
+                    continue;
+                }
+
+                if total_items != prev_total || newest_id != prev_newest_id {
+                    if let Some((item_id, brain_region, title)) = newest_item {
+                        if !seen_items.contains(&item_id) || total_items != prev_total {
+                            remember_seen(&mut seen_items, item_id);
+                            db_srv
+                                .default
+                                .telemetry_sink
+                                .emit(TelemetryEvent::MemoryCreated {
+                                    item_id,
+                                    brain_region,
+                                    title,
+                                })
+                                .await;
+                        }
+                    } else if total_items < prev_total {
+                        db_srv
+                            .default
+                            .telemetry_sink
+                            .emit(TelemetryEvent::MemoryCreated {
+                                item_id: 0,
+                                brain_region: BrainRegion::Hippocampus,
+                                title: "Brain updated".into(),
+                            })
+                            .await;
+                    }
+                }
+
+                if let Some(rid) = latest_recall_id {
+                    if Some(&rid) != prev_recall.as_ref() && !seen_recalls.contains(&rid) {
+                        remember_seen(&mut seen_recalls, rid.clone());
+                        let st_tr = st.clone();
+                        let rid_q = rid.clone();
+                        if let Ok(Ok(Some(trace))) =
+                            tokio::task::spawn_blocking(move || st_tr.get_recall_trace(&rid_q))
+                                .await
+                        {
+                            let tel = &db_srv.default.telemetry_sink;
+                            tel.emit(TelemetryEvent::RecallStart {
+                                recall_id: trace.recall_id.clone(),
+                                query: trace.query.clone(),
+                                intent: trace.intent.clone(),
+                                source: trace.source.clone(),
+                            })
+                            .await;
+                            for ih in &trace.intern_hits {
+                                tel.emit(TelemetryEvent::InternHit {
+                                    recall_id: trace.recall_id.clone(),
+                                    intern: ih.intern.clone(),
+                                    color: ih.color.clone(),
+                                    node_ids: ih.node_ids.clone(),
+                                    t_offset_ms: ih.t_offset_ms,
+                                })
+                                .await;
+                            }
+                            if !trace.spreading_edges.is_empty() {
+                                tel.emit(TelemetryEvent::SpreadingEdge {
+                                    recall_id: trace.recall_id.clone(),
+                                    edges: trace.spreading_edges.clone(),
+                                })
+                                .await;
+                            }
+                            if !trace.convergence_ids.is_empty() {
+                                tel.emit(TelemetryEvent::Convergence {
+                                    recall_id: trace.recall_id.clone(),
+                                    node_ids: trace.convergence_ids.clone(),
+                                    intern_count: trace.intern_hits.len().min(u8::MAX as usize) as u8,
+                                })
+                                .await;
+                            }
+                            tel.emit(TelemetryEvent::RerankDone {
+                                recall_id: trace.recall_id.clone(),
+                                selected_ids: trace.selected_ids.clone(),
+                                scores: trace.scores.clone(),
+                            })
+                            .await;
+                            tel.emit(TelemetryEvent::BriefReady {
+                                recall_id: trace.recall_id.clone(),
+                                total_ms: trace.total_ms,
+                                item_count: trace.item_count,
+                            })
+                            .await;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -3018,10 +3182,14 @@ async fn post_remember_batch(
     let vecs = researcher.infer.embed_text_batch(&embed_refs).await.ok();
 
     let mut ids = Vec::with_capacity(reqs.len());
+    let mut last_created: Option<(i64, BrainRegion, String)> = None;
     for (idx, req) in reqs.iter().enumerate() {
         let vt = vecs.as_ref().and_then(|v| v.get(idx));
         match store.remember(req, vt, None) {
-            Ok((_target, id, _uid, _region)) => ids.push(id),
+            Ok((_target, id, _uid, region)) => {
+                ids.push(id);
+                last_created = Some((id, region, req.title.clone()));
+            }
             Err(e) => {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -3030,6 +3198,16 @@ async fn post_remember_batch(
                     .into_response();
             }
         }
+    }
+    if let Some((item_id, brain_region, title)) = last_created {
+        st.default
+            .telemetry_sink
+            .emit(TelemetryEvent::MemoryCreated {
+                item_id,
+                brain_region,
+                title,
+            })
+            .await;
     }
     Json(json!({ "inserted": ids.len(), "ids": ids })).into_response()
 }
@@ -4749,9 +4927,38 @@ async fn ws_recall_stream(
 }
 
 async fn handle_ws(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
-    while let Ok(msg) = rx.recv().await {
-        if socket.send(Message::Text(msg.into())).await.is_err() {
-            break;
+    let mut ping_interval = tokio::time::interval(std::time::Duration::from_secs(25));
+    ping_interval.tick().await;
+    loop {
+        tokio::select! {
+            recv = rx.recv() => {
+                match recv {
+                    Ok(msg) => {
+                        if socket.send(Message::Text(msg.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Ping(payload))) => {
+                        if socket.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+            _ = ping_interval.tick() => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
         }
     }
 }
@@ -6742,6 +6949,67 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             "expected persisted disk log to serve full output after restart"
         );
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn http_telemetry_sink_delivers_live_events_to_server_broadcast() {
+        let base = std::env::temp_dir().join(format!("locira_tcp_tel_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let store = Arc::new(DualBrainStore::open(&home, None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let (tx, mut rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let sink = locira_core::HttpTelemetrySink::from_url(&format!(
+            "http://{addr}/v1/telemetry/event"
+        ));
+        sink.emit(TelemetryEvent::RecallStart {
+            recall_id: "r-tcp-1".into(),
+            query: "live ping test".into(),
+            intent: "general".into(),
+            source: "cli".into(),
+        })
+        .await;
+        sink.emit(TelemetryEvent::MemoryCreated {
+            item_id: 77,
+            brain_region: BrainRegion::Hippocampus,
+            title: "Auto Refresh Memory".into(),
+        })
+        .await;
+
+        let ev1 = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let ev2 = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let v1: Value = serde_json::from_str(&ev1).unwrap();
+        let v2: Value = serde_json::from_str(&ev2).unwrap();
+        assert_eq!(v1["type"], json!("recall_start"));
+        assert_eq!(v1["recall_id"], json!("r-tcp-1"));
+        assert_eq!(v2["type"], json!("memory_created"));
+        assert_eq!(v2["item_id"], json!(77));
+
+        srv_handle.abort();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 HERMES_HOME = Path("/home/labuser/.hermes")
+PI_HOME = Path("/home/labuser/.pi/agent")
 STATE_DIR = Path("/lab/state")
 BRAIN_DIR = Path("/lab/brain")
 LOCIRA_HOME = (BRAIN_DIR / "locira_home") if (BRAIN_DIR / "locira_home").is_dir() else (STATE_DIR / "locira_home")
@@ -26,6 +27,96 @@ HERMES_STOCK_DIR = BRAIN_DIR / "hermes_stock"
 MODELS_DIR = Path("/opt/locira-models")
 LOCIRA_BIN = "/usr/local/bin/locira"
 PLUGIN_SRC = Path("/opt/locira/plugins/hermes/locira/__init__.py")
+PI_PLUGIN_SRC = Path("/opt/locira/plugins/pi/locira.ts")
+
+
+def map_reasoning_to_pi_thinking(reasoning: str) -> str:
+    norm = (reasoning or "low").strip().lower()
+    if norm == "none":
+        return "off"
+    if norm == "max":
+        return "xhigh"
+    if norm in ("off", "minimal", "low", "medium", "high", "xhigh"):
+        return norm
+    return "low"
+
+
+def setup_pi_agent(
+    *,
+    arm: str,
+    memory_backend: str,
+    endpoint: str,
+    model: str,
+    reasoning: str,
+    max_turns: int,
+) -> bool:
+    """Configure /home/labuser/.pi/agent for local LLM and optional Locira extension or MEMORY.md."""
+    PI_HOME.mkdir(parents=True, exist_ok=True)
+    mapped_thinking = map_reasoning_to_pi_thinking(reasoning)
+
+    models_cfg = {
+        "providers": {
+            "local": {
+                "baseUrl": endpoint,
+                "api": "openai-completions",
+                "apiKey": "local",
+                "models": [
+                    {
+                        "id": model,
+                        "name": model,
+                        "contextWindow": 200000,
+                        "maxTokens": 16384,
+                        "reasoning": True,
+                    }
+                ],
+            }
+        }
+    }
+    (PI_HOME / "models.json").write_text(json.dumps(models_cfg, indent=2) + "\n", encoding="utf-8")
+
+    settings_cfg = {
+        "defaultProvider": "local",
+        "defaultModel": model,
+        "defaultThinkingLevel": mapped_thinking,
+    }
+    (PI_HOME / "settings.json").write_text(json.dumps(settings_cfg, indent=2) + "\n", encoding="utf-8")
+
+    ext_dir = PI_HOME / "extensions"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ext_dst = ext_dir / "locira.ts"
+    if memory_backend == "locira":
+        shutil.copy2(PI_PLUGIN_SRC, ext_dst)
+    elif ext_dst.exists() or ext_dst.is_symlink():
+        ext_dst.unlink()
+
+    pi_mem_link = PI_HOME / "MEMORY.md"
+    persistent_stock = False
+    if memory_backend == "hermes-stock":
+        if HERMES_STOCK_DIR.is_dir():
+            persistent_stock = True
+            mem_dir = HERMES_STOCK_DIR / "memories"
+            mem_dir.mkdir(parents=True, exist_ok=True)
+            target_mem = mem_dir / "MEMORY.md"
+            if not target_mem.exists():
+                target_mem.write_text("# Engineering Memory & Pitfalls\n", encoding="utf-8")
+            if pi_mem_link.is_symlink():
+                if pi_mem_link.resolve() != target_mem.resolve():
+                    pi_mem_link.unlink()
+                    pi_mem_link.symlink_to(target_mem)
+            else:
+                if pi_mem_link.exists():
+                    pi_mem_link.unlink()
+                pi_mem_link.symlink_to(target_mem)
+        else:
+            if pi_mem_link.is_symlink():
+                pi_mem_link.unlink()
+            if not pi_mem_link.exists():
+                pi_mem_link.write_text("# Engineering Memory & Pitfalls\n", encoding="utf-8")
+    else:
+        if pi_mem_link.is_symlink() or pi_mem_link.exists():
+            pi_mem_link.unlink()
+
+    return persistent_stock
 
 
 def build_hermes_config(
@@ -38,6 +129,7 @@ def build_hermes_config(
     web_enabled: bool,
     sync_turns: bool,
     read_only: bool = False,
+    max_turns: int = 60,
 ) -> dict[str, Any]:
     disabled_toolsets = [
         "a2a",
@@ -149,7 +241,7 @@ def build_hermes_config(
             "in_app_tips": False,
         },
         "agent": {
-            "max_turns": 40,
+            "max_turns": max_turns,
             "reasoning_effort": reasoning,
             "disabled_toolsets": sorted(set(disabled_toolsets)),
         },
@@ -297,15 +389,23 @@ def ensure_locira_ui_running() -> dict[str, Any]:
     return {"running": healthy, "pid": proc.pid, "already_running": False}
 
 
-def setup_locira_brain(*, endpoint: str, model: str, track_dir: Path) -> dict[str, Any]:
+def setup_locira_brain(
+    *,
+    endpoint: str,
+    model: str,
+    track_dir: Path,
+    agent: str = "hermes",
+    reasoning: str = "max",
+) -> dict[str, Any]:
     LOCIRA_HOME.mkdir(parents=True, exist_ok=True)
     WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
     (WORKSPACE_DIR / "scratch").mkdir(parents=True, exist_ok=True)
 
     # Install native Hermes MemoryProvider plugin
-    plugin_dst = HERMES_HOME / "plugins" / "locira" / "__init__.py"
-    plugin_dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(PLUGIN_SRC, plugin_dst)
+    if PLUGIN_SRC.is_file():
+        plugin_dst = HERMES_HOME / "plugins" / "locira" / "__init__.py"
+        plugin_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PLUGIN_SRC, plugin_dst)
 
     track_meta = json.loads((track_dir / "track.json").read_text(encoding="utf-8"))
     track_id = track_meta.get("id", "lab")
@@ -355,13 +455,30 @@ def setup_locira_brain(*, endpoint: str, model: str, track_dir: Path) -> dict[st
             "enabled": "false",
         },
     )
-    raw_toml = patch_toml_section(
-        raw_toml,
-        "attention",
-        {
+    if agent == "pi":
+        mapped_thinking = map_reasoning_to_pi_thinking(reasoning)
+        pi_bin = shutil.which("pi") or "/usr/local/bin/pi"
+        attention_updates = {
+            "enabled": "true",
+            "default_autonomy": '"propose"',
+            "executor": '"pi"',
+            "executor_bin": json.dumps(pi_bin),
+            "executor_model": json.dumps(f"local/{model}"),
+            "executor_args": json.dumps(f"--thinking {mapped_thinking} --no-session --no-mcp"),
+            "max_concurrent": "4",
+            "idle_max_concurrent": "4",
+            "ignore_quiet_hours": "true",
+            "dispatch_timeout_secs": "1800",
+            "desktop_notify": "false",
+        }
+    else:
+        attention_updates = {
             "enabled": "true",
             "default_autonomy": '"propose"',
             "executor": '"hermes"',
+            "executor_bin": '""',
+            "executor_model": '""',
+            "executor_args": '""',
             "hermes_profile": '""',
             "hermes_desktop": "false",
             "hermes_yolo": "true",
@@ -370,8 +487,8 @@ def setup_locira_brain(*, endpoint: str, model: str, track_dir: Path) -> dict[st
             "ignore_quiet_hours": "true",
             "dispatch_timeout_secs": "1800",
             "desktop_notify": "false",
-        },
-    )
+        }
+    raw_toml = patch_toml_section(raw_toml, "attention", attention_updates)
     curiosity_updates = {
         "enabled": "true",
         "max_pokes_per_day": "9999",
@@ -463,11 +580,13 @@ def link_hermes_stock_dirs() -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--agent", choices=["hermes", "pi"], default="hermes")
     ap.add_argument("--arm", choices=["control", "locira"], required=True)
     ap.add_argument("--memory-backend", choices=["locira", "hermes-stock", "none"], default=None)
     ap.add_argument("--endpoint", default="http://host.docker.internal:8000/v1")
     ap.add_argument("--model", default="Inkling-2-Mini-IQ4R")
     ap.add_argument("--reasoning", default="max")
+    ap.add_argument("--max-turns", type=int, default=60)
     ap.add_argument("--track-dir", default="/opt/track")
     args = ap.parse_args()
 
@@ -478,57 +597,87 @@ def main() -> int:
     (WORKSPACE_DIR / "scratch").mkdir(parents=True, exist_ok=True)
 
     persistent_stock = False
-    if memory_backend == "hermes-stock":
-        persistent_stock = link_hermes_stock_dirs()
+    if args.agent == "pi":
+        persistent_stock = setup_pi_agent(
+            arm=args.arm,
+            memory_backend=memory_backend,
+            endpoint=args.endpoint,
+            model=args.model,
+            reasoning=args.reasoning,
+            max_turns=args.max_turns,
+        )
+    else:
+        if memory_backend == "hermes-stock":
+            persistent_stock = link_hermes_stock_dirs()
 
-    env_lines = [
-        "OPENAI_API_KEY=local",
-        "WEB_TOOLS_DEBUG=0",
-    ]
-    if memory_backend == "locira":
-        env_lines.append(f"LOCIRA_HOME={LOCIRA_HOME}")
-        if (MODELS_DIR / "manifest.json").exists():
-            env_lines.append(f"LOCIRA_MODELS_DIR={MODELS_DIR}")
-    (HERMES_HOME / ".env").write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+        env_lines = [
+            "OPENAI_API_KEY=local",
+            "WEB_TOOLS_DEBUG=0",
+        ]
+        if memory_backend == "locira":
+            env_lines.append(f"LOCIRA_HOME={LOCIRA_HOME}")
+            if (MODELS_DIR / "manifest.json").exists():
+                env_lines.append(f"LOCIRA_MODELS_DIR={MODELS_DIR}")
+        (HERMES_HOME / ".env").write_text("\n".join(env_lines) + "\n", encoding="utf-8")
 
-    study_cfg = build_hermes_config(
-        arm=args.arm,
-        memory_backend=memory_backend,
-        endpoint=args.endpoint,
-        model=args.model,
-        reasoning=args.reasoning,
-        web_enabled=True,
-        sync_turns=False,
-        read_only=False,
-    )
-    exam_closed_cfg = build_hermes_config(
-        arm=args.arm,
-        memory_backend=memory_backend,
-        endpoint=args.endpoint,
-        model=args.model,
-        reasoning=args.reasoning,
-        web_enabled=False,
-        sync_turns=False,
-        read_only=False,
-    )
-    exam_open_cfg = build_hermes_config(
-        arm=args.arm,
-        memory_backend=memory_backend,
-        endpoint=args.endpoint,
-        model=args.model,
-        reasoning=args.reasoning,
-        web_enabled=True,
-        sync_turns=False,
-        read_only=False,
-    )
+        study_cfg = build_hermes_config(
+            arm=args.arm,
+            memory_backend=memory_backend,
+            endpoint=args.endpoint,
+            model=args.model,
+            reasoning=args.reasoning,
+            web_enabled=True,
+            sync_turns=False,
+            read_only=False,
+            max_turns=args.max_turns,
+        )
+        exam_closed_cfg = build_hermes_config(
+            arm=args.arm,
+            memory_backend=memory_backend,
+            endpoint=args.endpoint,
+            model=args.model,
+            reasoning=args.reasoning,
+            web_enabled=False,
+            sync_turns=False,
+            read_only=False,
+            max_turns=args.max_turns,
+        )
+        exam_open_cfg = build_hermes_config(
+            arm=args.arm,
+            memory_backend=memory_backend,
+            endpoint=args.endpoint,
+            model=args.model,
+            reasoning=args.reasoning,
+            web_enabled=True,
+            sync_turns=False,
+            read_only=False,
+            max_turns=args.max_turns,
+        )
 
-    (HERMES_HOME / "config.yaml").write_text(yaml.safe_dump(study_cfg, sort_keys=False), encoding="utf-8")
-    (HERMES_HOME / "config_study.yaml").write_text(yaml.safe_dump(study_cfg, sort_keys=False), encoding="utf-8")
-    (HERMES_HOME / "config_exam_closed.yaml").write_text(
-        yaml.safe_dump(exam_closed_cfg, sort_keys=False), encoding="utf-8"
-    )
-    (HERMES_HOME / "config_exam_open.yaml").write_text(
-        yaml.safe_dump(exam_open_cfg, sort_keys=False), encoding="utf-8"
+        (HERMES_HOME / "config.yaml").write_text(yaml.safe_dump(study_cfg, sort_keys=False), encoding="utf-8")
+        (HERMES_HOME / "config_study.yaml").write_text(yaml.safe_dump(study_cfg, sort_keys=False), encoding="utf-8")
+        (HERMES_HOME / "config_exam_closed.yaml").write_text(
+            yaml.safe_dump(exam_closed_cfg, sort_keys=False), encoding="utf-8"
+        )
+        (HERMES_HOME / "config_exam_open.yaml").write_text(
+            yaml.safe_dump(exam_open_cfg, sort_keys=False), encoding="utf-8"
+        )
+
+    (STATE_DIR / "agent_meta.json").write_text(
+        json.dumps(
+            {
+                "agent": args.agent,
+                "arm": args.arm,
+                "memory_backend": memory_backend,
+                "endpoint": args.endpoint,
+                "model": args.model,
+                "reasoning": args.reasoning,
+                "max_turns": args.max_turns,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
 
     locira_info: dict[str, Any] = {}
@@ -537,11 +686,14 @@ def main() -> int:
             endpoint=args.endpoint,
             model=args.model,
             track_dir=Path(args.track_dir),
+            agent=args.agent,
+            reasoning=args.reasoning,
         )
         locira_info["persistent"] = (BRAIN_DIR / "locira_home").is_dir()
 
     out = {
         "ok": True,
+        "agent": args.agent,
         "arm": args.arm,
         "memory_backend": memory_backend,
         "persistent_stock": persistent_stock,

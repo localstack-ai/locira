@@ -1,0 +1,16 @@
+FROM locira-hermes-lab-base:latest
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ngspice \
+    kicad \
+    && rm -rf /var/lib/apt/lists/* \
+    && ngspice --version | head -n 2 \
+    && kicad-cli --version
+
+COPY track.json seeds.json practice_tasks.json verify.py /opt/track/
+RUN chmod +x /opt/track/verify.py && chown -R labuser:labuser /opt/track
+
+USER labuser
+WORKDIR /home/labuser

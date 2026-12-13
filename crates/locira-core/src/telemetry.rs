@@ -2,7 +2,7 @@ use crate::traits::TelemetrySink;
 use crate::types::TelemetryEvent;
 use async_trait::async_trait;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 /// Lightweight non-blocking HTTP telemetry forwarder for stdio MCP / CLI -> running `locira ui`.
@@ -51,15 +51,19 @@ impl TelemetrySink for HttpTelemetrySink {
         let addr = self.host_port.clone();
         let path = self.path.clone();
 
-        // Fire-and-forget with 50ms timeout so recall latency is never impacted when UI is closed.
-        let _ = tokio::time::timeout(Duration::from_millis(50), async move {
+        // Complete HTTP request/response handshake briefly so Axum finishes handling before close.
+        let _ = tokio::time::timeout(Duration::from_millis(250), async move {
             if let Ok(mut stream) = TcpStream::connect(&addr).await {
                 let req = format!(
                     "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                let _ = stream.write_all(req.as_bytes()).await;
-                let _ = stream.flush().await;
+                if stream.write_all(req.as_bytes()).await.is_ok() {
+                    let _ = stream.flush().await;
+                    let _ = stream.shutdown().await;
+                    let mut resp = [0u8; 64];
+                    let _ = stream.read(&mut resp).await;
+                }
             }
         })
         .await;

@@ -231,20 +231,28 @@
       });
     },
 
-    connectStream: function (baseUrl, onEvent) {
+    connectStream: function (baseUrl, onEvent, onReconnect) {
       if (!baseUrl) return null;
       var wsUrl = baseUrl.replace(/^http/, "ws") + "/v1/recall/stream";
       var ws = null;
       var closed = false;
+      var hadOpen = false;
       function open() {
         if (closed) return;
         try {
           ws = new WebSocket(wsUrl);
+          ws.onopen = function () {
+            if (hadOpen && typeof onReconnect === "function") onReconnect();
+            hadOpen = true;
+          };
           ws.onmessage = function (ev) {
             try {
               var msg = JSON.parse(ev.data);
               onEvent(msg);
             } catch (e) {}
+          };
+          ws.onerror = function () {
+            try { ws.close(); } catch (_) {}
           };
           ws.onclose = function () {
             if (!closed) setTimeout(open, 2500);
