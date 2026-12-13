@@ -75,14 +75,14 @@ locira recall "API format" --json
 ## 3D Living Brain Visualizer & Quest 3 VR / Mixed Reality
 
 <p align="center">
-  <img src="./docs/assets/locira-brain-viewer.png" alt="Locira 3D Living Brain Visualizer" width="100%" />
+  <img src="./docs/assets/locira-brain-viewer-v1.1.png" alt="Locira 3D Living Brain Visualizer" width="100%" />
 </p>
 
 <p align="center"><em>Launch locally anytime with <code>./scripts/open-viewer.sh</code> — watch all 7 parallel specialist interns fire synaptic traces across anatomical brain lobes in real time.</em></p>
 
 - **Minimalist HUD, Desktop 3D & 7-Constellation Semantic View:** Clean top pills (with dedicated center Live Firing State indicator) and bottom dock with mutually exclusive drawers, structured tooltips showing higher/lower and on/off effects, **7-tab Settings & Controls** (auto-saved globally + 1-click full Backup & Restore), a **6-tab Help Guide**, and seamless switching between the anatomical **Brain Atlas** and structured **Semantic 3D** view labeled by anatomical **Brain Region** across all 7 specialist interns.
 - **Retrace Fly-Through Ride (Last 50 Calls):** Replay any of the last 50 recall or Curiosity calls in 3D: fly smoothly along the ranked **Prefrontal Cortex** finalist path with camera zoom/scroll-to-cursor/middle-mouse-pan, speed presets (`0.1×`–`2×`), always-facing multimodal cards (proximity audio/video), and toggleable thin Brain Region signal lines.
-- **Provisional Outer-Halo & Validation Lock-In:** Self-researched discoveries orbit in a pulsing cyan/violet outer halo around their target lobe or constellation, then smoothly lock inward with a gold-white flash once validated (`loved`) or flash crimson on `flopped`, controlled from the **Discoveries** and **Self** HUD tabs.
+- **Provisional Outer-Halo & Validation Lock-In:** Self-researched discoveries orbit in a pulsing cyan/violet outer halo around their target lobe or constellation, then smoothly lock inward with a gold-white flash once `auto-verified` (from empirical tests, recall usage, sleep, or optional **Discoveries** tab `✓ Verify` / `✕ Debunk` overrides) or flash crimson when `debunked`.
 - **Meta Quest 3 VR (`Enter VR`) & Color Passthrough Mixed Reality (`Enter MR`):** Uses WebXR `immersive-ar` to float a ~1 m holographic 3D brain in your physical room, or `immersive-vr` for a full dark planetarium.
 - **Floating 3D Control Dock & Closeable Memory Cards:** Aim with Quest controllers or hand pinches to toggle `View: Brain` / `View: Semantic`, `Cortex`, `Tracts`, `Team`, `Recenter`, `Close Card`, or `Exit VR`; click any neuron to open a floating 3D memory card with a clickable `✕ Close` pill.
 - **Quest Touch Shortcuts:** Left stick moves X/Z (hold Grip for height Y), Right stick orbits and scales the hologram, **X/A** switches Brain/Semantic layout, **B/Y** closes open cards.
@@ -93,8 +93,9 @@ locira recall "API format" --json
 
 Measured with `0` cloud API calls using local CPU retrieval and local/edge open-weight models. Public benchmarks ran with thinking disabled (`chat_template_kwargs: {"enable_thinking": false}`, `temperature: 0.0`). See full breakdowns, per-category diagnostics, and reproducible scripts in [Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md) and [Why Locira?](./docs/WHY_LOCIRA.md).
 
-| Benchmark | Model & Thinking | Baseline | **Locira v4.0** | Measured Result / CPU Latency |
+| Benchmark | Model & Thinking | Baseline | **Locira** | Measured Result / CPU Latency |
 | :--- | :--- | :---: | :---: | :--- |
+| **Sandboxed Lean 4 Self-Improvement Arena (`5` full 12-task exams, `R11–R12`)** | `Inkling-2-Mini-IQ4R` (`max` reasoning, open-book web) | Hermes Stock `12/12` (`16.67` turns, `197` tools, `171.1s`/task, `1.02M` tok) | **`58/60` (`96.7%`, `3×` `12/12`) · `13.40` turns (`12.92` best)** | **`-19.6%` turns, `-22.5%` tool calls (`152.6`), `-11.7%` time (`151.1s`, best `129.9s`), `-12.8%` tokens (`887k`, best `797k`), `8` autonomously graduated playbooks** ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md) · [Arena README](./lab/README.md)) |
 | **Official `LoCoMo` (`N=1,986` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `60.7%` | **`71.5%` (`1420/1986`)** | **`+10.8 pp`** (`36.46 ms` host CPU `p50` w/ ONNX) |
 | **Official `LongMemEval-S` (`N=500` Full Dataset)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive Flat RAG `66.0%` | **`76.4%` (`382/500`)** | **`+10.4 pp`**; ties or leads all 6 categories (`223.60 ms` CPU `p50`) |
 | **`LongMemEval-S multi-session` + `locira sleep` (`N=30`)** | `Qwen4-35B-A3B-Unbound` (**thinking OFF**) | Naive `16.7%` / Pre-Sleep `36.7%` | **`46.7%` (`14/30`)** | **`3,610`** atomic facts extracted; **`-40%` CPU `p50`** (`217.56 -> 130.32 ms`) |
@@ -105,7 +106,6 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 | **Real Hermes CLI Autonomous Poke E2E (`hermes chat -Q --oneshot`)** | `Qwen4-35B-A3B-Unbound` + `Hermes v1.0.2` | — | **`3` discoveries saved (`4/7` checks)** | Live `hermes` -> `locira mcp` saved `3` `self_researched` discoveries (`0.65`) + queued `discovery_share`; hit `max_turns=20` before `locira_poke_resolve` ([Hermes E2E](./benchmarks/HERMES_LIVE_POKE_RESULTS.md)) |
 | **Warm Persistent ONNX vs. Cold CLI (`500` items)** | Host CPU + ONNX (`bge-small` + `MiniLM`) | Cold CLI `150.97 ms` p50 | **`11.01 ms` p50 / `13.27 ms` p95** | Persistent `locira ui` / `locira mcp` in-memory ONNX (`10.41 ms` internal engine `p50`; [Latency JSON](./benchmarks/warm_onnx_latency.json)) |
 | **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks, ONNX default)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `0–2` reflections), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~150 ms` ONNX recall |
-| **Sandboxed Lean 4 Self-Improvement Arena (`5` full 12-task exams, `R11–R12`)** | `Inkling-2-Mini-IQ4R` (`max` reasoning, open-book web) | Hermes Stock `12/12` (`16.67` turns, `197` tools, `171.1s`/task, `1.02M` tok) | **`58/60` (`96.7%`, `3×` `12/12`) · `13.40` turns (`12.92` best)** | **`-19.6%` turns, `-22.5%` tool calls (`152.6`), `-11.7%` time (`151.1s`, best `129.9s`), `-12.8%` tokens (`887k`, best `797k`), `8` autonomously graduated playbooks** ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md) · [Arena README](./lab/README.md)) |
 | **Fresh 11-Harness Container Install (`ubuntu:26.04`)** | Real fresh installs (`Hermes`, `OpenCode`, `Pi`, `Codex`, `Claude`, `Gemini`) | — | **`11/11` harnesses** | `opencode mcp list` live connected, native Hermes `MemoryProvider`, backups + sibling preservation ([Matrix](./benchmarks/HARNESS_INSTALL_RESULTS.md)) |
 | **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
 
@@ -115,7 +115,7 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
   <img src="./docs/assets/locira-arena-dashboard.png" alt="Locira Sandboxed Self-Improvement Arena Dashboard" width="100%" />
 </p>
 
-<p align="center"><em>Run isolated Docker study + held-out compiler verification loops anytime with <code>./lab/ui.sh</code> — tracks pass rates, turns, tokens, and autonomous brain graduation in real time ([Full Lean 4 Results](./benchmarks/LEAN4_ARENA_RESULTS.md)).</em></p>
+<p align="center"><em>Run isolated Docker study + held-out compiler verification loops anytime with <code>./lab/ui.sh</code> — tracks pass rates, turns, tokens, and autonomous brain graduation in real time (<a href="./benchmarks/LEAN4_ARENA_RESULTS.md">Full Lean 4 Results</a>).</em></p>
 
 ---
 
