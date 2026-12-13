@@ -195,7 +195,7 @@ Designed for offline or overnight execution (automatically scheduled inside `loc
 - When `curiosity.dream_in_sleep = true`, synthesizes `dream_curiosity` research seeds and `self_reflections`.
 
 ### 6.2 Proactive Curiosity, Autonomous Validation & Emergent `locira_self`
-Specified in [`CURIOSITY_AND_SELF_SPEC.md`](./CURIOSITY_AND_SELF_SPEC.md), Locira's opt-in curiosity loop (`curiosity.enabled = false` by default) uses **Option-2 Delegated Architecture**:
+Locira's opt-in curiosity loop (`curiosity.enabled = false` by default) uses **Option-2 Delegated Architecture**:
 1. **CPU Gap Detection:** Scanner #6 inspects high-salience (`min_salience = 0.45`), thinly linked (`<= 1` edge) nodes, contradictions, and user/dream seeds, queuing `CuriosityGap` pokes capped at `score_cap = 0.62` (strictly below deadlines and unresolved SIM) and `max_pokes_per_day = 2` with `max_hop_depth = 2`.
 2. **Read-Only Research & Provisional Ingestion:** External agents research via MCP and store findings as `Origin::SelfResearched` with provisional `initial_research_trust = 0.65`, orbiting in the 3D viewer's outer cyan/violet halo.
 3. **Proactivity Slider (`0.0..=1.0`, default `0.45`):** Governs sharing thresholds (`silent` / `selective` / `eager`) for `DiscoveryShare` notifications without halting quiet graph enrichment.
@@ -338,4 +338,4 @@ During study cycles `1`–`9` + sleep/dreaming, Locira accumulated **`5` permane
 
 ## Further Reading
 - [Operator & Architecture Guide](./GUIDE.md) · [Architecture & Design Philosophy](./ARCHITECTURE.md) · [Why Locira?](./WHY_LOCIRA.md)
-- [Proactive Curiosity & Self-Model Spec](./CURIOSITY_AND_SELF_SPEC.md) · [Sandboxed Arena README](../lab/README.md) · [CHANGELOG](../CHANGELOG.md)
+- [Sandboxed Arena README](../lab/README.md) · [CHANGELOG](../CHANGELOG.md)

@@ -173,7 +173,6 @@ locira recall "API format" --json
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Side-by-side comparison and `0.8B–35B` model scaling ladder
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — CLI/MCP commands, Mastery Gate rules, and setup guide
 - **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Deep dive into multimodal memory, 7-intern pipeline, and sleep
-- **[Proactive Curiosity & Self-Model Spec](./docs/CURIOSITY_AND_SELF_SPEC.md)** — Design spec for self-research pokes, dreaming, and `locira_self`
 - **[Sandboxed Self-Improvement Arena](./lab/README.md)** — Docker evaluation lab ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md))
 - **[All Benchmark Reports](./benchmarks/README.md)** — Raw scorecards (`LoCoMo`, `LongMemEval-S`, `Hard Multi-Model`, `Warm ONNX`, `11-Harness Install`)
 - **Versioning:** Tracked in [`Cargo.toml`](./Cargo.toml) (`1.1.1`) and [`CHANGELOG.md`](./CHANGELOG.md).

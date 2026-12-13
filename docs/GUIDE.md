@@ -167,7 +167,7 @@ Locira exposes `20` tools (`^[A-Za-z0-9_-]{1,64}$`) and `4` MCP resources (`loci
 
 ### Attention Layer ("Pokes"), Proactive Curiosity & Autonomous Dispatch
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) and [CURIOSITY_AND_SELF_SPEC.md](./CURIOSITY_AND_SELF_SPEC.md) for the full design. Quick CLI commands:
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design. Quick CLI commands:
 ```bash
 locira poke scan
 locira poke list
