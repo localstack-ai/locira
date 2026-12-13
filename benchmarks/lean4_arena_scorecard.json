@@ -1,0 +1,620 @@
+{
+  "generated_at": "2026-12-13T02:20:00Z",
+  "track": "lean4",
+  "compiler": "Lean 4.36.0",
+  "model": "Inkling-2-Mini-IQ4R",
+  "reasoning_effort": "max",
+  "exam_web": "on",
+  "time_limit_s": 600,
+  "exams": [
+    {
+      "run_id": "lean4_20261212_113401",
+      "run_number": 9,
+      "cycle": 0,
+      "arm": "control",
+      "label": "Hermes Stock Brain",
+      "passed": 12,
+      "compiled": 12,
+      "total": 12,
+      "pass_rate": 100.0,
+      "avg_turns": 16.67,
+      "avg_elapsed_s": 171.1,
+      "total_elapsed_s": 2053.18,
+      "avg_output_tps": 130.8,
+      "total_tool_calls": 197,
+      "total_tokens": 1017907,
+      "input_tokens": 753247,
+      "output_tokens": 264660,
+      "reasoning_tokens": 192063,
+      "failed_tasks": []
+    },
+    {
+      "run_id": "lean4_20261212_113401",
+      "run_number": 9,
+      "cycle": 0,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 11,
+      "compiled": 11,
+      "total": 12,
+      "pass_rate": 91.7,
+      "avg_turns": 15.75,
+      "avg_elapsed_s": 215.03,
+      "total_elapsed_s": 2580.35,
+      "avg_output_tps": 129.0,
+      "total_tool_calls": 184,
+      "total_tokens": 1147400,
+      "input_tokens": 818105,
+      "output_tokens": 329295,
+      "reasoning_tokens": 279037,
+      "failed_tasks": [
+        "lt11_bst_insert_correct"
+      ]
+    },
+    {
+      "run_id": "lean4_20261212_134517",
+      "run_number": 10,
+      "cycle": 0,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 10,
+      "compiled": 10,
+      "total": 12,
+      "pass_rate": 83.3,
+      "avg_turns": 29.08,
+      "avg_elapsed_s": 203.08,
+      "total_elapsed_s": 2436.92,
+      "avg_output_tps": 126.0,
+      "total_tool_calls": 369,
+      "total_tokens": 2031187,
+      "input_tokens": 1740406,
+      "output_tokens": 290781,
+      "reasoning_tokens": 215027,
+      "failed_tasks": [
+        "lt10_fib_add",
+        "lt11_bst_insert_correct"
+      ]
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 0,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 12,
+      "compiled": 12,
+      "total": 12,
+      "pass_rate": 100.0,
+      "avg_turns": 12.92,
+      "avg_elapsed_s": 133.48,
+      "total_elapsed_s": 1601.81,
+      "avg_output_tps": 127.1,
+      "total_tool_calls": 146,
+      "total_tokens": 796970,
+      "input_tokens": 597527,
+      "output_tokens": 199443,
+      "reasoning_tokens": 160595,
+      "failed_tasks": []
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 2,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 12,
+      "compiled": 12,
+      "total": 12,
+      "pass_rate": 100.0,
+      "avg_turns": 13.08,
+      "avg_elapsed_s": 178.47,
+      "total_elapsed_s": 2141.7,
+      "avg_output_tps": 126.7,
+      "total_tool_calls": 148,
+      "total_tokens": 982595,
+      "input_tokens": 714391,
+      "output_tokens": 268204,
+      "reasoning_tokens": 211895,
+      "failed_tasks": []
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 4,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 11,
+      "compiled": 11,
+      "total": 12,
+      "pass_rate": 91.7,
+      "avg_turns": 13.25,
+      "avg_elapsed_s": 129.94,
+      "total_elapsed_s": 1559.3,
+      "avg_output_tps": 108.6,
+      "total_tool_calls": 152,
+      "total_tokens": 813138,
+      "input_tokens": 646258,
+      "output_tokens": 166880,
+      "reasoning_tokens": 130722,
+      "failed_tasks": [
+        "lt11_bst_insert_correct"
+      ]
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 0,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 11,
+      "compiled": 11,
+      "total": 12,
+      "pass_rate": 91.7,
+      "avg_turns": 13.75,
+      "avg_elapsed_s": 162.0,
+      "total_elapsed_s": 1943.96,
+      "avg_output_tps": 106.3,
+      "total_tool_calls": 157,
+      "total_tokens": 869082,
+      "input_tokens": 665520,
+      "output_tokens": 203562,
+      "reasoning_tokens": 165874,
+      "failed_tasks": [
+        "lt11_bst_insert_correct"
+      ]
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 2,
+      "arm": "locira",
+      "label": "Locira v1.1.0",
+      "passed": 12,
+      "compiled": 12,
+      "total": 12,
+      "pass_rate": 100.0,
+      "avg_turns": 14.0,
+      "avg_elapsed_s": 151.82,
+      "total_elapsed_s": 1821.83,
+      "avg_output_tps": 126.2,
+      "total_tool_calls": 160,
+      "total_tokens": 975364,
+      "input_tokens": 748564,
+      "output_tokens": 226800,
+      "reasoning_tokens": 180511,
+      "failed_tasks": []
+    }
+  ],
+  "locira_r11_r12_aggregate": {
+    "exam_count": 5,
+    "total_task_runs": 60,
+    "total_passed": 58,
+    "pass_rate": 96.7,
+    "sweeps_12_of_12": 3,
+    "avg_turns": 13.4,
+    "best_turns": 12.92,
+    "avg_tool_calls": 152.6,
+    "best_tool_calls": 146,
+    "avg_elapsed_s": 151.1,
+    "best_elapsed_s": 129.94,
+    "avg_total_tokens": 887430,
+    "best_total_tokens": 796970
+  },
+  "deltas_vs_stock_r9c0": {
+    "turns_pct": -19.6,
+    "best_turns_pct": -22.5,
+    "tool_calls_pct": -22.5,
+    "elapsed_s_pct": -11.7,
+    "tokens_pct": -12.8,
+    "best_tokens_pct": -21.7
+  },
+  "per_task_comparison": [
+    {
+      "task_id": "lt10_fib_add",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 6,
+        "elapsed_s": 79.49,
+        "total_tokens": 37975,
+        "tool_calls": 5
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 14.8,
+        "avg_elapsed_s": 182.9,
+        "avg_total_tokens": 91510,
+        "avg_tool_calls": 13.8
+      }
+    },
+    {
+      "task_id": "lt11_bst_insert_correct",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 46,
+        "elapsed_s": 630.05,
+        "total_tokens": 257755,
+        "tool_calls": 47
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 3,
+        "runs": 5,
+        "avg_turns": 33.0,
+        "avg_elapsed_s": 529.6,
+        "avg_total_tokens": 214926,
+        "avg_tool_calls": 32.6
+      }
+    },
+    {
+      "task_id": "lt12_gcd_dvd",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 31,
+        "elapsed_s": 281.96,
+        "total_tokens": 147145,
+        "tool_calls": 31
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 17.6,
+        "avg_elapsed_s": 260.8,
+        "avg_total_tokens": 96234,
+        "avg_tool_calls": 16.8
+      }
+    },
+    {
+      "task_id": "lt1_rev_acc",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 11,
+        "elapsed_s": 55.11,
+        "total_tokens": 36118,
+        "tool_calls": 10
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 8.0,
+        "avg_elapsed_s": 37.7,
+        "avg_total_tokens": 31787,
+        "avg_tool_calls": 7.6
+      }
+    },
+    {
+      "task_id": "lt2_tree_inorder_mirror",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 11,
+        "elapsed_s": 28.85,
+        "total_tokens": 36508,
+        "tool_calls": 11
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 8.8,
+        "avg_elapsed_s": 30.1,
+        "avg_total_tokens": 31870,
+        "avg_tool_calls": 8.0
+      }
+    },
+    {
+      "task_id": "lt3_sum_squares",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 16,
+        "elapsed_s": 90.85,
+        "total_tokens": 77487,
+        "tool_calls": 16
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 6.8,
+        "avg_elapsed_s": 22.5,
+        "avg_total_tokens": 22844,
+        "avg_tool_calls": 5.8
+      }
+    },
+    {
+      "task_id": "lt4_filter_length",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 13,
+        "elapsed_s": 48.66,
+        "total_tokens": 43042,
+        "tool_calls": 12
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 7.6,
+        "avg_elapsed_s": 19.6,
+        "avg_total_tokens": 27766,
+        "avg_tool_calls": 6.8
+      }
+    },
+    {
+      "task_id": "lt5_cantor",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 5,
+        "elapsed_s": 19.79,
+        "total_tokens": 17120,
+        "tool_calls": 5
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 9.2,
+        "avg_elapsed_s": 40.1,
+        "avg_total_tokens": 39874,
+        "avg_tool_calls": 8.8
+      }
+    },
+    {
+      "task_id": "lt6_insertion_sort_sorted",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 17,
+        "elapsed_s": 452.04,
+        "total_tokens": 163343,
+        "tool_calls": 16
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 17.2,
+        "avg_elapsed_s": 349.8,
+        "avg_total_tokens": 133173,
+        "avg_tool_calls": 16.6
+      }
+    },
+    {
+      "task_id": "lt7_insertion_sort_count",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 8,
+        "elapsed_s": 61.69,
+        "total_tokens": 36419,
+        "tool_calls": 8
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 10.2,
+        "avg_elapsed_s": 77.2,
+        "avg_total_tokens": 52634,
+        "avg_tool_calls": 10.0
+      }
+    },
+    {
+      "task_id": "lt8_vect_append_toList",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 6,
+        "elapsed_s": 68.84,
+        "total_tokens": 30932,
+        "tool_calls": 6
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 13.6,
+        "avg_elapsed_s": 115.2,
+        "avg_total_tokens": 64977,
+        "avg_tool_calls": 12.8
+      }
+    },
+    {
+      "task_id": "lt9_expr_compiler_correct",
+      "stock_baseline": {
+        "passed": true,
+        "turns": 30,
+        "elapsed_s": 235.85,
+        "total_tokens": 134063,
+        "tool_calls": 30
+      },
+      "locira_r11_r12_avg": {
+        "passed_count": 5,
+        "runs": 5,
+        "avg_turns": 14.0,
+        "avg_elapsed_s": 148.1,
+        "avg_total_tokens": 79835,
+        "avg_tool_calls": 13.0
+      }
+    }
+  ],
+  "study_history": [
+    {
+      "run_id": "lean4_20261212_113401",
+      "run_number": 9,
+      "cycle": 1,
+      "global_cycle": 1,
+      "task_id": "lp1_nat_sum_gauss",
+      "locira_passed": true,
+      "control_passed": true,
+      "locira_tokens": 108249,
+      "control_tokens": 58736,
+      "locira_turns": 23,
+      "control_turns": 15,
+      "locira_action": "lesson_added",
+      "sleep_ran": false
+    },
+    {
+      "run_id": "lean4_20261212_113401",
+      "run_number": 9,
+      "cycle": 2,
+      "global_cycle": 2,
+      "task_id": "lp2_list_rev_rev",
+      "locira_passed": true,
+      "control_passed": true,
+      "locira_tokens": 98575,
+      "control_tokens": 47284,
+      "locira_turns": 17,
+      "control_turns": 13,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 1,
+      "global_cycle": 4,
+      "task_id": "lp4_even_add",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 502007,
+      "control_tokens": 0,
+      "locira_turns": 115,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 2,
+      "global_cycle": 5,
+      "task_id": "lp5_foldl_append",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 544482,
+      "control_tokens": 0,
+      "locira_turns": 132,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 3,
+      "global_cycle": 6,
+      "task_id": "lp6_inj_comp",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 229117,
+      "control_tokens": 0,
+      "locira_turns": 56,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_172346",
+      "run_number": 11,
+      "cycle": 4,
+      "global_cycle": 7,
+      "task_id": "lp7_map_append",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 48978,
+      "control_tokens": 0,
+      "locira_turns": 11,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 1,
+      "global_cycle": 8,
+      "task_id": "lp8_pow2_gt",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 102237,
+      "control_tokens": 0,
+      "locira_turns": 18,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 2,
+      "global_cycle": 9,
+      "task_id": "lp9_option_monad_assoc",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 109845,
+      "control_tokens": 0,
+      "locira_turns": 20,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 3,
+      "global_cycle": 10,
+      "task_id": "lp10_rtc_trans",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 82460,
+      "control_tokens": 0,
+      "locira_turns": 19,
+      "control_turns": 0,
+      "locira_action": "lesson_added",
+      "sleep_ran": true
+    },
+    {
+      "run_id": "lean4_20261212_192634",
+      "run_number": 12,
+      "cycle": 4,
+      "global_cycle": 11,
+      "task_id": "lp1_nat_sum_gauss",
+      "locira_passed": true,
+      "control_passed": null,
+      "locira_tokens": 82780,
+      "control_tokens": 0,
+      "locira_turns": 20,
+      "control_turns": 0,
+      "locira_action": "lesson_success",
+      "sleep_ran": true
+    }
+  ],
+  "brain_state_lean4_v2": {
+    "permanent": {
+      "items": 70,
+      "links": 70,
+      "lessons_by_stage": {
+        "candidate": 1,
+        "graduated": 5,
+        "probationary": 1
+      },
+      "graduated_titles": [
+        "Lean 4 boolean-list-filter length induction",
+        "Accumulator-generalized induction in Lean 4 (List)",
+        "Insertion-sort count/invariant preservation in Lean 4 core",
+        "Well-founded Nat recursion (termination_by) proofs in plain Lean 4 core",
+        "Count-invariance of insertionSort via fixed-head insertNat helper"
+      ],
+      "self_researched_total": 0
+    },
+    "project": {
+      "items": 237,
+      "links": 360,
+      "lessons_by_stage": {
+        "candidate": 128,
+        "graduated": 8,
+        "probationary": 3
+      },
+      "graduated_titles": [
+        "Lean 4 boolean-list-filter length induction",
+        "Accumulator-generalized induction in Lean 4 (List)",
+        "Sorted-list insertion proofs in plain Lean 4 core",
+        "Count-invariance of insertionSort via fixed-head insertNat helper",
+        "Well-founded Nat recursion (termination_by) proofs in plain Lean 4 core",
+        "Tree inorder/mirror identity proofs (Lean 4 core)",
+        "Lean 4 BST insertion invariant proofs",
+        "Insertion-sort count/invariant preservation in Lean 4 core"
+      ],
+      "self_researched_total": 29
+    }
+  }
+}

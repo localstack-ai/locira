@@ -2,6 +2,12 @@
 
 Runs two identical, strictly sandboxed single-agent Hermes containers (`control` vs. `locira`) side-by-side against your local LLM (`Qwen4-35B-A3B-Unbound`), with live web search (`ddgs`), deterministic ground-truth verification, and held-out closed-book exams.
 
+<p align="center">
+  <img src="../docs/assets/locira-arena-dashboard.png" alt="Locira Sandboxed Self-Improvement Arena Dashboard" width="100%" />
+</p>
+
+- **Latest Verified Benchmark Report:** [Sandboxed Lean 4 Arena Results](../benchmarks/LEAN4_ARENA_RESULTS.md) ([Scorecard JSON](../benchmarks/lean4_arena_scorecard.json))
+
 ## Quick Start
 
 ```bash

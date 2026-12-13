@@ -105,9 +105,17 @@ Measured with `0` cloud API calls using local CPU retrieval and local/edge open-
 | **Real Hermes CLI Autonomous Poke E2E (`hermes chat -Q --oneshot`)** | `Qwen4-35B-A3B-Unbound` + `Hermes v1.0.2` | — | **`3` discoveries saved (`4/7` checks)** | Live `hermes` -> `locira mcp` saved `3` `self_researched` discoveries (`0.65`) + queued `discovery_share`; hit `max_turns=20` before `locira_poke_resolve` ([Hermes E2E](./benchmarks/HERMES_LIVE_POKE_RESULTS.md)) |
 | **Warm Persistent ONNX vs. Cold CLI (`500` items)** | Host CPU + ONNX (`bge-small` + `MiniLM`) | Cold CLI `150.97 ms` p50 | **`11.01 ms` p50 / `13.27 ms` p95** | Persistent `locira ui` / `locira mcp` in-memory ONNX (`10.41 ms` internal engine `p50`; [Latency JSON](./benchmarks/warm_onnx_latency.json)) |
 | **Live Proactive Curiosity + Sleep Dreaming (`12` E2E checks, ONNX default)** | `Qwen4-35B-A3B-Unbound` & `Inkling-2-Mini-IQ4R` | — | **`12/12` on both** | Live Sleep Dreaming (`2–3` seeds, `0–2` reflections), Option-2 poke, `0.65 -> 0.85 / 0.3` trust, `~150 ms` ONNX recall |
-| **Sandboxed Lean 4 Self-Improvement Arena (`5` full 12-task exams, `R11–R12`)** | `Inkling-2-Mini-IQ4R` (`max` reasoning, open-book web) | Hermes Stock `12/12` (`16.67` turns, `197` tools, `171.1s`/task, `1.02M` tok) | **`58/60` (`96.7%`, `3×` `12/12`) · `13.40` turns (`12.92` best)** | **`-19.6%` turns, `-22.5%` tool calls (`152.6`), `-11.7%` time (`151.1s`, best `129.9s`), `-12.8%` tokens (`887k`, best `797k`), `8` autonomously graduated playbooks** ([Arena README](./lab/README.md)) |
+| **Sandboxed Lean 4 Self-Improvement Arena (`5` full 12-task exams, `R11–R12`)** | `Inkling-2-Mini-IQ4R` (`max` reasoning, open-book web) | Hermes Stock `12/12` (`16.67` turns, `197` tools, `171.1s`/task, `1.02M` tok) | **`58/60` (`96.7%`, `3×` `12/12`) · `13.40` turns (`12.92` best)** | **`-19.6%` turns, `-22.5%` tool calls (`152.6`), `-11.7%` time (`151.1s`, best `129.9s`), `-12.8%` tokens (`887k`, best `797k`), `8` autonomously graduated playbooks** ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md) · [Arena README](./lab/README.md)) |
 | **Fresh 11-Harness Container Install (`ubuntu:26.04`)** | Real fresh installs (`Hermes`, `OpenCode`, `Pi`, `Codex`, `Claude`, `Gemini`) | — | **`11/11` harnesses** | `opencode mcp list` live connected, native Hermes `MemoryProvider`, backups + sibling preservation ([Matrix](./benchmarks/HARNESS_INSTALL_RESULTS.md)) |
 | **Synthetic Lexical Engine (`locira bench --items 1000`)** | Host CPU only (no LLM) | — | **`1.24 ms` p50 / `1.72 ms` p95** | Zero-download `FTS5 + int8` 7-intern recall (`1,050 ms` 1k ingest) |
+
+### Sandboxed Self-Improvement Arena (`./lab`)
+
+<p align="center">
+  <img src="./docs/assets/locira-arena-dashboard.png" alt="Locira Sandboxed Self-Improvement Arena Dashboard" width="100%" />
+</p>
+
+<p align="center"><em>Run isolated Docker study + held-out compiler verification loops anytime with <code>./lab/ui.sh</code> — tracks pass rates, turns, tokens, and autonomous brain graduation in real time ([Full Lean 4 Results](./benchmarks/LEAN4_ARENA_RESULTS.md)).</em></p>
 
 ---
 
@@ -184,6 +192,7 @@ Because a Locira brain is pure portable data (`SQLite` + `JSONL`, `.ctxpack`, an
 - **[11-Harness Fresh Install Verification](./benchmarks/HARNESS_INSTALL_RESULTS.md)** — Clean container installs (`Hermes v1.0.2`, `OpenCode 1.19.6`, `Pi 0.73.1`, `Codex 0.177.1`, `Claude Code 2.1.341`, `Gemini CLI 0.73.0`, + 5 IDE/Desktop configs)
 - **[Proactive Curiosity & Emergent Self-Model Spec](./docs/CURIOSITY_AND_SELF_SPEC.md)** — Full design specification for Option-2 research pokes, Dreaming, Discovery Gate, `locira_self`, and 3D outer-halo visualization
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Architecture comparison, local model scaling ladder (`0.8B–35B`), and honest boundaries
+- **[Sandboxed Lean 4 Self-Improvement Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md)** — Runs #9–#12 comparative metrics (`58/60`, `-19.6%` turns, `-22.5%` tool calls), `8` graduated Lean 4 playbooks, and measured per-turn recall footprint
 - **[Sandboxed Self-Improvement Arena](./lab/README.md)** — Dockerized Control Center, containerized 3D Brain Viewer, and Lean 4 + Zig self-improvement evaluation harness
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — Dual-brain storage, Mastery Gate math, 3D Brain controls, and MCP setup
 - **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Cognitive recall model, multimodal memory (images/audio/video/docs), Attention Layer, 7-intern pipeline, bi-temporal beliefs, and sleep consolidation
