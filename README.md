@@ -10,8 +10,9 @@
 
 **Locira gives any AI assistant a real, local brain on your computer so it actually remembers your projects, learns from its mistakes, and gets smarter over time — without needing the cloud.**
 
-> **Looking for the deep technical details, math formulas, and full benchmark tables?**
-> Read the **[Locira Technical Paper](./docs/TECHNICAL_PAPER.md)** for the complete architecture, scoring equations, database design, and evaluation numbers.
+> **Research & Technical Papers:**
+> - **[Train Brains, Not Models](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Research position paper on decoupling fluid reasoning from crystallized expertise so any fast, competent model can learn arbitrary verifiable domains.
+> - **[Locira Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, scoring equations, database design, and full benchmark tables.
 
 > **Heads Up:**
 > - **Work in progress:** Locira is still being built and improved, so features and commands can change.
@@ -165,6 +166,7 @@ locira recall "API format" --json
 
 ## Want the Nerd Details?
 
+- **[Train Brains, Not Models (Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Why we should train portable brains rather than static model weights
 - **[Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, math equations, schema, and full benchmark tables
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Side-by-side comparison and `0.8B–35B` model scaling ladder
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — CLI/MCP commands, Mastery Gate rules, and setup guide
