@@ -17,6 +17,8 @@ Empirical evidence across Locira's evaluation suite supports this thesis without
 3. **Compounding Agent Efficiency:** In the Sandboxed Lean `4.36.0` Arena (`Inkling-2-Mini-IQ4R`, `5` full 12-task exams, Runs #11–#12), a trained Locira brain achieves **`58/60 (96.7%)`** (`3× 12/12`) while cutting average turns by **`-19.6%`**, tool calls by **`-22.5%`**, wall-clock time by **`-11.7%`**, and total tokens by **`-12.8%`** relative to the stock `12/12` baseline, injecting only `~1,000` tokens (`~0.5%` of context).
 4. **Zero-Retraining Cross-Harness Brain Transplants:** In a coupled SPICE + KiCad 9 PCB engineering environment (`pcb-spice`), a `425`-item, `1,490`-link brain grown organically by **Hermes Agent** was transplanted without weight updates into **Pi Coding Agent (`1.10.0`)** running the same fast local model (`reasoning=low`, `116.8–144.6 tok/s`), immediately transferring verified failure mechanisms and recall tooling across harnesses.
 
+More broadly, this same paradigm extends naturally beyond software and hardware engineering to **everyday personal/work assistants** (where value is dominated by private, user-specific workflows) and **scientific research** (where paper ingestion, sleep-driven hypothesis synthesis, and empirical falsification let a structured brain evolve scientific theories across models and sessions without gradient updates)—provided an external reality check (verifier, dataset, or human feedback) anchors what graduates into permanent memory.
+
 ---
 
 ## 1. Introduction: The Parametric Conflation Fallacy
@@ -57,7 +59,7 @@ What must the base model be able to do without further weight training? Empirica
 3. **Causal Error Attribution:** Reading deterministic verifier diagnostics (compiler errors, exit codes, failing assertions) and adjusting targeted parameters rather than repeating identical edits.
 4. **Sub-Second Turn Latency (High TPS):** Generating reasoning + tool arguments rapidly enough to iterate within practical wall-clock limits.
 
-Below $\theta^*$ (Section 6.1), small models (`<1B`) can be confused by negative-example priming unless briefings omit failure snippets. Above $\theta^*$ (`2B–35B+`), models behave like general-purpose **CPUs for reasoning**, while the trained cognitive brain $B_t$ serves as **structured, executable RAM/disk**.
+Below $\theta^*$ (Section 7), small models (`<1B`) can be confused by negative-example priming unless briefings omit failure snippets. Above $\theta^*$ (`2B–35B+`), models behave like general-purpose **CPUs for reasoning**, while the trained cognitive brain $B_t$ serves as **structured, executable RAM/disk**.
 
 ### 2.3 Why Speed Is a Learning Multiplier
 
@@ -170,7 +172,42 @@ Across organic, `--no-seeds` Hermes Agent runs (`Runs #13–#16`) on `pcb-spice`
 
 ---
 
-## 5. Economics: Depreciating Weights vs. Appreciating Brains
+## 5. Generalizing Across All Domains: Everyday AI, Scientific Theory Evolution & the Verifier Spectrum
+
+Although benchmarked first on verifiable software, hardware, and long-horizon QA tasks, the Competent-Core / Trained-Brain split applies to **almost any subject**. What changes across domains is not whether the cognitive brain can learn, but **what acts as the verifier** ($V$) preventing accumulated memory from drifting into an echo chamber.
+
+### 5.1 Everyday Useful AI (Personal & Operational Workflows)
+
+In day-to-day knowledge work, administration, and personal assistance, task difficulty is typically **80% local crystallized context ($G_c$)** and **20% raw fluid reasoning ($G_f$)**. Your writing style, calendar conventions, vendor preferences, folder layout, machine quirks, and past mistakes will never appear in a foundation model's pretraining weights.
+
+In everyday settings, **the user and real-world execution outcomes act as the verifier**. Each natural correction (*"never send without a purchase-order line"*, *"summarize concisely as 3 bullets"*, *"that fix worked"*) functions as a Mastery Gate promotion or Amygdala warning. Over weeks of ordinary use, a fast, competent local model plugged into a well-trained personal brain becomes substantially more useful than a stateless frontier model that forgets your life and workflow every morning.
+
+### 5.2 Scientific Literature Synthesis & Evolving Theories
+
+The scientific method itself mirrors a Mastery-Gated, bi-temporal cognitive brain:
+
+- **Literature Ingestion $\rightarrow$ Bi-Temporal Claim Graph (`belief_triples` + `--as-of`):** As an agent reads papers, claims are stored with explicit experimental conditions, sample sizes, provenance, and temporal supersession edges (`who observed what`, `under which assumptions`, and `which replication refuted or refined an earlier claim`). Instead of blending 2005 and 2026 findings inside static embeddings, time-scoped beliefs preserve how consensus evolved.
+- **Hypothesis Synthesis $\rightarrow$ Sleep, Dreaming & Proactive Curiosity:** During offline consolidation, cross-topic graph bridges surface contradictions, unexamined analogies, and open variables across separate subfields. Dreaming and Curiosity queue concrete questions at *provisional* trust (`0.65`) rather than asserting guesses as settled knowledge.
+- **Theory Evolution $\rightarrow$ Empirical Falsification & Amygdala Quarantine:**
+  - *Computational and Formal Sciences* (mathematics/Lean, physics and circuit simulation, bioinformatics, climate/molecular modeling, data science): the agent can execute simulators, solvers, and held-out statistical checks autonomously—promoting surviving mechanistic laws through multi-run verification while quarantining refuted formulations into Amygdala warnings so dead ends are not repeated.
+  - *Experimental and Wet-Lab Sciences* (biology, chemistry, medicine, materials): where physical apparatus sits outside the computer, the brain still compounds value by tracking competing hypotheses, surfacing empirical contradictions across newer studies, and proposing discriminating experiments—keeping hypotheses explicitly `provisional` until physical lab measurements confirm or refute them.
+
+### 5.3 The Verifier Spectrum (Why External Grounding Matters)
+
+For any domain, a cognitive brain grows **truer** rather than merely more confident only when promotions are anchored by reality checks external to the model's own prose:
+
+| Domain | External Reality Check (Verifier $V$) | What Graduates Into the Trained Brain |
+| :--- | :--- | :--- |
+| **Coding, Math & Hardware Engineering** | Compilers, unit tests, `ngspice`, `kicad-cli`, Lean kernel | Exact syntax constraints, verified recipes, failure scar tissue |
+| **Computational & Data Sciences** | Simulators, numerical solvers, held-out predictions | Mechanistic laws, validity regimes, refuted approximations |
+| **Literature & Experimental Science** | Replications, newer empirical papers, physical lab results | Evolving belief graphs, competing theories, test designs |
+| **Everyday Personal & Work AI** | User corrections, approvals, real-world task outcomes | Workflows, formatting preferences, tools, domain habits |
+
+The general principle holds cleanly: **models supply the engine to think, while brains supply the continuity to learn.** Any fast model capable of reading honestly, invoking tools, and revising provisional beliefs when contradicted by evidence can specialize across arbitrary subjects—carrying its entire accumulated expertise across future model upgrades.
+
+---
+
+## 6. Economics: Depreciating Weights vs. Appreciating Brains
 
 Treating $G_c$ as an external artifact flips AI infrastructure from a **depreciating expense** into **compounding institutional equity**:
 
@@ -186,19 +223,19 @@ Put bluntly: **base models are rapidly commoditizing; verified operational brain
 
 ---
 
-## 6. Honest Boundaries: Failure Modes & Where Model Training Still Matters
+## 7. Honest Boundaries: Failure Modes & Where Model Training Still Matters
 
 A credible thesis must state cleanly where training brains *fails* and where base-model training remains indispensable:
 
 1. **Below the Fluid Competence Floor ($\theta < \theta^*$):** When a model is too small to distinguish warnings from instructions, external memory can hurt. On `Qwen3.5-0.8B` executable Python coding, verbatim `DO NOT DO` snippets degraded accuracy (`6/10` vs. `9/10` Naive RAG) via negative-example priming until `--small-model` redacted warning bodies and `anti_pattern` fields (`6/10 -> 7/10`). Base post-training still matters to make small models (`1B–4B`) reliable tool-callers and schema followers.
 2. **Turn-1 Unmapped Frontier Discovery:** When a problem has zero relevant prior memory *and* requires deep novel synthesis on turn 1 (`PolicyCeiling` failures in SIM), a brain cannot recall what nobody has ever solved. Strong base-model reasoning ($G_f$) creates the *first* verified solution—and a trained brain then **amortizes** that breakthrough to every fast model thereafter.
-3. **Non-Verifiable / Subjective Domains:** Mastery Gates (`>=3/3` wins) and Autonomous Curiosity require deterministic oracles or empirical falsifiability (`ngspice`, `kicad-cli`, `lean`, unit tests). Purely aesthetic or open-ended prose domains lack hard verification signals and risk accumulating ungrounded heuristics.
+3. **Ungrounded or Zero-Feedback Domains:** In personal workflows, human corrections provide the verifier signal (Section 5.1). Conversely, in purely subjective or isolated tasks that lack *both* deterministic oracles and user/experimental feedback, Mastery Gates cannot distinguish insight from fluent rationalization—so hypotheses must remain provisional rather than auto-graduated.
 4. **Distillation Feedback-Loop Hygiene:** External brains learn *fast*—including from poorly filtered telemetry if hooks are careless. During early `pcb-spice` runs (`R14–R15`), naive end-of-session distillation logged `[LOCIRA CURIOSITY RESEARCH POKE]` logs and `{"brief_id": ...}` JSON strings from `memory_recall` outputs as synthetic session warnings whenever they contained substring tokens like `"error"`, creating noisy self-referential memory items until explicit poke/tool-output noise filters were added in both Hermes and Pi hooks. Brain engineering requires strict signal hygiene just as model training requires clean data curation.
 5. **Adversarial Abstention vs. Semantic Recall:** Dense neural recall (`bge-small` + `MiniLM`) surfaces topically adjacent evidence (`81.6%` on `LoCoMo` Cat-5 adversarial abstention vs. `85.9%` strict lexical TF-IDF), showing that strict confidence gating remains necessary when abstaining on false premises.
 
 ---
 
-## 7. Research Agenda for Brain-Centric AI
+## 8. Research Agenda for Brain-Centric AI
 
 Shifting focus from retraining weights to engineering trainable brains opens four high-leverage research directions:
 
@@ -209,9 +246,9 @@ Shifting focus from retraining weights to engineering trainable brains opens fou
 
 ---
 
-## 8. Conclusion
+## 9. Conclusion
 
-Intelligence in production is not a static forward pass through `100B` frozen weights; it is a closed loop between **fast, competent fluid reasoning** and **verified, sleep-consolidated, portable expertise**. Trying to cram every private API, compiler quirk, and empirical scar into model weights fights against the geometry of gradient descent and throws away engineering equity with every new checkpoint release.
+Intelligence in production is not a static forward pass through `100B` frozen weights; it is a closed loop between **fast, competent fluid reasoning** and **verified, sleep-consolidated, portable expertise**. Whether assisting a user with daily work, evolving scientific hypotheses against literature and simulation, or mastering complex engineering toolchains, trying to cram every volatile detail into model weights fights gradient descent and discards institutional equity with every checkpoint release.
 
 Empirical evidence from Locira—spanning public `LoCoMo`/`LongMemEval-S` evaluations, `0.8B–35B` multi-era scaling ladders, Lean `4.36.0` proof arenas, and `Hermes -> Pi` hardware-engineering brain transplants—points to a simpler architecture: **make the base model competent and fast, keep its weights frozen, and train the brain.**
 

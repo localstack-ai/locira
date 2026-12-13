@@ -11,7 +11,8 @@
 **Locira gives any AI assistant a real, local brain on your computer so it actually remembers your projects, learns from its mistakes, and gets smarter over time — without needing the cloud.**
 
 > **Research & Technical Papers:**
-> - **[Train Brains, Not Models](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Research position paper on decoupling fluid reasoning from crystallized expertise so any fast, competent model can learn arbitrary verifiable domains.
+> - **[Train Brains, Not Models (Plain-English Edition)](./docs/TRAIN_BRAINS_NOT_MODELS_SIMPLE.md)** — Quick, jargon-free overview of why fast competent models + portable brains beat retraining weights across coding, everyday AI, and science.
+> - **[Train Brains, Not Models (Full Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Complete thesis, math framing, empirical benchmarks, cross-harness transplants, and honest limits.
 > - **[Locira Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, scoring equations, database design, and full benchmark tables.
 
 > **Heads Up:**
@@ -166,6 +167,7 @@ locira recall "API format" --json
 
 ## Want the Nerd Details?
 
+- **[Train Brains, Not Models — Plain English](./docs/TRAIN_BRAINS_NOT_MODELS_SIMPLE.md)** — Jargon-free companion on why we should train portable brains instead of model weights
 - **[Train Brains, Not Models (Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Why we should train portable brains rather than static model weights
 - **[Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, math equations, schema, and full benchmark tables
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Side-by-side comparison and `0.8B–35B` model scaling ladder
