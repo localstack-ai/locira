@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use locira_core::ambient::{discover_transcript_files, extract_ambient_signals};
 use locira_core::attention::{build_poke_prompt, dispatch_poke_with_log_and_env};
 use locira_core::belief::parse_as_of_timestamp;
+use locira_core::brains::slugify_brain_id;
 use locira_core::rsi::evaluate_verification_check;
 use locira_core::types::{
     AttentionStatus, AutonomyLevel, BrainRegion, CapabilityTier, EdgeRel, EvidenceRequest,
@@ -22,8 +23,9 @@ use locira_media::ingest_file;
 use locira_server::{serve, AppState, BroadcastTelemetrySink};
 use locira_store_sqlite::jsonl::{read_records_dedup, JsonlRecord};
 use locira_store_sqlite::{
-    create_brain_backup, export_ctxpack_with_meta, import_ctxpack_with_trust, inspect_ctxpack,
-    restore_brain_backup, DualBrainStore,
+    create_brain_backup, export_ctxpack_full, import_ctxpack_bytes_with_trust,
+    import_ctxpack_with_trust, inspect_ctxpack, inspect_ctxpack_bytes, restore_brain_backup,
+    DualBrainStore,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -45,6 +47,33 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum DreamCmd {
+    /// Show recent Dream Lab runs
+    Status,
+    /// List Dream Lab proposals
+    Proposals {
+        #[arg(long, default_value = "pending")]
+        status: String,
+    },
+    /// Approve a pending Dream proposal (or --all)
+    Approve {
+        id: Option<i64>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Reject a pending Dream proposal
+    Reject { id: i64 },
+    /// Apply a tested repo_patch proposal
+    ApplyPatch { id: i64 },
+    /// Rollback a Dream run by ID
+    Rollback {
+        run_id: i64,
+        #[arg(long)]
+        permanent: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum Commands {
     /// Initialize .locira/ in the project directory and register in Permanent Brain
     Init {
@@ -52,6 +81,8 @@ enum Commands {
         name: Option<String>,
         #[arg(long)]
         summary: Option<String>,
+        #[arg(long)]
+        tags: Option<String>,
     },
     /// Ingest an image, audio, video, or document into memory
     Ingest {
@@ -68,7 +99,7 @@ enum Commands {
         image: Option<PathBuf>,
         #[arg(long, default_value = "fast")]
         depth: String,
-        #[arg(long, default_value_t = 1500)]
+        #[arg(long, default_value_t = 0)]
         budget: usize,
         #[arg(long)]
         session: Option<String>,
@@ -80,6 +111,11 @@ enum Commands {
         as_of: Option<String>,
         #[arg(long)]
         small_model: bool,
+    },
+    /// Manage Dream Lab runs, proposals, and rollbacks
+    Dream {
+        #[command(subcommand)]
+        cmd: DreamCmd,
     },
     /// Remember a typed memory
     Remember {
@@ -97,6 +133,10 @@ enum Commands {
         pin: bool,
         #[arg(long = "anchor")]
         anchors: Vec<String>,
+        #[arg(long)]
+        origin: Option<String>,
+        #[arg(long)]
+        metadata_json: Option<String>,
     },
     /// Manage procedural lessons and Mastery Gate transitions
     Lesson {
@@ -403,6 +443,8 @@ enum PokeCmd {
         #[arg(long)]
         done: bool,
         #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
         snooze: Option<f64>,
         #[arg(long)]
         note: Option<String>,
@@ -509,10 +551,14 @@ enum LessonCmd {
         success: bool,
         #[arg(long)]
         failure: bool,
+        #[arg(long)]
+        partial: bool,
         #[arg(long, default_value = "cli_s2")]
         session: String,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long)]
+        verify_output: Option<String>,
     },
 }
 
@@ -524,6 +570,13 @@ enum ProjectsCmd {
         dst_id: i64,
         #[arg(long, default_value = "references_project")]
         rel: String,
+    },
+    /// Set trigger tags for a registered project or sub-brain
+    Tag {
+        /// Project UID or name
+        project: String,
+        /// Tags (pass multiple args or comma-separated)
+        tags: Vec<String>,
     },
 }
 
@@ -539,6 +592,10 @@ enum PackCmd {
         pack_id: Option<String>,
         #[arg(long)]
         domain: Option<String>,
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long)]
+        tags: Option<String>,
         #[arg(long = "model")]
         tested_models: Vec<String>,
     },
@@ -549,7 +606,39 @@ enum PackCmd {
         in_path: PathBuf,
         #[arg(long)]
         trust_pack: bool,
+        #[arg(long)]
+        no_reindex: bool,
     },
+    /// Download/install a .ctxpack from a local path or http(s) URL as a sub-brain plugin or merge
+    Install {
+        /// Local .ctxpack file path or http(s):// URL
+        source: String,
+        /// Install mode: "sub-brain" (isolated tag-routed plugin) or "merge" (into active store)
+        #[arg(long, default_value = "sub-brain")]
+        mode: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        tags: Option<String>,
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long)]
+        trust_pack: bool,
+        #[arg(long)]
+        no_reindex: bool,
+    },
+}
+
+fn parse_tags_csv(raw: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(s) = raw else { return out };
+    for part in s.split(',') {
+        let t = part.trim().to_string();
+        if !t.is_empty() && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(&t)) {
+            out.push(t);
+        }
+    }
+    out
 }
 
 fn find_project_root_in(cwd: &Path, user_home: Option<&Path>, locira_home: Option<&Path>) -> Option<PathBuf> {
@@ -648,7 +737,7 @@ async fn main() -> Result<()> {
     let home = DualBrainStore::default_locira_home();
 
     match cli.command {
-        Commands::Init { name, summary } => {
+        Commands::Init { name, summary, tags } => {
             let root = cli
                 .project
                 .unwrap_or_else(|| std::env::current_dir().unwrap());
@@ -658,12 +747,20 @@ async fn main() -> Result<()> {
                     .unwrap_or("project")
                     .to_string()
             });
-            let store = DualBrainStore::init_project(&home, &root, &proj_name, summary.as_deref())?;
+            let tag_list = parse_tags_csv(tags.as_deref());
+            let store = DualBrainStore::init_project_with_tags(
+                &home,
+                &root,
+                &proj_name,
+                summary.as_deref(),
+                tag_list.clone(),
+            )?;
             let out = json!({
                 "status": "initialized",
                 "project_uid": store.project_uid,
                 "project_dir": store.project_dir,
                 "permanent_dir": store.permanent_dir,
+                "tags": tag_list,
             });
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&out)?);
@@ -701,6 +798,52 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Commands::Dream { cmd } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
+            match cmd {
+                DreamCmd::Status => {
+                    let runs = store.list_dream_runs(20)?;
+                    println!("{}", serde_json::to_string_pretty(&runs)?);
+                }
+                DreamCmd::Proposals { status } => {
+                    let filter = if status == "all" { None } else { Some(status.as_str()) };
+                    let props = store.list_dream_proposals(filter)?;
+                    println!("{}", serde_json::to_string_pretty(&props)?);
+                }
+                DreamCmd::Approve { id, all } => {
+                    if all {
+                        let pending = store.list_dream_proposals(Some("pending"))?;
+                        for p in pending {
+                            let res = store.approve_dream_proposal(p.id)?;
+                            println!("Approved proposal #{} ({})", res.id, res.kind);
+                        }
+                    } else if let Some(pid) = id {
+                        let res = store.approve_dream_proposal(pid)?;
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        anyhow::bail!("Provide proposal <id> or --all");
+                    }
+                }
+                DreamCmd::Reject { id } => {
+                    let res = store.reject_dream_proposal(id)?;
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
+                DreamCmd::ApplyPatch { id } => {
+                    let res = store.apply_dream_repo_patch(id)?;
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
+                DreamCmd::Rollback { run_id, permanent } => {
+                    let target = if permanent {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let count = store.rollback_dream_run(target, run_id)?;
+                    println!("Rolled back dream run #{} ({} rows affected)", run_id, count);
+                }
+            }
+        }
         Commands::Remember {
             kind,
             title,
@@ -709,6 +852,8 @@ async fn main() -> Result<()> {
             topic,
             pin,
             anchors,
+            origin,
+            metadata_json,
         } => {
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
@@ -719,11 +864,15 @@ async fn main() -> Result<()> {
                 .ok()
                 .and_then(|mut v| v.pop());
             let k = ItemKind::from_str(&kind).unwrap_or(ItemKind::Fact);
+            let parsed_origin = origin
+                .as_deref()
+                .and_then(Origin::from_str)
+                .unwrap_or(Origin::UserExplicit);
             let (target, id, uid, region) = store.remember(
                 &RememberRequest {
                     kind: k,
                     modality: Modality::Text,
-                    origin: Origin::UserExplicit,
+                    origin: parsed_origin,
                     title: title.clone(),
                     content,
                     permanent,
@@ -738,7 +887,7 @@ async fn main() -> Result<()> {
                     sensitivity: Sensitivity::Normal,
                     file_anchors: anchors,
                     region_override: None,
-                    metadata_json: None,
+                    metadata_json,
                 },
                 vt.as_ref(),
                 None,
@@ -928,11 +1077,15 @@ async fn main() -> Result<()> {
                     item_id,
                     success,
                     failure,
+                    partial,
                     session,
                     note,
+                    verify_output,
                 } => {
                     let outcome = if failure {
                         Outcome::Failure
+                    } else if partial {
+                        Outcome::Partial
                     } else if success {
                         Outcome::Success
                     } else {
@@ -951,6 +1104,7 @@ async fn main() -> Result<()> {
                             session_id: session,
                             outcome,
                             note,
+                            verify_output,
                         },
                     )
                     .await?;
@@ -1012,6 +1166,21 @@ async fn main() -> Result<()> {
                     let id = store.link_items(target, src_id, dst_id, edge_rel, 1.0, "curated")?;
                     println!("{}", json!({ "edge_id": id }));
                 }
+                ProjectsCmd::Tag { project, tags } => {
+                    let mut parsed = Vec::new();
+                    for raw in &tags {
+                        for t in parse_tags_csv(Some(raw.as_str())) {
+                            if !parsed.iter().any(|x: &String| x.eq_ignore_ascii_case(&t)) {
+                                parsed.push(t);
+                            }
+                        }
+                    }
+                    let updated = store.update_project_tags(&project, &parsed)?;
+                    if !updated {
+                        anyhow::bail!("Project '{project}' not found");
+                    }
+                    println!("{}", json!({ "ok": true, "project": project, "tags": parsed }));
+                }
             }
         }
         Commands::Sleep => {
@@ -1068,7 +1237,6 @@ async fn main() -> Result<()> {
         }
         Commands::Pack { action } => {
             let root = find_project_root(cli.project.as_deref());
-            let store = DualBrainStore::open(&home, root.as_deref())?;
             match action {
                 PackCmd::Export {
                     out_path,
@@ -1076,15 +1244,21 @@ async fn main() -> Result<()> {
                     graduated_only,
                     pack_id,
                     domain,
+                    summary,
+                    tags,
                     tested_models,
                 } => {
-                    let rep = export_ctxpack_with_meta(
+                    let store = DualBrainStore::open(&home, root.as_deref())?;
+                    let tag_list = parse_tags_csv(tags.as_deref());
+                    let rep = export_ctxpack_full(
                         &store,
                         &out_path,
                         topic.as_deref(),
                         graduated_only,
                         pack_id.as_deref(),
                         domain.as_deref(),
+                        summary.as_deref(),
+                        tag_list,
                         tested_models,
                     )?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
@@ -1093,9 +1267,167 @@ async fn main() -> Result<()> {
                     let rep = inspect_ctxpack(&in_path)?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
                 }
-                PackCmd::Import { in_path, trust_pack } => {
+                PackCmd::Import {
+                    in_path,
+                    trust_pack,
+                    no_reindex,
+                } => {
+                    let store = DualBrainStore::open(&home, root.as_deref())?;
                     let rep = import_ctxpack_with_trust(&store, &in_path, trust_pack)?;
-                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                    let mut reindexed = 0usize;
+                    if !no_reindex && rep.imported > 0 {
+                        let cfg = store.config.read().clone();
+                        let infer = CpuInferenceProvider::with_config(&home, cfg.inference.clone());
+                        let target = if store.project_db.is_some() {
+                            Some(StoreTarget::Project)
+                        } else {
+                            Some(StoreTarget::Permanent)
+                        };
+                        let rx = store
+                            .reindex_embeddings(target, &infer, &cfg.inference.embed_model)
+                            .await?;
+                        reindexed = rx.permanent_reindexed + rx.project_reindexed;
+                    }
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "imported": rep.imported,
+                            "skipped": rep.skipped,
+                            "reindexed": reindexed,
+                        }))?
+                    );
+                }
+                PackCmd::Install {
+                    source,
+                    mode,
+                    name,
+                    tags,
+                    summary,
+                    trust_pack,
+                    no_reindex,
+                } => {
+                    let src_trimmed = source.trim();
+                    let bytes = if src_trimmed.starts_with("http://")
+                        || src_trimmed.starts_with("https://")
+                    {
+                        let client = reqwest::Client::builder()
+                            .timeout(std::time::Duration::from_secs(120))
+                            .build()?;
+                        client
+                            .get(src_trimmed)
+                            .send()
+                            .await?
+                            .error_for_status()?
+                            .bytes()
+                            .await?
+                            .to_vec()
+                    } else {
+                        std::fs::read(src_trimmed)?
+                    };
+
+                    let inspected = inspect_ctxpack_bytes(&bytes)?;
+                    if !inspected.checksum_valid {
+                        anyhow::bail!("ctxpack checksum mismatch");
+                    }
+
+                    let eff_mode = mode.trim().to_ascii_lowercase();
+                    if eff_mode == "merge" {
+                        let store = DualBrainStore::open(&home, root.as_deref())?;
+                        let (rep, manifest) =
+                            import_ctxpack_bytes_with_trust(&store, &bytes, trust_pack)?;
+                        let mut reindexed = 0usize;
+                        if !no_reindex && rep.imported > 0 {
+                            let cfg = store.config.read().clone();
+                            let infer =
+                                CpuInferenceProvider::with_config(&home, cfg.inference.clone());
+                            let target = if store.project_db.is_some() {
+                                Some(StoreTarget::Project)
+                            } else {
+                                Some(StoreTarget::Permanent)
+                            };
+                            let rx = store
+                                .reindex_embeddings(target, &infer, &cfg.inference.embed_model)
+                                .await?;
+                            reindexed = rx.permanent_reindexed + rx.project_reindexed;
+                        }
+                        let out = json!({
+                            "ok": true,
+                            "mode": "merge",
+                            "pack_id": manifest.pack_id,
+                            "imported": rep.imported,
+                            "skipped": rep.skipped,
+                            "reindexed": reindexed,
+                        });
+                        println!("{}", serde_json::to_string_pretty(&out)?);
+                    } else if eff_mode == "sub-brain" || eff_mode == "subbrain" {
+                        let raw_slug = name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                let p = inspected.manifest.pack_id.trim();
+                                if p.is_empty() { None } else { Some(p) }
+                            })
+                            .or(inspected.manifest.domain.as_deref())
+                            .unwrap_or("sub-brain");
+                        let slug = slugify_brain_id(raw_slug)?;
+
+                        let mut tag_list = parse_tags_csv(tags.as_deref());
+                        if tag_list.is_empty() {
+                            tag_list = inspected.manifest.tags.clone();
+                        }
+                        if !tag_list.iter().any(|t| t.eq_ignore_ascii_case(&slug)) {
+                            tag_list.insert(0, slug.clone());
+                        }
+                        let eff_summary = summary
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| inspected.manifest.summary.clone())
+                            .unwrap_or_else(|| format!("Sub-brain plugin: {slug}"));
+
+                        let sub_dir = home.join("sub-brains").join(&slug);
+                        std::fs::create_dir_all(&sub_dir)?;
+                        let sub_store = DualBrainStore::init_project_with_tags(
+                            &home,
+                            &sub_dir,
+                            &slug,
+                            Some(&eff_summary),
+                            tag_list.clone(),
+                        )?;
+                        let (rep, manifest) =
+                            import_ctxpack_bytes_with_trust(&sub_store, &bytes, trust_pack)?;
+                        let mut reindexed = 0usize;
+                        if !no_reindex && rep.imported > 0 {
+                            let cfg = sub_store.config.read().clone();
+                            let infer =
+                                CpuInferenceProvider::with_config(&home, cfg.inference.clone());
+                            let rx = sub_store
+                                .reindex_embeddings(
+                                    Some(StoreTarget::Project),
+                                    &infer,
+                                    &cfg.inference.embed_model,
+                                )
+                                .await?;
+                            reindexed = rx.project_reindexed;
+                        }
+                        let out = json!({
+                            "ok": true,
+                            "mode": "sub-brain",
+                            "pack_id": manifest.pack_id,
+                            "slug": slug,
+                            "project_uid": sub_store.project_uid,
+                            "sub_brain_path": sub_dir.display().to_string(),
+                            "tags": tag_list,
+                            "imported": rep.imported,
+                            "skipped": rep.skipped,
+                            "reindexed": reindexed,
+                        });
+                        println!("{}", serde_json::to_string_pretty(&out)?);
+                    } else {
+                        anyhow::bail!("Unknown install mode '{mode}' (expected 'sub-brain' or 'merge')");
+                    }
                 }
             }
         }
@@ -1347,16 +1679,34 @@ async fn main() -> Result<()> {
                 }
                 PokeCmd::Resolve {
                     id,
-                    done: _,
+                    done,
+                    status,
                     snooze,
                     note,
                 } => {
-                    let st = if snooze.is_some() {
+                    let mut effective_snooze = snooze;
+                    let st = if let Some(ref raw_status) = status {
+                        match raw_status.trim().to_ascii_lowercase().as_str() {
+                            "done" | "resolved" => AttentionStatus::Done,
+                            "snooze" | "snoozed" => {
+                                if effective_snooze.is_none() {
+                                    effective_snooze = Some(1.0);
+                                }
+                                AttentionStatus::Snoozed
+                            }
+                            other => anyhow::bail!(
+                                "invalid --status '{}'; expected 'done' or 'snoozed'",
+                                other
+                            ),
+                        }
+                    } else if effective_snooze.is_some() {
                         AttentionStatus::Snoozed
                     } else {
+                        let _ = done;
                         AttentionStatus::Done
                     };
-                    let item = store.resolve_attention_poke(id, st, snooze, note.as_deref())?;
+                    let item =
+                        store.resolve_attention_poke(id, st, effective_snooze, note.as_deref())?;
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&item)?);
                     } else {
@@ -2420,6 +2770,7 @@ async fn run_cpu_benchmark(item_count: usize) -> Result<serde_json::Value> {
             session_id: "b2".into(),
             outcome: Outcome::Success,
             note: None,
+            verify_output: None,
         },
     )
     .await?;
@@ -2431,6 +2782,7 @@ async fn run_cpu_benchmark(item_count: usize) -> Result<serde_json::Value> {
             session_id: "b3".into(),
             outcome: Outcome::Success,
             note: None,
+            verify_output: None,
         },
     )
     .await?;

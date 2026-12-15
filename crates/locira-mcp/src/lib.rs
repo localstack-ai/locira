@@ -111,7 +111,8 @@ pub fn mcp_tool_definitions() -> Value {
                         "outcome": { "type": "string", "enum": ["success", "failure", "partial"] },
                         "session_id": { "type": "string" },
                         "store": { "type": "string", "enum": ["project", "permanent"] },
-                        "note": { "type": "string" }
+                        "note": { "type": "string" },
+                        "verify_output": { "type": "string" }
                     },
                     "required": ["item_id", "outcome", "session_id"]
                 }
@@ -359,7 +360,7 @@ pub async fn handle_mcp_request(
     telemetry: Arc<dyn TelemetrySink>,
 ) -> Option<JsonRpcResp> {
     let id = req.id.clone().unwrap_or(Value::Null);
-    if req.method == "notifications/initialized" || req.id.is_none() && req.method.starts_with("notifications/") {
+    if req.id.is_none() || req.method == "notifications/initialized" {
         return None;
     }
 
@@ -766,6 +767,10 @@ async fn call_tool(
                     outcome,
                     note: args
                         .get("note")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    verify_output: args
+                        .get("verify_output")
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string()),
                 })

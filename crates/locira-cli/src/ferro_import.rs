@@ -219,7 +219,7 @@ pub async fn import_from_ferro(
             _ if title_low.contains("lesson")
                 || topic_low.contains("lesson")
                 || title_low.contains("playbook")
-                || topic_low.contains("sim") =>
+                || topic_low.split('/').any(|seg| seg == "sim") =>
             {
                 let is_grad = tier == "core" || pinned;
                 let st = if is_grad {

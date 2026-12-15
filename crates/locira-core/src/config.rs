@@ -21,6 +21,7 @@ pub struct LociraConfig {
     pub curiosity: CuriositySection,
     pub faces: FacesSection,
     pub value: ValueSection,
+    pub dream: DreamConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +82,8 @@ pub struct MasterySection {
     pub min_trust: f64,
     pub max_failure_ratio: f64,
     pub quarantine_threshold: f64,
+    pub idle_decay_days: f64,
+    pub idle_decay_floor: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -540,7 +543,7 @@ impl Default for RecallSection {
     fn default() -> Self {
         Self {
             default_depth: "fast".into(),
-            default_token_budget: 1500,
+            default_token_budget: 3500,
             rerank_top_n: 22,
             max_rerank_tokens: 256,
             alpha_conv: 0.25,
@@ -548,7 +551,7 @@ impl Default for RecallSection {
             max_round2_projects: 2,
             round2_timeout_ms: 40,
             min_rerank_score: 0.24,
-            max_playbooks_packed: 4,
+            max_playbooks_packed: 6,
             mmr_lambda: 0.75,
         }
     }
@@ -584,6 +587,8 @@ impl Default for MasterySection {
             min_trust: 0.75,
             max_failure_ratio: 0.20,
             quarantine_threshold: 0.35,
+            idle_decay_days: 90.0,
+            idle_decay_floor: 0.55,
         }
     }
 }
@@ -706,6 +711,33 @@ impl Default for LociraConfig {
             curiosity: CuriositySection::default(),
             faces: FacesSection::default(),
             value: ValueSection::default(),
+            dream: DreamConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DreamConfig {
+    pub enabled: bool,
+    pub sandbox_backend: String,
+    pub project_write_mode: String,
+    pub max_consolidations_per_run: usize,
+    pub collision_audit_enabled: bool,
+    pub collision_cluster_size: usize,
+    pub max_inline_collision_tokens: usize,
+}
+
+impl Default for DreamConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            sandbox_backend: "auto".to_string(),
+            project_write_mode: "auto_untracked".to_string(),
+            max_consolidations_per_run: 15,
+            collision_audit_enabled: true,
+            collision_cluster_size: 10,
+            max_inline_collision_tokens: 90,
         }
     }
 }
@@ -944,6 +976,14 @@ impl LociraConfig {
             serde_json::json!(self.mastery.quarantine_threshold),
         );
         m.insert(
+            "mastery.idle_decay_days".into(),
+            serde_json::json!(self.mastery.idle_decay_days),
+        );
+        m.insert(
+            "mastery.idle_decay_floor".into(),
+            serde_json::json!(self.mastery.idle_decay_floor),
+        );
+        m.insert(
             "recall.default_depth".into(),
             serde_json::json!(self.recall.default_depth),
         );
@@ -1131,6 +1171,34 @@ impl LociraConfig {
         m.insert(
             "interns.auditor".into(),
             serde_json::json!(self.interns.weights.auditor),
+        );
+        m.insert(
+            "dream.enabled".into(),
+            serde_json::json!(self.dream.enabled),
+        );
+        m.insert(
+            "dream.collision_audit_enabled".into(),
+            serde_json::json!(self.dream.collision_audit_enabled),
+        );
+        m.insert(
+            "dream.project_write_mode".into(),
+            serde_json::json!(self.dream.project_write_mode),
+        );
+        m.insert(
+            "dream.sandbox_backend".into(),
+            serde_json::json!(self.dream.sandbox_backend),
+        );
+        m.insert(
+            "dream.max_consolidations_per_run".into(),
+            serde_json::json!(self.dream.max_consolidations_per_run),
+        );
+        m.insert(
+            "dream.collision_cluster_size".into(),
+            serde_json::json!(self.dream.collision_cluster_size),
+        );
+        m.insert(
+            "dream.max_inline_collision_tokens".into(),
+            serde_json::json!(self.dream.max_inline_collision_tokens),
         );
         m
     }
@@ -1419,6 +1487,16 @@ impl LociraConfig {
                         self.mastery.quarantine_threshold = n.clamp(0.05, 0.7);
                     }
                 }
+                "mastery.idle_decay_days" => {
+                    if let Some(n) = v.as_f64() {
+                        self.mastery.idle_decay_days = n.clamp(0.0, 3650.0);
+                    }
+                }
+                "mastery.idle_decay_floor" => {
+                    if let Some(n) = v.as_f64() {
+                        self.mastery.idle_decay_floor = n.clamp(0.40, 0.90);
+                    }
+                }
                 "recall.default_depth" => {
                     if let Some(s) = v.as_str() {
                         let norm = s.trim().to_ascii_lowercase();
@@ -1640,6 +1718,47 @@ impl LociraConfig {
                 "curiosity.initial_research_trust" => {
                     if let Some(n) = v.as_f64() {
                         self.curiosity.initial_research_trust = n.clamp(0.1, 1.0);
+                    }
+                }
+                "dream.enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.dream.enabled = b;
+                    }
+                }
+                "dream.collision_audit_enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.dream.collision_audit_enabled = b;
+                    }
+                }
+                "dream.project_write_mode" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "ask" | "auto_untracked" | "auto") {
+                            self.dream.project_write_mode = norm;
+                        }
+                    }
+                }
+                "dream.sandbox_backend" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "auto" | "bwrap" | "git_shared") {
+                            self.dream.sandbox_backend = norm;
+                        }
+                    }
+                }
+                "dream.max_consolidations_per_run" => {
+                    if let Some(n) = v.as_u64() {
+                        self.dream.max_consolidations_per_run = (n as usize).clamp(1, 100);
+                    }
+                }
+                "dream.collision_cluster_size" => {
+                    if let Some(n) = v.as_u64() {
+                        self.dream.collision_cluster_size = (n as usize).clamp(2, 30);
+                    }
+                }
+                "dream.max_inline_collision_tokens" => {
+                    if let Some(n) = v.as_u64() {
+                        self.dream.max_inline_collision_tokens = (n as usize).clamp(20, 400);
                     }
                 }
                 "interns.permanent" => {

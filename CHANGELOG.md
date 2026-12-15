@@ -2,6 +2,20 @@
 
 All notable changes to Locira are documented in this file. The workspace version in [Cargo.toml](./Cargo.toml) is indexed on every push/release.
 
+## [2.0.0] - 2026-12-15
+
+### Added
+- **Ephemeral Dream Lab Sandbox (`crates/locira-core/src/dream_sandbox.rs`):** OS-isolated execution wrapper (`bwrap` + unprivileged `overlayfs` on Linux with `git clone --shared` fallback, read-only `$HOME` / `~/.locira/` / `.locira/`, masked credentials, disabled `remote.origin.pushurl`, and scoped per-run `X-Locira-Dream-Token`) plus MCP/HTTP Dream tools (`memory_consolidate`, `memory_supersede`, `memory_link`, `memory_propose_patch`).
+- **Bi-Temporal Tidying, Guardrails & Single-Transaction Rollback (`crates/locira-store-sqlite/src/dual_brain/dream.rs`, `schema.rs`, `jsonl.rs`):** Added `dream_runs`, `dream_proposals`, `edges.reason`, `edges.dream_run_id`, `items.dream_run_id`, and `metadata_json` JSONL round-tripping. Rust-enforced guardrails route `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks into `dream_proposals` while supporting atomic `rollback_dream_run` and `locira dream` CLI commands (`status`, `proposals`, `approve`, `reject`, `apply-patch`, `rollback`).
+- **Offline Revolving Cross-Chunk Collision Engine & L2 Caveat Co-Packing (`sleep_llm.rs`, `researcher.rs`, `dream.rs`):** Added Pass-2 topic-cluster collision audits driven by a revolving cursor (`meta.collision_audit_cursor`) and cross-topic singleton pooling, populating `COLLISION_RELS` (`contradicts`, `collides_at_limit`, `incompatible_parameterization`, `caveat_for`) and structured `ModelSchema` fields. `LeadResearcher` co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` under top-ranked L2 items within `dream.max_inline_collision_tokens` while stripping raw `#ID`s.
+- **Apple/DJI-Inspired 3D UI Remodel & 5-Second Auto-Reset (`crates/locira-server/ui/`):** Replaced overlapping panels with a floating glass top pill, a single collapsible right-hand drawer (`Simple` and `Advanced` modes), a non-overlapping left Node Inspector (`Model Schema` + clickable `Cross-Memory Collisions`), color-coded 3D collision synapses, and Dream Lab proposal/rollback/audit controls. Memory recalls and clicks fire non-freezing 2s electric synapse bolts that fade over 2s and cleanly auto-reset back to `Brain Idle` after 5s with no click required.
+- **Overnight Multimodal Brain Trainer & Primary-Source arXiv Reader (`trainer/`, `/v1/trainer/*`):** Host-native multi-cycle curriculum trainer with Phase-0 web surveys, `.ctxpack` sub-brain export, `.locira/media_staging/` multimodal media ingestion, and full-equation arXiv Atom + HTML/ar5iv equation & conclusion verification (`trainer/arxiv_reader.py`).
+- **Pi Coding Agent Extension & `pcb-spice` Arena Track (`plugins/pi/locira.ts`, `lab/tracks/pcb-spice/`):** Cross-harness TypeScript extension with host/container path auto-discovery and `--delta` recall.
+- **Contradiction-Driven Playbook Supersession, Anti-Scalar-Flattening & Domain Isolation:** Sleep and study loops demote/supersede contradicted Basal Ganglia playbooks, preserve evolving equations + derivative tuples, and isolate scientific sub-brains from global formatting preferences.
+
+### Fixed
+- Full hardening & reliability pass across all 7 Rust crates, 3D WebGL2/WebXR UI, plugins, and Arena Lab: loopback CORS/Origin mutation lockdown, safe SQLite snapshot replacement, ONNX query truncation & vector L2 normalization, `FeedbackSignal` CPU weight tuning, `LessonScope::Project` promotion guard, UID/JSONL safety, bounded gzip pack/backup decoding, `memory_remember` / `sync_turn` / `--delta` plugin fixes, and multi-layer 3D UI routing.
+
 ## [1.1.1] - 2026-12-13
 
 ### Documentation

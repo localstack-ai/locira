@@ -14,6 +14,8 @@ pub use dual_brain::{
     ViewerTopicDto,
 };
 pub use pack::{
-    export_ctxpack, export_ctxpack_with_meta, import_ctxpack, import_ctxpack_with_trust,
-    inspect_ctxpack, CtxPackInspectResult, PackExportResult, PackImportResult,
+    export_ctxpack, export_ctxpack_bytes, export_ctxpack_full, export_ctxpack_with_meta,
+    import_ctxpack, import_ctxpack_bytes_with_trust, import_ctxpack_with_trust, inspect_ctxpack,
+    inspect_ctxpack_bytes, CtxPackInspectResult, CtxPackManifest, PackExportResult,
+    PackImportResult,
 };

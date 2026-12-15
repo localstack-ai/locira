@@ -5,10 +5,34 @@ use crate::types::{LessonStage, Outcome};
 pub fn update_trust(current: f64, outcome: Outcome) -> f64 {
     let next = match outcome {
         Outcome::Success => current + 0.14 * (1.0 - current),
-        Outcome::Partial => current + 0.03 * (0.7 - current),
+        // Multiplicative near-miss decay (~25% of failure severity; half-life ~9.55 events).
+        Outcome::Partial => current * 0.93,
         Outcome::Failure => current - 0.28 * current,
     };
     next.clamp(0.0, 1.0)
+}
+
+/// Time-based exponential idle trust decay toward `idle_decay_floor`.
+/// Semigroup-exact (`exp(-(dt1+dt2)/tau) == exp(-dt1/tau)*exp(-dt2/tau)`), so
+/// re-anchoring `last_decay_at = now` on sleep runs is idempotent and never quarantines.
+pub fn apply_idle_trust_decay(
+    trust: f64,
+    anchor_ts: i64,
+    now_ts: i64,
+    cfg: &MasterySection,
+) -> f64 {
+    if cfg.idle_decay_days <= 0.0 || anchor_ts <= 0 || now_ts <= anchor_ts {
+        return trust.clamp(0.0, 1.0);
+    }
+    let floor = cfg
+        .idle_decay_floor
+        .clamp((cfg.quarantine_threshold + 0.05).min(0.95), 0.95);
+    if trust <= floor {
+        return trust.clamp(0.0, 1.0);
+    }
+    let dt_days = (now_ts - anchor_ts) as f64 / 86_400.0;
+    let factor = (-dt_days / cfg.idle_decay_days).exp();
+    (floor + (trust - floor) * factor).clamp(0.0, 1.0)
 }
 
 /// Evaluate Mastery Gate state transition from accumulated evidence.
@@ -20,12 +44,35 @@ pub fn evaluate_mastery_stage(
     trust_score: f64,
     cfg: &MasterySection,
 ) -> (LessonStage, bool) {
+    evaluate_mastery_stage_with_partials(
+        current_stage,
+        success_count,
+        failure_count,
+        0,
+        distinct_sessions,
+        trust_score,
+        cfg,
+    )
+}
+
+/// Evaluate Mastery Gate state transition including partial (near-miss) outcomes
+/// weighted at 25% of a failure in the effective failure ratio.
+pub fn evaluate_mastery_stage_with_partials(
+    current_stage: LessonStage,
+    success_count: i64,
+    failure_count: i64,
+    partial_count: i64,
+    distinct_sessions: i64,
+    trust_score: f64,
+    cfg: &MasterySection,
+) -> (LessonStage, bool) {
     if trust_score < cfg.quarantine_threshold {
         return (LessonStage::Demoted, true);
     }
 
-    let total = (success_count + failure_count).max(1) as f64;
-    let fail_ratio = failure_count as f64 / total;
+    let weighted_partial = 0.25 * (partial_count.max(0) as f64);
+    let total = ((success_count + failure_count) as f64 + weighted_partial).max(1.0);
+    let fail_ratio = (failure_count as f64 + weighted_partial) / total;
 
     if success_count >= cfg.min_successes
         && distinct_sessions >= cfg.min_distinct_sessions
@@ -84,7 +131,7 @@ pub fn compute_salience(
     let recency = (-dt_days / 69.0).exp();
     let pin_boost = if pinned { 0.35 } else { 0.0 };
     let comet = compute_comet_urgency(now_ts, event_time, ephemeral);
-    base * recency + pin_boost + comet
+    (base * recency + pin_boost + comet).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -128,5 +175,51 @@ mod tests {
             evaluate_mastery_stage(LessonStage::Candidate, 1, 2, 2, trust, &cfg);
         assert!(quarantined);
         assert_eq!(stage, LessonStage::Demoted);
+    }
+
+    #[test]
+    fn partial_outcome_strictly_decays_below_and_above_0_7() {
+        let low = update_trust(0.30, Outcome::Partial);
+        assert!(low < 0.30, "expected decay below 0.30, got {low}");
+        let high = update_trust(0.78, Outcome::Partial);
+        assert!(high < 0.78, "expected decay below 0.78, got {high}");
+    }
+
+    #[test]
+    fn chronic_near_misses_block_graduation() {
+        let cfg = MasterySection::default();
+        let (stage, quarantined) = evaluate_mastery_stage_with_partials(
+            LessonStage::Probationary,
+            3,
+            0,
+            4,
+            3,
+            0.80,
+            &cfg,
+        );
+        assert!(!quarantined);
+        assert_eq!(stage, LessonStage::Probationary);
+    }
+
+    #[test]
+    fn idle_trust_decay_cools_unused_lessons_without_quarantine() {
+        let cfg = MasterySection::default();
+        assert!((apply_idle_trust_decay(0.90, 1_000_000, 1_000_000, &cfg) - 0.90).abs() < 1e-9);
+
+        let base_ts = 1_700_000_000_i64;
+        let after_90d = apply_idle_trust_decay(0.90, base_ts, base_ts + 90 * 86_400, &cfg);
+        let expected_90d = 0.55 + (0.90 - 0.55) * (-1.0_f64).exp();
+        assert!((after_90d - expected_90d).abs() < 1e-9);
+
+        // Semigroup idempotency: 45d + 45d == 90d
+        let after_45d = apply_idle_trust_decay(0.90, base_ts, base_ts + 45 * 86_400, &cfg);
+        let after_45_plus_45 =
+            apply_idle_trust_decay(after_45d, base_ts + 45 * 86_400, base_ts + 90 * 86_400, &cfg);
+        assert!((after_45_plus_45 - after_90d).abs() < 1e-9);
+
+        // Never decays below floor / into quarantine
+        let after_1000d = apply_idle_trust_decay(0.90, base_ts, base_ts + 1000 * 86_400, &cfg);
+        assert!(after_1000d >= cfg.idle_decay_floor - 1e-9);
+        assert!(after_1000d > cfg.quarantine_threshold);
     }
 }

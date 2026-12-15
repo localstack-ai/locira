@@ -675,5 +675,161 @@
         headers: h,
       }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
     },
+
+    exportPack: function (base, opts) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      opts = opts || {};
+      var q = new URLSearchParams();
+      if (opts.name) q.set("name", opts.name);
+      if (opts.tags) q.set("tags", opts.tags);
+      if (opts.summary) q.set("summary", opts.summary);
+      if (opts.topic) q.set("topic", opts.topic);
+      if (opts.graduatedOnly) q.set("graduated_only", "true");
+      var qs = q.toString();
+      var url = base + "/v1/pack/export" + (qs ? ("?" + qs) : "");
+      return fetch(url, { headers: brainHeaders() })
+        .then(function (r) {
+          if (!r.ok) {
+            return r.json().catch(function () { return { error: "HTTP " + r.status }; })
+              .then(function (b) { throw new Error(b.error || ("HTTP " + r.status)); });
+          }
+          var cd = r.headers.get("content-disposition") || "";
+          var m = cd.match(/filename="([^"]+)"/);
+          var filename = (m && m[1]) || ((opts.name || activeBrain || "locira-pack") + ".ctxpack");
+          return r.blob().then(function (blob) { return { ok: true, blob: blob, filename: filename }; });
+        })
+        .catch(function (err) { return { error: String(err) }; });
+    },
+
+    importPackSource: function (base, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/pack/import", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    importPackUpload: function (base, file, opts) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      opts = opts || {};
+      var q = new URLSearchParams();
+      if (opts.mode) q.set("mode", opts.mode);
+      if (opts.name) q.set("name", opts.name);
+      if (opts.tags) q.set("tags", opts.tags);
+      if (opts.summary) q.set("summary", opts.summary);
+      if (opts.trustPack) q.set("trust_pack", "true");
+      var qs = q.toString();
+      return fetch(base + "/v1/pack/import" + (qs ? ("?" + qs) : ""), {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/octet-stream" }),
+        body: file,
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    trainerStatus: function (base) {
+      if (!base) return Promise.resolve({ ok: false, available: false, topics: [], trainers: [] });
+      return fetch(base + "/v1/trainer/status", { headers: brainHeaders({ Accept: "application/json" }), cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .catch(function (err) { return { ok: false, error: String(err), topics: [], trainers: [] }; });
+    },
+
+    trainerStart: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/start", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    trainerStop: function (base, topic) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/stop", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ topic: topic || null }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    trainerLog: function (base, topic, lines) {
+      if (!base) return Promise.resolve({ ok: false, running: false, log: "" });
+      var q = new URLSearchParams();
+      if (topic) q.set("topic", topic);
+      if (lines) q.set("lines", String(lines));
+      return fetch(base + "/v1/trainer/log?" + q.toString(), {
+        headers: brainHeaders({ Accept: "application/json" }),
+        cache: "no-store",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, running: false, error: String(err), log: "" }; });
+    },
+
+    trainerFetchModels: function (base, endpoint) {
+      if (!base) return Promise.resolve({ ok: false, models: [], error: "Demo mode" });
+      return fetch(base + "/v1/trainer/models", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ endpoint: endpoint || "" }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, models: [], error: String(err) }; });
+    },
+
+    trainerPlug: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/plug", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    dreamRuns: function (base) {
+      if (!base) return Promise.resolve({ runs: [] });
+      return fetch(base + "/v1/dream/runs", { headers: brainHeaders() })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { runs: [] }; });
+    },
+
+    dreamProposals: function (base, status) {
+      if (!base) return Promise.resolve({ proposals: [] });
+      var q = status ? ("?status=" + encodeURIComponent(status)) : "";
+      return fetch(base + "/v1/dream/proposals" + q, { headers: brainHeaders() })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { proposals: [] }; });
+    },
+
+    dreamApprove: function (base, id) {
+      return fetch(base + "/v1/dream/proposals/" + encodeURIComponent(id) + "/approve", {
+        method: "POST",
+        headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamReject: function (base, id) {
+      return fetch(base + "/v1/dream/proposals/" + encodeURIComponent(id) + "/reject", {
+        method: "POST",
+        headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamApplyPatch: function (base, id) {
+      return fetch(base + "/v1/dream/proposals/" + encodeURIComponent(id) + "/apply-patch", {
+        method: "POST",
+        headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamRollback: function (base, runId, target) {
+      return fetch(base + "/v1/dream/runs/" + encodeURIComponent(runId) + "/rollback", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ target: target || "project" }),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamAuditCollisions: function (base) {
+      return fetch(base + "/v1/dream/audit-collisions", {
+        method: "POST",
+        headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
   };
 })();

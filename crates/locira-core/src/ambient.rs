@@ -126,7 +126,7 @@ pub fn extract_ambient_signals(
     for raw in text_blocks {
         // Stage 1: Secret Scrubber BEFORE anything leaves memory or hits storage
         let scrubbed = scrub_secrets(&raw);
-        for sent in scrubbed.split(['\n', '.']) {
+        for sent in scrubbed.lines() {
             let s = sent.trim();
             if s.len() < 14 || s.len() > 380 {
                 continue;
@@ -177,17 +177,24 @@ pub fn extract_ambient_signals(
                 continue;
             }
 
+            let trigger_pattern = if is_lesson {
+                let kw = title
+                    .split_whitespace()
+                    .take(6)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (!kw.is_empty()).then_some(kw)
+            } else {
+                None
+            };
+
             extractions.push(AmbientExtraction {
                 agent: agent.to_string(),
                 kind: kind.to_string(),
                 title,
                 content: s.to_string(),
                 salience: salience.min(1.0),
-                trigger_pattern: if is_lesson {
-                    Some(format!("ambient:{agent}"))
-                } else {
-                    None
-                },
+                trigger_pattern,
                 procedure_text: if is_lesson {
                     Some(s.to_string())
                 } else {

@@ -286,9 +286,89 @@ pub fn optimize_intern_weights_cpu(
     (next, map, (est_gain * 10000.0).round() / 10000.0)
 }
 
+/// Normalize a `verification_check` string at lesson-add time so structured DSL predicates
+/// stay intact, short literal markers become `contains:<marker>`, and natural-language
+/// checklists become `manual:<text>` instead of failing as literal substring oracles.
+pub fn normalize_verification_check(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut normalized = Vec::new();
+    for part in trimmed.split(';') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if p.starts_with("contains:")
+            || p.starts_with("not_contains:")
+            || p.starts_with("regex:")
+            || p.starts_with("json_keys:")
+            || p.starts_with("manual:")
+        {
+            normalized.push(p.to_string());
+        } else if p.split_whitespace().count() <= 4 && p.chars().count() <= 48 {
+            normalized.push(format!("contains:{p}"));
+        } else {
+            normalized.push(format!("manual:{p}"));
+        }
+    }
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized.join("; "))
+    }
+}
+
+/// Deterministic matcher for lesson `trigger_pattern` against an incoming query.
+/// Supports `regex:<pattern>`, direct case-insensitive phrase inclusion, or >=60%
+/// significant token overlap (requiring at least 2 matching significant tokens).
+pub fn matches_trigger_pattern(query: &str, trigger_pattern: &str) -> bool {
+    let pat = trigger_pattern.trim();
+    if pat.len() < 3 {
+        return false;
+    }
+    if let Some(re_pat) = pat.strip_prefix("regex:") {
+        let re_s = re_pat.trim();
+        if re_s.is_empty() {
+            return false;
+        }
+        return Regex::new(&format!("(?i){re_s}"))
+            .map(|re| re.is_match(query))
+            .unwrap_or(false);
+    }
+    let query_low = query.to_ascii_lowercase();
+    let pat_low = pat.to_ascii_lowercase();
+    if query_low.contains(&pat_low) {
+        return true;
+    }
+    const STOP_WORDS: &[&str] = &[
+        "when", "with", "from", "that", "this", "into", "before", "after", "using", "about",
+        "have", "should", "must", "always", "never", "your",
+    ];
+    let query_tokens: HashSet<String> = query_low
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|t| t.len() >= 4 && !STOP_WORDS.contains(t))
+        .map(|s| s.to_string())
+        .collect();
+    let pat_tokens: Vec<String> = pat_low
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|t| t.len() >= 4 && !STOP_WORDS.contains(t))
+        .map(|s| s.to_string())
+        .collect();
+    if pat_tokens.len() < 2 {
+        return false;
+    }
+    let hits = pat_tokens
+        .iter()
+        .filter(|t| query_tokens.contains(*t) || query_low.contains(t.as_str()))
+        .count();
+    hits >= 2 && (hits * 100 >= pat_tokens.len() * 60)
+}
+
 /// Deterministic machine-checkable verification contract engine (fixes Paper Entry P3).
 /// Supports semicolon-separated predicates:
-/// `contains:<txt>`, `not_contains:<txt>`, `regex:<pattern>`, `json_keys:<a,b,c>`.
+/// `contains:<txt>`, `not_contains:<txt>`, `regex:<pattern>`, `json_keys:<a,b,c>`, `manual:<note>`.
 pub fn evaluate_verification_check(check: &str, output: &str) -> (bool, String) {
     let trimmed = check.trim();
     if trimmed.is_empty() {
@@ -303,7 +383,9 @@ pub fn evaluate_verification_check(check: &str, output: &str) -> (bool, String) 
         if p.is_empty() {
             continue;
         }
-        if let Some(arg) = p.strip_prefix("contains:") {
+        if let Some(arg) = p.strip_prefix("manual:") {
+            clauses.push(format!("manual({})", arg.trim()));
+        } else if let Some(arg) = p.strip_prefix("contains:") {
             if !low.contains(&arg.trim().to_ascii_lowercase()) {
                 return (false, format!("missing required substring '{}'", arg.trim()));
             }
@@ -421,5 +503,45 @@ mod tests {
         let (bad, msg) = evaluate_verification_check(spec, "Run --fast-sync 1");
         assert!(!bad);
         assert!(msg.contains("missing required"));
+    }
+
+    #[test]
+    fn normalize_verification_check_distinguishes_markers_and_prose() {
+        assert_eq!(
+            normalize_verification_check("POKE509OK"),
+            Some("contains:POKE509OK".into())
+        );
+        assert_eq!(
+            normalize_verification_check(
+                "Target state read back directly matches intended state before resolving"
+            ),
+            Some("manual:Target state read back directly matches intended state before resolving".into())
+        );
+        let mixed = normalize_verification_check(
+            "contains:passed=true; Target state read back directly matches intended state",
+        )
+        .unwrap();
+        let (ok, detail) = evaluate_verification_check(&mixed, "result: passed=true");
+        assert!(ok, "expected manual clause not to fail check: {detail}");
+    }
+
+    #[test]
+    fn matches_trigger_pattern_supports_regex_phrase_and_tokens() {
+        assert!(matches_trigger_pattern(
+            "please run lean4 insertionSort proof",
+            "regex:insertionSort"
+        ));
+        assert!(matches_trigger_pattern(
+            "When editing frontend routes, check API schema",
+            "editing frontend"
+        ));
+        assert!(matches_trigger_pattern(
+            "How do I configure concurrent sqlite WAL?",
+            "configuring concurrent sqlite"
+        ));
+        assert!(!matches_trigger_pattern(
+            "What temperature should I roast chicken?",
+            "configuring concurrent sqlite"
+        ));
     }
 }

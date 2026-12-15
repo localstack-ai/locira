@@ -85,6 +85,7 @@ pub fn classify_content_kind_and_region(
     title: &str,
     content: &str,
 ) -> (ItemKind, BrainRegion) {
+    let _ = (tier, decay_score);
     // Preserve strong structural signals first
     if quarantined
         || current_kind == ItemKind::Warning
@@ -115,27 +116,24 @@ pub fn classify_content_kind_and_region(
     if matches!(current_kind, ItemKind::Fact | ItemKind::Episode) {
         let text = format!("{title} {content}").to_ascii_lowercase();
 
-        if tier == "decaying"
-            || decay_score >= 0.50
-            || has_any_word(
-                &text,
-                &[
-                    "error",
-                    "fail",
-                    "failed",
-                    "failure",
-                    "bug",
-                    "bugs",
-                    "crash",
-                    "warning",
-                    "regression",
-                    "quarantine",
-                    "panic",
-                    "broken",
-                    "issue",
-                ],
-            )
-        {
+        if has_any_word(
+            &text,
+            &[
+                "error",
+                "fail",
+                "failed",
+                "failure",
+                "bug",
+                "bugs",
+                "crash",
+                "warning",
+                "regression",
+                "quarantine",
+                "panic",
+                "broken",
+                "issue",
+            ],
+        ) {
             return (ItemKind::Warning, BrainRegion::Amygdala);
         }
 
@@ -507,5 +505,22 @@ mod tests {
             "Dual Xeon workstation has 128 GB ECC RAM",
         );
         assert_eq!(r_neo, BrainRegion::Neocortex);
+
+        let (k_dec, r_dec) = classify_content_kind_and_region(
+            ItemKind::Fact,
+            Modality::Text,
+            StoreTarget::Permanent,
+            None,
+            false,
+            1.0,
+            false,
+            false,
+            "decaying",
+            0.55,
+            "Poultry dry brine ratio",
+            "Kosher salt and baking powder at 3-4:1 ratio",
+        );
+        assert_eq!(k_dec, ItemKind::Fact);
+        assert_eq!(r_dec, BrainRegion::Neocortex);
     }
 }

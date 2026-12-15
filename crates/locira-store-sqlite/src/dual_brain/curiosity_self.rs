@@ -1,6 +1,115 @@
 use super::*;
 
 impl DualBrainStore {
+    pub fn compute_topic_coverage(
+        &self,
+        target: StoreTarget,
+    ) -> Result<(f64, f64, Option<String>)> {
+        let db = self.target_db(target)?;
+        let rows: Vec<(String, usize)> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT COALESCE(NULLIF(t.path, ''), '(unassigned)') AS topic_path, COUNT(*) AS cnt
+                 FROM items i
+                 LEFT JOIN topics t ON t.id = i.topic_id
+                 WHERE i.deleted_at IS NULL
+                   AND i.quarantined = 0
+                   AND i.valid_until IS NULL
+                   AND COALESCE(t.path, '') NOT LIKE 'self/%'
+                 GROUP BY topic_path",
+            )?;
+            Ok(stmt
+                .query_map([], |r| {
+                    let path: String = r.get(0)?;
+                    let cnt: i64 = r.get(1)?;
+                    Ok((path, cnt.max(0) as usize))
+                })?
+                .filter_map(|r| r.ok())
+                .collect())
+        })?;
+        Ok(attention::compute_topic_coverage_metrics(&rows))
+    }
+
+    pub(super) fn semantic_saturation_for_item(
+        &self,
+        target: StoreTarget,
+        item_id: i64,
+        cos_threshold: f32,
+    ) -> Result<(usize, f64)> {
+        let db = self.target_db(target)?;
+        db.read(|conn| {
+            let cand_vec_bytes: Option<Vec<u8>> = conn
+                .query_row(
+                    "SELECT embedding FROM vec_text WHERE item_id = ?1",
+                    params![item_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+
+            let semantic_neighbors = if let Some(ref bytes) = cand_vec_bytes {
+                let cand_vec = locira_core::vector::bytes_to_i8_vec(bytes);
+                let mut stmt = conn.prepare(
+                    "SELECT v.embedding
+                     FROM vec_text v
+                     JOIN items i ON i.id = v.item_id
+                     LEFT JOIN topics t ON t.id = i.topic_id
+                     WHERE i.id != ?1
+                       AND i.deleted_at IS NULL
+                       AND i.quarantined = 0
+                       AND i.valid_until IS NULL
+                       AND COALESCE(t.path, '') NOT LIKE 'self/%'
+                     ORDER BY i.pinned DESC, i.last_accessed DESC
+                     LIMIT 500",
+                )?;
+                let mut rows = stmt.query(params![item_id])?;
+                let mut cnt = 0usize;
+                while let Some(r) = rows.next()? {
+                    let other_bytes: Vec<u8> = r.get(0)?;
+                    let other_vec = locira_core::vector::bytes_to_i8_vec(&other_bytes);
+                    if locira_core::vector::cosine_i8(&cand_vec, &other_vec) >= cos_threshold {
+                        cnt += 1;
+                    }
+                }
+                cnt
+            } else {
+                0
+            };
+
+            let topic_id: Option<i64> = conn
+                .query_row(
+                    "SELECT topic_id FROM items WHERE id = ?1",
+                    params![item_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+
+            let topic_share = if let Some(tid) = topic_id {
+                let (same_cnt, total_cnt): (i64, i64) = conn.query_row(
+                    "SELECT
+                        COALESCE(SUM(CASE WHEN i.topic_id = ?1 THEN 1 ELSE 0 END), 0),
+                        COUNT(*)
+                     FROM items i
+                     LEFT JOIN topics t ON t.id = i.topic_id
+                     WHERE i.deleted_at IS NULL
+                       AND i.quarantined = 0
+                       AND i.valid_until IS NULL
+                       AND COALESCE(t.path, '') NOT LIKE 'self/%'",
+                    params![tid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if total_cnt >= 5 && same_cnt > 0 {
+                    (same_cnt as f64) / (total_cnt as f64)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+
+            Ok((semantic_neighbors, topic_share))
+        })
+    }
+
     pub(super) fn norm_self_token(raw: &str) -> String {
         raw.to_ascii_lowercase()
             .chars()
@@ -49,7 +158,9 @@ impl DualBrainStore {
         if has_positive
             && !upper.contains("UNVERIFIED")
             && !upper.contains("NOT VERIFIED")
-            && !upper.contains("PARTIAL")
+            && !upper
+                .lines()
+                .any(|ln| ln.trim_start().starts_with("VERDICT:") && ln.contains("PARTIAL"))
             && !upper.contains("REFUTED")
             && !upper.contains("DEBUNKED")
         {
@@ -510,6 +621,20 @@ impl DualBrainStore {
             }
         }
 
+        for cand in &mut candidates {
+            let target = if cand.store_lbl == "project" {
+                StoreTarget::Project
+            } else {
+                StoreTarget::Permanent
+            };
+            let (neighbors, topic_share) = self
+                .semantic_saturation_for_item(target, cand.source_id, 0.78)
+                .unwrap_or((0, 0.0));
+            cand.score = (cand.score
+                * attention::curiosity_diversity_multiplier(neighbors, topic_share))
+            .clamp(0.0, cur_cfg.score_cap.clamp(0.05, 1.0));
+        }
+
         candidates.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
@@ -777,18 +902,21 @@ impl DualBrainStore {
     }
 
     fn curiosity_jaccard(a: &str, b: &str) -> f64 {
+        Self::curiosity_overlap(a, b).0
+    }
+
+    fn curiosity_overlap(a: &str, b: &str) -> (f64, usize, f64) {
         let sa = Self::curiosity_token_set(a);
         let sb = Self::curiosity_token_set(b);
         if sa.is_empty() || sb.is_empty() {
-            return 0.0;
+            return (0.0, 0, 0.0);
         }
-        let inter = sa.intersection(&sb).count() as f64;
+        let shared = sa.intersection(&sb).count();
         let union = sa.union(&sb).count() as f64;
-        if union <= 0.0 {
-            0.0
-        } else {
-            inter / union
-        }
+        let min_len = sa.len().min(sb.len()) as f64;
+        let jaccard = if union <= 0.0 { 0.0 } else { (shared as f64) / union };
+        let containment = if min_len <= 0.0 { 0.0 } else { (shared as f64) / min_len };
+        (jaccard, shared, containment)
     }
 
     pub fn add_curiosity_seed(
@@ -1350,6 +1478,7 @@ impl DualBrainStore {
                             session_id: session_id.to_string(),
                             outcome: Outcome::Success,
                             note: note.map(|s| s.to_string()),
+                            verify_output: None,
                         })
                         .await;
                 }
@@ -1400,6 +1529,7 @@ impl DualBrainStore {
                             session_id: session_id.to_string(),
                             outcome: Outcome::Failure,
                             note: note.map(|s| s.to_string()),
+                            verify_output: None,
                         })
                         .await;
                 }
@@ -1578,6 +1708,7 @@ impl DualBrainStore {
         if existing_same.is_none()
             && matches!(pred.as_str(), "likes" | "dislikes" | "curious_about")
         {
+            let dedupe_thresh = if pred == "curious_about" { 0.55 } else { 0.65 };
             existing_same = self.permanent_db.read(|conn| {
                 let mut stmt = conn.prepare(
                     "SELECT b.item_id, b.id, b.object_val, i.metadata_json
@@ -1591,7 +1722,7 @@ impl DualBrainStore {
                 let mut rows = stmt.query(params![pred])?;
                 while let Some(r) = rows.next()? {
                     let obj_s: String = r.get(2)?;
-                    if Self::curiosity_jaccard(&clean_obj, &obj_s) >= 0.65 {
+                    if Self::curiosity_jaccard(&clean_obj, &obj_s) >= dedupe_thresh {
                         return Ok(Some((r.get(0)?, r.get(1)?, r.get(3)?)));
                     }
                 }
@@ -1809,7 +1940,7 @@ impl DualBrainStore {
         let new_conf = (0.70 + (next_ev as f64) * 0.06).clamp(0.5, 0.99);
         self.permanent_db.write(|conn| {
             conn.execute(
-                "UPDATE items SET metadata_json = ?1, salience_score = MIN(1.0, salience_score + 0.05), updated_at = ?2 WHERE id = ?3",
+                "UPDATE items SET metadata_json = ?1, salience_score = MIN(1.0, salience_score + 0.05), last_accessed = ?2, updated_at = ?2 WHERE id = ?3",
                 params![meta_val.to_string(), now, item_id],
             )?;
             conn.execute(
@@ -1886,6 +2017,242 @@ impl DualBrainStore {
             )?;
             Ok(changed > 0)
         })
+    }
+
+    /// Automatically retire mastered or stale `curious_about` traits and cap active count.
+    pub fn retire_and_prune_curious_about_traits(
+        &self,
+        max_active: usize,
+        stale_days: i64,
+    ) -> Result<usize> {
+        let now = Utc::now().timestamp();
+        let stale_cutoff = now - stale_days.max(1) * 86400;
+
+        #[derive(Clone)]
+        struct ActiveCuriousRow {
+            triple_id: i64,
+            item_id: i64,
+            object_val: String,
+            pinned: bool,
+            salience_score: f64,
+            tier: String,
+            last_accessed: i64,
+            metadata_json: String,
+        }
+
+        let active_rows: Vec<ActiveCuriousRow> = self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT b.id, b.item_id, b.object_val, i.pinned,
+                        i.salience_score, i.tier, i.last_accessed,
+                        COALESCE(i.metadata_json, '{}')
+                 FROM belief_triples b
+                 JOIN items i ON i.id = b.item_id
+                 WHERE i.deleted_at IS NULL AND b.valid_until IS NULL
+                   AND b.subject = 'locira_self' AND b.predicate = 'curious_about'
+                 ORDER BY i.pinned DESC, i.updated_at DESC, b.confidence DESC, b.item_id DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(ActiveCuriousRow {
+                    triple_id: r.get(0)?,
+                    item_id: r.get(1)?,
+                    object_val: r.get(2)?,
+                    pinned: r.get::<_, i64>(3)? != 0,
+                    salience_score: r.get(4)?,
+                    tier: r.get(5)?,
+                    last_accessed: r.get(6)?,
+                    metadata_json: r.get(7)?,
+                })
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+
+        if active_rows.is_empty() {
+            return Ok(0);
+        }
+
+        // Load graduated Basal Ganglia playbooks from permanent + active project stores
+        let mut graduated_texts: Vec<(Option<i64>, String)> = self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT i.id, i.title, COALESCE(l.trigger_pattern, '')
+                 FROM lessons l
+                 JOIN items i ON i.id = l.item_id
+                 WHERE i.deleted_at IS NULL AND l.stage = 'graduated'",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                let title: String = r.get(1)?;
+                let trig: String = r.get(2)?;
+                Ok((Some(id), format!("{title} {trig}")))
+            })?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+
+        if let Some(ref pdb) = self.project_db {
+            if let Ok(proj_grads) = pdb.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT i.title, COALESCE(l.trigger_pattern, '')
+                     FROM lessons l
+                     JOIN items i ON i.id = l.item_id
+                     WHERE i.deleted_at IS NULL AND l.stage = 'graduated'",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    let title: String = r.get(0)?;
+                    let trig: String = r.get(1)?;
+                    Ok((None::<i64>, format!("{title} {trig}")))
+                })?;
+                Ok(rows.filter_map(|r| r.ok()).collect::<Vec<_>>())
+            }) {
+                graduated_texts.extend(proj_grads);
+            }
+        }
+
+        // Load active `likes` traits from permanent store
+        let likes_texts: Vec<(Option<i64>, String)> = self.permanent_db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT b.item_id, b.object_val
+                 FROM belief_triples b
+                 JOIN items i ON i.id = b.item_id
+                 WHERE i.deleted_at IS NULL AND b.valid_until IS NULL
+                   AND b.subject = 'locira_self' AND b.predicate = 'likes'",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((Some(r.get::<_, i64>(0)?), r.get::<_, String>(1)?)))?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+
+        struct RetirementUpdate {
+            triple_id: i64,
+            item_id: i64,
+            superseded_by: Option<i64>,
+            freshness: &'static str,
+            reason: &'static str,
+            meta_json: String,
+        }
+
+        let mut retirements: Vec<RetirementUpdate> = Vec::new();
+        let mut remaining: Vec<ActiveCuriousRow> = Vec::new();
+
+        for row in active_rows {
+            if row.pinned {
+                remaining.push(row);
+                continue;
+            }
+
+            // Pass A: Mastery Retirement (overlapping graduated playbook or active `likes` trait)
+            let mut matched_mastery: Option<(Option<i64>, &'static str)> = None;
+            for (perm_id, txt) in &graduated_texts {
+                let (jac, shared, cont) = Self::curiosity_overlap(&row.object_val, txt);
+                if jac >= 0.45 || (shared >= 3 && cont >= 0.60) {
+                    matched_mastery = Some((*perm_id, "mastered_via_graduated_playbook"));
+                    break;
+                }
+            }
+            if matched_mastery.is_none() {
+                for (perm_id, txt) in &likes_texts {
+                    let (jac, shared, cont) = Self::curiosity_overlap(&row.object_val, txt);
+                    if jac >= 0.50 || (shared >= 3 && cont >= 0.65) {
+                        matched_mastery = Some((*perm_id, "superseded_by_likes_trait"));
+                        break;
+                    }
+                }
+            }
+
+            if let Some((sup_id, reason)) = matched_mastery {
+                let mut mv: Value =
+                    serde_json::from_str(&row.metadata_json).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = mv.as_object_mut() {
+                    obj.insert("retired_reason".into(), serde_json::json!(reason));
+                }
+                retirements.push(RetirementUpdate {
+                    triple_id: row.triple_id,
+                    item_id: row.item_id,
+                    superseded_by: sup_id,
+                    freshness: "superseded",
+                    reason,
+                    meta_json: mv.to_string(),
+                });
+                continue;
+            }
+
+            // Pass B: Inactivity / Staleness Expiry (use last_accessed since internal sleep sweeps bump updated_at)
+            if row.last_accessed < stale_cutoff
+                && (row.salience_score < 0.55
+                    || row.tier == "decaying"
+                    || row.tier == "archived")
+            {
+                let mut mv: Value =
+                    serde_json::from_str(&row.metadata_json).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = mv.as_object_mut() {
+                    obj.insert("retired_reason".into(), serde_json::json!("inactive_decay"));
+                }
+                retirements.push(RetirementUpdate {
+                    triple_id: row.triple_id,
+                    item_id: row.item_id,
+                    superseded_by: None,
+                    freshness: "stale",
+                    reason: "inactive_decay",
+                    meta_json: mv.to_string(),
+                });
+                continue;
+            }
+
+            remaining.push(row);
+        }
+
+        // Pass C: Active Cap (`max_active`) — preserve all pinned traits and newest unpinned up to cap
+        let mut prune_overflow: Vec<(i64, i64)> = Vec::new();
+        if max_active > 0 && remaining.len() > max_active {
+            let mut kept = 0usize;
+            for row in remaining {
+                if row.pinned || kept < max_active {
+                    kept += 1;
+                } else {
+                    prune_overflow.push((row.triple_id, row.item_id));
+                }
+            }
+        }
+
+        if retirements.is_empty() && prune_overflow.is_empty() {
+            return Ok(0);
+        }
+
+        let mut total = 0usize;
+        self.permanent_db.write(|conn| {
+            let tx = conn.transaction()?;
+            for r in &retirements {
+                let _ = r.reason;
+                tx.execute(
+                    "UPDATE belief_triples
+                     SET valid_until = ?1, superseded_by_item_id = ?2
+                     WHERE id = ?3 AND valid_until IS NULL",
+                    params![now, r.superseded_by, r.triple_id],
+                )?;
+                total += tx.execute(
+                    "UPDATE items
+                     SET valid_until = ?1, superseded_by = ?2, freshness = ?3,
+                         metadata_json = ?4, updated_at = ?1
+                     WHERE id = ?5 AND deleted_at IS NULL",
+                    params![now, r.superseded_by, r.freshness, r.meta_json, r.item_id],
+                )?;
+            }
+            for (bt_id, it_id) in &prune_overflow {
+                tx.execute(
+                    "UPDATE belief_triples
+                     SET valid_until = ?1
+                     WHERE id = ?2 AND valid_until IS NULL",
+                    params![now, bt_id],
+                )?;
+                total += tx.execute(
+                    "UPDATE items
+                     SET deleted_at = ?1, valid_until = ?1, updated_at = ?1
+                     WHERE id = ?2 AND deleted_at IS NULL",
+                    params![now, it_id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })?;
+
+        Ok(total)
     }
 
 }

@@ -73,6 +73,24 @@ fn canonical_predicate(raw: &str) -> String {
     }
 }
 
+fn is_prose_heading_key(raw_key: &str) -> bool {
+    const PROSE_BELIEF_STOPLIST: &[&str] = &[
+        "note", "notes", "summary", "tldr", "tl;dr", "example", "ratio", "warning",
+        "caveat", "todo", "fix", "bug", "issue", "context", "background", "result",
+        "results", "verdict", "conclusion", "source", "sources", "reference", "citation",
+        "arxiv", "doi", "url", "http", "https", "pros", "cons", "why", "how", "input", "output",
+    ];
+    let k = raw_key.trim().to_ascii_lowercase();
+    if PROSE_BELIEF_STOPLIST.contains(&k.as_str()) {
+        return true;
+    }
+    let first = k.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "step" | "phase" | "cycle" | "part" | "module" | "item" | "turn" | "line" | "fig" | "table" | "eq"
+    )
+}
+
 /// Deterministically extract `(subject, predicate, object)` belief triples for bi-temporal
 /// contradiction detection without needing an LLM round-trip.
 pub fn extract_belief_triples(title: &str, content: &str) -> Vec<ExtractedTriple> {
@@ -86,19 +104,21 @@ pub fn extract_belief_triples(title: &str, content: &str) -> Vec<ExtractedTriple
             continue;
         }
         if let Some(cap) = re_kv().captures(trimmed) {
-            let subj = clean_clause(&cap[1]);
-            let obj = clean_clause(&cap[2]);
-            let norm_s = norm_token(&subj);
-            if !norm_s.is_empty() && !obj.is_empty() && norm_s != "http" && norm_s != "https" {
-                let nkey = format!("{norm_s}::value");
-                if seen_keys.insert(nkey.clone()) {
-                    out.push(ExtractedTriple {
-                        subject: subj,
-                        predicate: "value".into(),
-                        object_val: obj,
-                        normalized_key: nkey,
-                        confidence: 0.9,
-                    });
+            if !is_prose_heading_key(&cap[1]) {
+                let subj = clean_clause(&cap[1]);
+                let obj = clean_clause(&cap[2]);
+                let norm_s = norm_token(&subj);
+                if !norm_s.is_empty() && !obj.is_empty() && norm_s != "http" && norm_s != "https" {
+                    let nkey = format!("{norm_s}::value");
+                    if seen_keys.insert(nkey.clone()) {
+                        out.push(ExtractedTriple {
+                            subject: subj,
+                            predicate: "value".into(),
+                            object_val: obj,
+                            normalized_key: nkey,
+                            confidence: 0.9,
+                        });
+                    }
                 }
             }
         }

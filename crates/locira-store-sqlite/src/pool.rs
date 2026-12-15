@@ -116,15 +116,25 @@ impl SqliteDb {
             }
         }
 
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp_path = self
+            .path
+            .with_extension(format!("db.restore.{}.tmp", std::process::id()));
+        std::fs::copy(src_db_path, &tmp_path)?;
+
         let mut writer_guard = self.writer.lock();
         let mut reader_guards: Vec<_> = self.readers.iter().map(|r| r.lock()).collect();
+        let _ = writer_guard.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 
-        // Release OS file descriptors on the existing database file before swapping.
+        // Release OS file descriptors on the existing database file right before rename.
         *writer_guard = Connection::open_in_memory()?;
         for rg in &mut reader_guards {
             **rg = Connection::open_in_memory()?;
         }
 
+        std::fs::rename(&tmp_path, &self.path)?;
         let wal_path = PathBuf::from(format!("{}-wal", self.path.display()));
         let shm_path = PathBuf::from(format!("{}-shm", self.path.display()));
         for sidecar in [&wal_path, &shm_path] {
@@ -134,13 +144,6 @@ impl SqliteDb {
                 }
             }
         }
-
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp_path = self.path.with_extension("db.restore.tmp");
-        std::fs::copy(src_db_path, &tmp_path)?;
-        std::fs::rename(&tmp_path, &self.path)?;
 
         let new_writer = Connection::open(&self.path)?;
         apply_pragmas(&new_writer, false)?;
@@ -200,6 +203,53 @@ fn ensure_v4_migrations(conn: &Connection) -> Result<()> {
     if !cols.iter().any(|c| c == "capability_tier") {
         conn.execute(
             "ALTER TABLE sim_problems ADD COLUMN capability_tier TEXT",
+            [],
+        )?;
+    }
+    let mut l_stmt = conn.prepare("PRAGMA table_info(lessons)")?;
+    let l_cols: Vec<String> = l_stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    if !l_cols.iter().any(|c| c == "partial_count") {
+        conn.execute(
+            "ALTER TABLE lessons ADD COLUMN partial_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !l_cols.iter().any(|c| c == "last_decay_at") {
+        conn.execute(
+            "ALTER TABLE lessons ADD COLUMN last_decay_at INTEGER",
+            [],
+        )?;
+    }
+
+    let mut e_stmt = conn.prepare("PRAGMA table_info(edges)")?;
+    let e_cols: Vec<String> = e_stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    if !e_cols.iter().any(|c| c == "reason") {
+        conn.execute(
+            "ALTER TABLE edges ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    if !e_cols.iter().any(|c| c == "dream_run_id") {
+        conn.execute(
+            "ALTER TABLE edges ADD COLUMN dream_run_id INTEGER",
+            [],
+        )?;
+    }
+
+    let mut i_stmt = conn.prepare("PRAGMA table_info(items)")?;
+    let i_cols: Vec<String> = i_stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    if !i_cols.iter().any(|c| c == "dream_run_id") {
+        conn.execute(
+            "ALTER TABLE items ADD COLUMN dream_run_id INTEGER",
             [],
         )?;
     }

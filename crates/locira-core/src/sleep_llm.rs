@@ -104,6 +104,37 @@ pub struct SleepLlmBatchOutput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SleepDuplicatePairInput {
+    pub a_id: i64,
+    pub a_kind: String,
+    pub a_title: String,
+    pub a_content: String,
+    pub b_id: i64,
+    pub b_kind: String,
+    pub b_title: String,
+    pub b_content: String,
+    pub similarity: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SleepMergeDecision {
+    pub keep_id: i64,
+    pub drop_id: i64,
+    #[serde(default)]
+    pub merged_title: Option<String>,
+    #[serde(default)]
+    pub merged_content: Option<String>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SleepMergeBatchOutput {
+    #[serde(default)]
+    merges: Vec<SleepMergeDecision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SleepModelTestResult {
     pub ok: bool,
     pub provider: String,
@@ -130,7 +161,7 @@ const SLEEP_SYSTEM_PROMPT: &str = r#"You are Locira's Sleep Consolidation Engine
 Given a batch of memories from a two-tier cognitive brain, refine each memory's classification, anatomical brain region, concise summaries, associative edges between memories in the batch, and optional candidate procedural lessons.
 
 Valid `kind` values:
-- fact, decision, playbook, lesson, rule, preference, comet, episode, warning, project_ref
+- fact, decision, playbook, lesson, rule, preference, comet, episode, warning, project_ref, person, document, image, audio, video, keyframe
 
 Valid `brain_region` values:
 - pfc (executive rules, preferences, goals, upcoming deadlines/comets)
@@ -142,7 +173,11 @@ Valid `brain_region` values:
 - amygdala (warnings, failure alerts, anti-patterns, pitfalls)
 
 Valid `rel` values for `edges`:
-- supports, relates_to, caused_by, fixes, contradicts, similar_to, supersedes, part_of
+- supports, relates_to, caused_by, fixes, contradicts, collides_at_limit, incompatible_parameterization, caveat_for, similar_to, supersedes, part_of
+
+Anti-Scalar-Flattening Preservation Rule:
+- Never flatten an evolving physical, mathematical, or statistical model into a bare scalar snapshot.
+- Preserve `model_schema` fields (`primary_citation`, `attribution_scope`, `ir_cutoff_or_domain_assumptions`, `uv_cutoff_or_free_parameters`, `governing_equation`, `parameterization`, `snapshot_and_derivative_tuple`, `dimensionality_caveat`, `limiting_cases`, `taxonomy_class`) whenever present or inferable from the source text.
 
 Respond with ONE valid JSON object ONLY (no prose outside JSON) matching this schema:
 {
@@ -179,7 +214,11 @@ Respond with ONE valid JSON object ONLY (no prose outside JSON) matching this sc
     }
   ]
 }
-Keep `lessons` empty unless a clear repeatable procedural pattern appears. Extract concise atomic `facts` only when memories contain concrete personal facts, purchases, activities, counts, preferences, or status updates."#;
+Keep `lessons` empty unless a clear repeatable procedural pattern appears. Extract concise atomic `facts` only when memories contain concrete personal facts, purchases, activities, counts, preferences, or status updates.
+CRITICAL ANCHOR PRESERVATION: Whenever a memory contains verification steps, safety checks, concrete shell commands, CLI flags, file paths, or explicit "do not assume" / "verify before" / anti-pattern guards, `summary_l1` MUST preserve the exact verification command/predicate and anti-assumption rule verbatim, and `summary_l0` must retain the action and check target.
+CRITICAL SCIENTIFIC & PLAYBOOK INTEGRITY RULES:
+1. ANTI-SCALAR-FLATTENING: Never flatten an evolving physical, mathematical, or engineering model into a bare scalar snapshot (e.g., never collapse evolving w(z) with w_a != 0 into constant w = -0.93). Always preserve primary_citation (authors + arXiv/DOI), IR/UV cutoff or domain assumptions, governing_equation, snapshot_and_derivative_tuple (w_0, w_a), and taxonomy_class.
+2. CONTRADICTION HYGIENE: When newer primary-source verified memories refute an older playbook or note (wrong author attribution, wrong cutoff/equation, wrong derivative sign, or overturned paper verdict), emit a `contradicts` / `supersedes` edge targeting the stale item and keep `summary_l1` aligned with the verified primary source."#;
 
 fn build_client(timeout_secs: u64) -> Result<Client> {
     Client::builder()
@@ -471,7 +510,10 @@ async fn send_chat_prompt(
             });
             if json_mode && cfg.provider == "openai" {
                 body["response_format"] = json!({ "type": "json_object" });
-            } else if matches!(cfg.provider.as_str(), "switchgear" | "switchyard" | "openai_compatible") {
+            } else if matches!(cfg.provider.as_str(), "switchgear" | "switchyard" | "vllm")
+                || (cfg.provider == "openai_compatible"
+                    && (cfg.api_base.contains("127.0.0.1") || cfg.api_base.contains("localhost")))
+            {
                 body["chat_template_kwargs"] = json!({ "enable_thinking": false });
             }
             let mut req = client
@@ -563,12 +605,78 @@ pub async fn consolidate_batch_with_options(
         items.len(),
         serde_json::to_string_pretty(items)?
     );
-    let raw = send_chat_prompt(cfg, &sys_prompt, &user_prompt, 4096, true).await?;
+    let raw = send_chat_prompt(cfg, &sys_prompt, &user_prompt, 12288, true).await?;
     let json_slice = extract_json_object(&raw)
         .ok_or_else(|| anyhow!("Sleep model output did not contain a JSON object"))?;
     let parsed: SleepLlmBatchOutput = serde_json::from_str(json_slice)
         .with_context(|| format!("Failed to parse sleep JSON payload: {json_slice}"))?;
     Ok(parsed)
+}
+
+const SLEEP_MERGE_SYSTEM_PROMPT: &str = r#"You are Locira's Semantic Memory Consolidation Engine.
+Given pairs of memories that have high vector similarity, decide ONLY which pairs are true paraphrased duplicates expressing the same underlying fact, rule, or procedure.
+
+STRICT RULES:
+1. ONLY merge a pair when both items state the same core rule, fact, or workflow.
+2. NEVER merge contradictions (e.g., conflicting values, dates, ports, or thresholds), distinct conditions/cuts/temperatures/methods, or merely related subtopics.
+3. Keep the richer/clearer item as `keep_id` and the redundant item as `drop_id` (`keep_id` and `drop_id` MUST be `a_id` and `b_id` from the same input pair).
+4. When merging, synthesize `merged_title` and `merged_content` preserving EVERY concrete number, ratio, unit, command, threshold, anti-pattern, and source attribution from both items without dropping details.
+
+Respond with ONE valid JSON object ONLY:
+{
+  "merges": [
+    {
+      "keep_id": 123,
+      "drop_id": 456,
+      "merged_title": "optional cleaner title",
+      "merged_content": "optional consolidated content preserving all numbers/ratios/attributions",
+      "reason": "short explanation"
+    }
+  ]
+}
+If no pair is a true duplicate, return {"merges": []}."#;
+
+pub async fn consolidate_duplicate_pairs(
+    cfg: &SleepSection,
+    pairs: &[SleepDuplicatePairInput],
+) -> Result<Vec<SleepMergeDecision>> {
+    if pairs.is_empty() || !cfg.is_llm_enabled() {
+        return Ok(Vec::new());
+    }
+    let user_prompt = format!(
+        "Evaluate these {} candidate duplicate memory pairs:\n{}",
+        pairs.len(),
+        serde_json::to_string_pretty(pairs)?
+    );
+    let raw = send_chat_prompt(cfg, SLEEP_MERGE_SYSTEM_PROMPT, &user_prompt, 8192, true).await?;
+    let json_slice = extract_json_object(&raw)
+        .ok_or_else(|| anyhow!("Sleep merge output did not contain a JSON object"))?;
+    let parsed: SleepMergeBatchOutput = serde_json::from_str(json_slice)
+        .with_context(|| format!("Failed to parse sleep merge JSON payload: {json_slice}"))?;
+
+    let valid = parsed
+        .merges
+        .into_iter()
+        .filter(|m| {
+            m.keep_id != m.drop_id
+                && pairs.iter().any(|p| {
+                    (p.a_id == m.keep_id && p.b_id == m.drop_id)
+                        || (p.b_id == m.keep_id && p.a_id == m.drop_id)
+                })
+        })
+        .map(|mut m| {
+            m.merged_title = m
+                .merged_title
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            m.merged_content = m
+                .merged_content
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            m
+        })
+        .collect();
+    Ok(valid)
 }
 
 fn default_curiosity_novelty() -> f64 {
@@ -644,7 +752,7 @@ pub async fn research_curiosity_gap(
             user_prompt.push_str(&format!("- [#{id}] {title}: {excerpt}\n"));
         }
     }
-    let raw = send_chat_prompt(cfg, CURIOSITY_RESEARCH_SYSTEM_PROMPT, &user_prompt, 900, true).await?;
+    let raw = send_chat_prompt(cfg, CURIOSITY_RESEARCH_SYSTEM_PROMPT, &user_prompt, 8192, true).await?;
     parse_curiosity_research_json(&raw)
 }
 
@@ -873,6 +981,136 @@ pub async fn fetch_provider_models(cfg: &SleepSection) -> SleepModelsListResult 
             error: Some(e.to_string()),
         },
     }
+}
+
+pub const AUDIT_COLLISIONS_SYSTEM_PROMPT: &str = r#"You are Locira's Adversarial Cross-Chunk Collision Auditor.
+Given a topic cluster of up to 10 memories from the same store, find pairwise collisions across 4 axes:
+1. `collides_at_limit`: boundary limits (e.g., setting a bare parameter like Omega_Lambda -> 0 triggers a no-go theorem in another item) or observable-scope mismatches (combined effective observable vs. isolated component).
+2. `incompatible_parameterization`: distinct coordinate bases/parameterizations (e.g., linear-z vs. CPL w_a) that cannot share a comparison column without flagging the transformation.
+3. `caveat_for`: correlated multi-parameter posteriors (>=2D ellipses/covariances) where 1D marginal error bars are misleading.
+4. `contradicts`: factual, sign, author-attribution (primary vs. review authors), or duplicate taxonomy conflicts; emit `playbook_challenges` when newer verified evidence contradicts an older playbook.
+
+Rules:
+- `reason` MUST be concise (1-2 sentences), self-contained, and MUST NEVER contain raw `#ID`s (like `#123` or `Playbook #45`).
+- Respond with ONE valid JSON object ONLY:
+{
+  "edges": [
+    { "src_id": 123, "dst_id": 456, "rel": "collides_at_limit", "reason": "..." }
+  ],
+  "schema_patches": [
+    {
+      "item_id": 123,
+      "parameterization": "...",
+      "dimensionality_caveat": "...",
+      "attribution_scope": "...",
+      "limiting_cases": ["..."]
+    }
+  ],
+  "playbook_challenges": [
+    {
+      "stale_playbook_id": 456,
+      "contradicting_item_id": 123,
+      "recommended_action": "demote_playbook",
+      "reason": "..."
+    }
+  ]
+}"#;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CollisionAuditEdge {
+    pub src_id: i64,
+    pub dst_id: i64,
+    pub rel: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CollisionSchemaPatch {
+    pub item_id: i64,
+    #[serde(default)]
+    pub parameterization: Option<String>,
+    #[serde(default)]
+    pub dimensionality_caveat: Option<String>,
+    #[serde(default)]
+    pub attribution_scope: Option<String>,
+    #[serde(default)]
+    pub limiting_cases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaybookChallenge {
+    pub stale_playbook_id: i64,
+    pub contradicting_item_id: i64,
+    #[serde(default)]
+    pub recommended_action: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CollisionAuditOutput {
+    #[serde(default)]
+    pub edges: Vec<CollisionAuditEdge>,
+    #[serde(default)]
+    pub schema_patches: Vec<CollisionSchemaPatch>,
+    #[serde(default)]
+    pub playbook_challenges: Vec<PlaybookChallenge>,
+}
+
+pub fn strip_raw_internal_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub async fn audit_topic_cluster_collisions(
+    cfg: &SleepSection,
+    items: &[SleepItemInput],
+) -> anyhow::Result<CollisionAuditOutput> {
+    if items.len() < 2 {
+        return Ok(CollisionAuditOutput::default());
+    }
+    let user_prompt = format!(
+        "Audit this topic cluster of {} memories for cross-chunk collisions:\n{}",
+        items.len(),
+        serde_json::to_string_pretty(items)?
+    );
+    let raw = send_chat_prompt(cfg, AUDIT_COLLISIONS_SYSTEM_PROMPT, &user_prompt, 8192, true).await?;
+    let cleaned = extract_json_object(&raw)
+        .ok_or_else(|| anyhow::anyhow!("collision audit output did not contain a JSON object"))?;
+    let mut parsed: CollisionAuditOutput = serde_json::from_str(cleaned)
+        .map_err(|e| anyhow::anyhow!("collision audit JSON parse failed: {} | raw={}", e, cleaned))?;
+
+    let valid_ids: std::collections::HashSet<i64> = items.iter().map(|it| it.id).collect();
+    parsed.edges.retain(|e| {
+        e.src_id != e.dst_id
+            && valid_ids.contains(&e.src_id)
+            && valid_ids.contains(&e.dst_id)
+            && crate::types::COLLISION_RELS.contains(&e.rel.as_str())
+    });
+    for e in &mut parsed.edges {
+        e.reason = strip_raw_internal_ids(&e.reason);
+    }
+    parsed.schema_patches.retain(|p| valid_ids.contains(&p.item_id));
+    parsed.playbook_challenges.retain(|c| {
+        valid_ids.contains(&c.stale_playbook_id) && valid_ids.contains(&c.contradicting_item_id)
+    });
+    for c in &mut parsed.playbook_challenges {
+        c.reason = strip_raw_internal_ids(&c.reason);
+    }
+    Ok(parsed)
 }
 
 #[cfg(test)]
@@ -1185,5 +1423,71 @@ Let me reason about JSON: {"fake": true}
             out.follow_up_question.as_deref(),
             Some("What ratio balances unsalted butter?")
         );
+    }
+
+    #[tokio::test]
+    async fn consolidate_duplicate_pairs_validates_pairs_and_rejects_out_of_pair_ids() {
+        let resp = json!({
+            "choices": [{
+                "message": {
+                    "content": serde_json::to_string(&json!({
+                        "merges": [
+                            {
+                                "keep_id": 340,
+                                "drop_id": 149,
+                                "merged_title": "Dry-brine poultry with baking powder + salt at 3-4:1 ratio",
+                                "merged_content": "Kosher salt + baking powder at 3-4:1 (1 Tbsp salt + 1 tsp BP per bird). Serious Eats found baking soda adds metallic bitterness.",
+                                "reason": "Paraphrased duplicate of same poultry dry-brine formula"
+                            },
+                            {
+                                "keep_id": 999,
+                                "drop_id": 149,
+                                "reason": "Hallucinated ID should be filtered out"
+                            },
+                            {
+                                "keep_id": 149,
+                                "drop_id": 149,
+                                "reason": "Self-merge should be filtered out"
+                            }
+                        ]
+                    })).unwrap()
+                }
+            }]
+        })
+        .to_string();
+
+        let (base, handle) = spawn_mock_json_server("/v1/chat/completions", None, resp).await;
+        let cfg = SleepSection {
+            provider: "openai_compatible".into(),
+            model: "Qwen4-35B-A3B-Unbound".into(),
+            api_base: base,
+            ..Default::default()
+        };
+        let merges = consolidate_duplicate_pairs(
+            &cfg,
+            &[SleepDuplicatePairInput {
+                a_id: 149,
+                a_kind: "fact".into(),
+                a_title: "BP ratio".into(),
+                a_content: "3-4:1 salt to BP".into(),
+                b_id: 340,
+                b_kind: "fact".into(),
+                b_title: "Poultry dry brine".into(),
+                b_content: "Kosher salt + BP 3-4:1".into(),
+                similarity: 0.90,
+            }],
+        )
+        .await
+        .unwrap();
+
+        handle.await.unwrap();
+        assert_eq!(merges.len(), 1);
+        assert_eq!(merges[0].keep_id, 340);
+        assert_eq!(merges[0].drop_id, 149);
+        assert!(merges[0]
+            .merged_content
+            .as_deref()
+            .unwrap()
+            .contains("Serious Eats"));
     }
 }

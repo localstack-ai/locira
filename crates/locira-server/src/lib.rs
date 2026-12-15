@@ -14,7 +14,8 @@ use locira_core::attention::{
 };
 use locira_core::brains::{
     assign_hermes_profiles, create_brain, discover_hermes_profiles_for_registry,
-    load_or_init_registry, unregister_brain, user_home_dir, BrainEntry, CreateBrainRequest,
+    load_or_init_registry, slugify_brain_id, unregister_brain, user_home_dir, BrainEntry,
+    CreateBrainRequest,
 };
 use locira_core::config::{LociraConfig, SleepSection, TimeWindow};
 use locira_core::sleep_llm::{fetch_provider_models, research_curiosity_gap, test_sleep_model};
@@ -27,7 +28,8 @@ use locira_core::types::{
 use locira_core::{LeadResearcher, TelemetrySink};
 use locira_mcp::{handle_mcp_request, JsonRpcReq};
 use locira_store_sqlite::{
-    create_brain_backup, restore_brain_backup, DualBrainStore, ViewerRegionDto, ViewerStatsDto,
+    create_brain_backup, export_ctxpack_bytes, import_ctxpack_bytes_with_trust,
+    inspect_ctxpack_bytes, restore_brain_backup, DualBrainStore, ViewerRegionDto, ViewerStatsDto,
 };
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
@@ -330,6 +332,40 @@ impl ServerState {
         if let Some(hit) = self.cache.read().get(&id).cloned() {
             return Ok((id, hit.store, hit.researcher));
         }
+        if let Some(raw_slug) = id.strip_prefix("trainer:") {
+            let slug = slugify_brain_id(raw_slug).map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response()
+            })?;
+            let Some(trainer_dir) = resolve_trainer_dir(&self.primary_home) else {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": "trainer directory not found" })),
+                )
+                    .into_response());
+            };
+            let bdir = trainer_dir.join("brains").join(&slug);
+            let lhome = bdir.join("locira_home");
+            let ws = bdir.join("workspace");
+            if !ws.join(".locira").join("memory.db").is_file() {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": format!("Trainer workspace not initialized for '{slug}'") })),
+                )
+                    .into_response());
+            }
+            let (store, researcher) = self.open_trainer_store(&id, &lhome, &ws).map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e })),
+                )
+                    .into_response()
+            })?;
+            return Ok((id, store, researcher));
+        }
         let reg = load_or_init_registry(&self.primary_home).map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -608,6 +644,10 @@ impl ServerState {
             }
         }
 
+        if brain_id.starts_with("trainer:") && projects.is_empty() {
+            push_startup(&mut projects, &mut seen_uids);
+        }
+
         Ok(ResolvedLayers {
             brain_id,
             include_permanent,
@@ -615,6 +655,36 @@ impl ServerState {
             base_researcher,
             projects,
         })
+    }
+
+    fn open_trainer_store(
+        &self,
+        cache_key: &str,
+        locira_home: &FsPath,
+        workspace: &FsPath,
+    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), String> {
+        if let Some(hit) = self.cache.read().get(cache_key).cloned() {
+            return Ok((hit.store, hit.researcher));
+        }
+        let store = Arc::new(
+            DualBrainStore::open(locira_home, Some(workspace)).map_err(|e| e.to_string())?,
+        );
+        let researcher = Arc::new(
+            LeadResearcher::new(
+                store.clone(),
+                self.default.researcher.inference(),
+                store.config.read().clone(),
+            )
+            .with_telemetry(self.default.telemetry_sink.clone()),
+        );
+        self.cache.write().insert(
+            cache_key.to_string(),
+            CachedBrain {
+                store: store.clone(),
+                researcher: researcher.clone(),
+            },
+        );
+        Ok((store, researcher))
     }
 
     fn resolve_base_for_entry(
@@ -658,6 +728,42 @@ pub fn build_router(state: AppState) -> Router {
     build_router_from_server(ServerState::new(state))
 }
 
+fn is_allowed_loopback_origin(origin: &str) -> bool {
+    let low = origin.to_ascii_lowercase();
+    low.starts_with("http://127.0.0.1:")
+        || low.starts_with("https://127.0.0.1:")
+        || low.starts_with("http://localhost:")
+        || low.starts_with("https://localhost:")
+        || low == "http://127.0.0.1"
+        || low == "http://localhost"
+}
+
+async fn loopback_origin_guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, StatusCode> {
+    if matches!(
+        *req.method(),
+        axum::http::Method::POST
+            | axum::http::Method::PUT
+            | axum::http::Method::PATCH
+            | axum::http::Method::DELETE
+    ) {
+        if let Some(orig) = req
+            .headers()
+            .get(axum::http::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+        {
+            if !is_allowed_loopback_origin(orig)
+                && std::env::var("LOCIRA_ALLOW_LAN_MUTATIONS").as_deref() != Ok("1")
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+        }
+    }
+    Ok(next.run(req).await)
+}
+
 fn build_router_from_server(srv: ServerState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -682,6 +788,13 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/viewer/media/{id}", get(viewer_media))
         .route("/v1/viewer/traces", get(viewer_traces))
         .route("/v1/viewer/traces/{id}", get(viewer_trace_by_id))
+        .route("/v1/dream/runs", get(dream_runs_list))
+        .route("/v1/dream/proposals", get(dream_proposals_list))
+        .route("/v1/dream/proposals/{id}/approve", post(dream_proposal_approve))
+        .route("/v1/dream/proposals/{id}/reject", post(dream_proposal_reject))
+        .route("/v1/dream/proposals/{id}/apply-patch", post(dream_proposal_apply_patch))
+        .route("/v1/dream/runs/{id}/rollback", post(dream_run_rollback))
+        .route("/v1/dream/audit-collisions", post(dream_audit_collisions))
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/settings/save-default", post(post_settings_save_default))
         .route("/v1/settings/reset", post(post_settings_reset))
@@ -690,6 +803,12 @@ fn build_router_from_server(srv: ServerState) -> Router {
             "/v1/backup/restore",
             post(post_backup_restore)
                 .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        .route("/v1/pack/export", get(get_pack_export))
+        .route(
+            "/v1/pack/import",
+            post(post_pack_import)
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
         .route("/v1/sleep", post(post_sleep))
         .route("/v1/sleep/log", get(get_sleep_log))
@@ -724,6 +843,12 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/rsi/runs", get(get_rsi_runs))
         .route("/v1/rsi/tune-recall", post(post_rsi_tune_recall))
         .route("/v1/rsi/rollback/{id}", post(post_rsi_rollback))
+        .route("/v1/trainer/status", get(get_trainer_status))
+        .route("/v1/trainer/start", post(post_trainer_start))
+        .route("/v1/trainer/stop", post(post_trainer_stop))
+        .route("/v1/trainer/log", get(get_trainer_log))
+        .route("/v1/trainer/models", post(post_trainer_models))
+        .route("/v1/trainer/plug", post(post_trainer_plug))
         .route("/v1/beliefs", get(get_beliefs))
         .route("/v1/telemetry/event", post(post_telemetry_event))
         .route("/v1/recall/stream", get(ws_recall_stream))
@@ -731,6 +856,7 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/mcp", post(post_mcp))
         .fallback(get(serve_static))
         .with_state(srv)
+        .layer(axum::middleware::from_fn(loopback_origin_guard))
         .layer(cors)
 }
 
@@ -1321,7 +1447,13 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
             if !should_run_auto_sleep(now_ts, last_ts, &sleep_cfg.window) {
                 continue;
             }
-            sleep_srv.sleep_running.store(true, Ordering::SeqCst);
+            if sleep_srv
+                .sleep_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                continue;
+            }
             let _guard = BoolResetGuard(sleep_srv.sleep_running.clone());
             let _ = sleep_srv.default.store.set_meta_i64("last_auto_sleep_at", now_ts);
             reset_sleep_log(
@@ -1591,6 +1723,39 @@ async fn get_brains(State(st): State<ServerState>) -> impl IntoResponse {
             "agents": entry.agents,
             "isolated": entry.isolated,
             "created_at": entry.created_at,
+            "stats": {
+                "items": items_count,
+                "links": links_count,
+                "due_pokes": due_pokes,
+            }
+        }));
+    }
+    for (tid, slug, lhome, ws, running) in discover_trainer_brains(&st.primary_home) {
+        let mut items_count = 0usize;
+        let mut links_count = 0usize;
+        let mut due_pokes = 0usize;
+        if let Ok((tstore, _)) = st.open_trainer_store(&tid, &lhome, &ws) {
+            let (pc, pl) = tstore.project_store_counts();
+            items_count = pc;
+            links_count = pl;
+            if let Ok(pokes) = tstore.pending_attention_pokes(50, false, false) {
+                due_pokes = pokes.len();
+            }
+        }
+        enriched.push(json!({
+            "id": tid,
+            "name": if running {
+                format!("🧪 {slug} (Training Live)")
+            } else {
+                format!("🧪 {slug} (Trainer)")
+            },
+            "path": ws.display().to_string(),
+            "description": "Standalone Brain Trainer workspace (isolated from Main Brain until plugged in)",
+            "agents": ["trainer"],
+            "isolated": true,
+            "trainer_slug": slug,
+            "trainer_running": running,
+            "created_at": 0,
             "stats": {
                 "items": items_count,
                 "links": links_count,
@@ -2060,6 +2225,15 @@ async fn post_settings(
     headers: HeaderMap,
     Json(patch): Json<HashMap<String, Value>>,
 ) -> impl IntoResponse {
+    if (patch.contains_key("attention.executor_cmd") || patch.contains_key("attention.notify_cmd"))
+        && std::env::var("LOCIRA_ALLOW_REMOTE_EXEC_CONFIG").as_deref() != Ok("1")
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Mutating shell command settings over HTTP is disabled; set LOCIRA_ALLOW_REMOTE_EXEC_CONFIG=1 or edit config.toml locally." })),
+        )
+            .into_response();
+    }
     let (store, _) = match st.resolve(&headers, bq.brain.as_deref()) {
         Ok(pair) => pair,
         Err(resp) => return resp,
@@ -2227,6 +2401,1461 @@ async fn post_backup_restore(
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Restore task failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PackExportQuery {
+    brain: Option<String>,
+    topic: Option<String>,
+    graduated_only: Option<bool>,
+    domain: Option<String>,
+    name: Option<String>,
+    summary: Option<String>,
+    tags: Option<String>,
+}
+
+fn parse_csv_tags(raw: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(s) = raw else { return out };
+    for part in s.split(',') {
+        let t = part.trim().to_string();
+        if !t.is_empty() && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(&t)) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+async fn get_pack_export(
+    State(st): State<ServerState>,
+    Query(q): Query<PackExportQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
+        Err(resp) => return resp,
+    };
+    let store = layers.effective_store().clone();
+    let fallback_name = layers
+        .projects
+        .first()
+        .map(|(_, pname, _, _, _)| pname.clone())
+        .unwrap_or_else(|| layers.brain_id.clone());
+    let eff_name = q
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(fallback_name);
+    let slug = slugify_brain_id(&eff_name).unwrap_or_else(|_| "locira-pack".to_string());
+    let tags = parse_csv_tags(q.tags.as_deref());
+    let topic = q.topic.clone();
+    let graduated_only = q.graduated_only.unwrap_or(false);
+    let domain = q.domain.clone();
+    let summary = q.summary.clone();
+    let slug_for_disp = slug.clone();
+
+    match tokio::task::spawn_blocking(move || {
+        export_ctxpack_bytes(
+            &store,
+            topic.as_deref(),
+            graduated_only,
+            Some(&slug),
+            domain.as_deref(),
+            summary.as_deref(),
+            tags,
+            Vec::new(),
+        )
+    })
+    .await
+    {
+        Ok(Ok((bytes, res))) => {
+            let disp = format!("attachment; filename=\"{}.ctxpack\"", slug_for_disp);
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/gzip")
+                .header(header::CONTENT_DISPOSITION, disp)
+                .header("x-locira-pack-id", res.pack_id)
+                .header("x-locira-pack-items", res.item_count.to_string())
+                .body(Body::from(bytes))
+                .unwrap()
+        }
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Pack export task failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PackImportQuery {
+    brain: Option<String>,
+    mode: Option<String>,
+    name: Option<String>,
+    summary: Option<String>,
+    tags: Option<String>,
+    trust_pack: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+struct PackImportJsonBody {
+    source: String,
+    mode: Option<String>,
+    name: Option<String>,
+    summary: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    trust_pack: Option<bool>,
+}
+
+async fn post_pack_import(
+    State(st): State<ServerState>,
+    Query(q): Query<PackImportQuery>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Empty pack import payload" })),
+        )
+            .into_response();
+    }
+
+    let (brain_id, base_store, base_researcher) =
+        match st.resolve_base(&headers, q.brain.as_deref()) {
+            Ok(triple) => triple,
+            Err(resp) => return resp,
+        };
+
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("application/json"));
+
+    let (bytes, mode, name, summary, tags_vec, trust_pack) = if is_json {
+        let req: PackImportJsonBody = match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": format!("Invalid JSON body: {e}") })),
+                )
+                    .into_response();
+            }
+        };
+        let src = req.source.trim().to_string();
+        if src.is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Enter a .ctxpack file path or http(s) URL." })),
+            )
+                .into_response();
+        }
+        let fetched = if src.starts_with("http://") || src.starts_with("https://") {
+            let client = match reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": e.to_string() })),
+                    )
+                        .into_response();
+                }
+            };
+            match client.get(&src).send().await {
+                Ok(resp) => match resp.error_for_status() {
+                    Ok(ok_resp) => match ok_resp.bytes().await {
+                        Ok(b) => b.to_vec(),
+                        Err(e) => {
+                            return (
+                                StatusCode::BAD_GATEWAY,
+                                Json(json!({ "ok": false, "error": e.to_string() })),
+                            )
+                                .into_response();
+                        }
+                    },
+                    Err(e) => {
+                        return (
+                            StatusCode::BAD_GATEWAY,
+                            Json(json!({ "ok": false, "error": e.to_string() })),
+                        )
+                            .into_response();
+                    }
+                },
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Json(json!({ "ok": false, "error": e.to_string() })),
+                    )
+                        .into_response();
+                }
+            }
+        } else {
+            let expanded = if src == "~" {
+                user_home_dir()
+            } else if let Some(rest) = src.strip_prefix("~/") {
+                user_home_dir().join(rest)
+            } else {
+                PathBuf::from(&src)
+            };
+            match tokio::fs::read(&expanded).await {
+                Ok(b) => b,
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "ok": false, "error": format!("Cannot read {}: {e}", expanded.display()) })),
+                    )
+                        .into_response();
+                }
+            }
+        };
+        let cleaned_tags: Vec<String> = req
+            .tags
+            .into_iter()
+            .flat_map(|t| parse_csv_tags(Some(&t)))
+            .collect();
+        (
+            fetched,
+            req.mode.or(q.mode).unwrap_or_else(|| "sub-brain".into()),
+            req.name.or(q.name),
+            req.summary.or(q.summary),
+            cleaned_tags,
+            req.trust_pack.or(q.trust_pack).unwrap_or(false),
+        )
+    } else {
+        (
+            body.to_vec(),
+            q.mode.unwrap_or_else(|| "sub-brain".into()),
+            q.name,
+            q.summary,
+            parse_csv_tags(q.tags.as_deref()),
+            q.trust_pack.unwrap_or(false),
+        )
+    };
+
+    install_ctxpack_into_brain(
+        &st,
+        &headers,
+        &brain_id,
+        q.brain.as_deref(),
+        &base_store,
+        &base_researcher,
+        bytes,
+        &mode,
+        name,
+        summary,
+        tags_vec,
+        trust_pack,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_ctxpack_into_brain(
+    st: &ServerState,
+    headers: &HeaderMap,
+    brain_id: &str,
+    brain_query: Option<&str>,
+    base_store: &DualBrainStore,
+    base_researcher: &LeadResearcher,
+    bytes: Vec<u8>,
+    mode: &str,
+    name: Option<String>,
+    summary: Option<String>,
+    mut tags_vec: Vec<String>,
+    trust_pack: bool,
+) -> axum::response::Response {
+    let inspected = match inspect_ctxpack_bytes(&bytes) {
+        Ok(res) if res.checksum_valid => res,
+        Ok(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "ctxpack checksum mismatch" })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("Invalid .ctxpack archive: {e}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let eff_mode = mode.trim().to_ascii_lowercase();
+    if eff_mode == "merge" {
+        let layers = match st.resolve_layers(headers, brain_query) {
+            Ok(l) => l,
+            Err(resp) => return resp,
+        };
+        let target_store = layers.effective_store().clone();
+        let bytes_for_import = bytes;
+        let import_res = tokio::task::spawn_blocking(move || {
+            import_ctxpack_bytes_with_trust(&target_store, &bytes_for_import, trust_pack)
+                .map(|r| (r, target_store))
+        })
+        .await;
+        let ((rep, manifest), target_store) = match import_res {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        };
+
+        let mut reindexed = 0usize;
+        if rep.imported > 0 {
+            let cfg = target_store.config.read().clone();
+            let re_target = if target_store.project_db.is_some() {
+                Some(StoreTarget::Project)
+            } else {
+                Some(StoreTarget::Permanent)
+            };
+            if let Ok(rx) = target_store
+                .reindex_embeddings(re_target, &*base_researcher.infer, &cfg.inference.embed_model)
+                .await
+            {
+                reindexed = rx.permanent_reindexed + rx.project_reindexed;
+            }
+        }
+        return Json(json!({
+            "ok": true,
+            "mode": "merge",
+            "pack_id": manifest.pack_id,
+            "imported": rep.imported,
+            "skipped": rep.skipped,
+            "reindexed": reindexed,
+            "project_uid": target_store.project_uid,
+        }))
+        .into_response();
+    }
+
+    if eff_mode != "sub-brain" && eff_mode != "subbrain" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("Unsupported mode '{mode}' (expected 'sub-brain' or 'merge')") })),
+        )
+            .into_response();
+    }
+
+    let raw_slug = name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let p = inspected.manifest.pack_id.trim();
+            if p.is_empty() { None } else { Some(p) }
+        })
+        .or(inspected.manifest.domain.as_deref())
+        .unwrap_or("sub-brain");
+    let slug = match slugify_brain_id(raw_slug) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if tags_vec.is_empty() {
+        tags_vec = inspected.manifest.tags.clone();
+    }
+    if !tags_vec.iter().any(|t| t.eq_ignore_ascii_case(&slug)) {
+        tags_vec.insert(0, slug.clone());
+    }
+    let eff_summary = summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| inspected.manifest.summary.clone())
+        .unwrap_or_else(|| format!("Sub-brain plugin: {slug}"));
+
+    let sub_dir = base_store.locira_home.join("sub-brains").join(&slug);
+    let locira_home_for_init = base_store.locira_home.clone();
+    let slug_clone = slug.clone();
+    let tags_clone = tags_vec.clone();
+    let sub_dir_clone = sub_dir.clone();
+    let init_and_import = tokio::task::spawn_blocking(move || -> Result<_> {
+        std::fs::create_dir_all(&sub_dir_clone)?;
+        let sub_store = DualBrainStore::init_project_with_tags(
+            &locira_home_for_init,
+            &sub_dir_clone,
+            &slug_clone,
+            Some(&eff_summary),
+            tags_clone,
+        )?;
+        let (rep, manifest) = import_ctxpack_bytes_with_trust(&sub_store, &bytes, trust_pack)?;
+        Ok((sub_store, rep, manifest))
+    })
+    .await;
+
+    let (sub_store, rep, manifest) = match init_and_import {
+        Ok(Ok(triple)) => triple,
+        Ok(Err(e)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut reindexed = 0usize;
+    if rep.imported > 0 {
+        let cfg = sub_store.config.read().clone();
+        if let Ok(rx) = sub_store
+            .reindex_embeddings(
+                Some(StoreTarget::Project),
+                &*base_researcher.infer,
+                &cfg.inference.embed_model,
+            )
+            .await
+        {
+            reindexed = rx.project_reindexed;
+        }
+    }
+    if let Some(ref puid) = sub_store.project_uid {
+        st.cache.write().remove(&format!("{brain_id}::{puid}"));
+    }
+
+    Json(json!({
+        "ok": true,
+        "mode": "sub-brain",
+        "pack_id": manifest.pack_id,
+        "name": slug,
+        "project_uid": sub_store.project_uid,
+        "project_root": sub_dir.display().to_string(),
+        "tags": tags_vec,
+        "imported": rep.imported,
+        "skipped": rep.skipped,
+        "reindexed": reindexed,
+    }))
+    .into_response()
+}
+
+fn resolve_trainer_dir(locira_home: &FsPath) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(env_dir) = std::env::var_os("LOCIRA_TRAINER_DIR") {
+        let p = PathBuf::from(env_dir);
+        if !p.as_os_str().is_empty() {
+            candidates.push(p);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("trainer"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p1) = exe.parent() {
+            candidates.push(p1.join("trainer"));
+            if let Some(p2) = p1.parent() {
+                candidates.push(p2.join("trainer"));
+                if let Some(p3) = p2.parent() {
+                    candidates.push(p3.join("trainer"));
+                }
+            }
+        }
+    }
+    candidates.push(locira_home.join("trainer"));
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("trainer"),
+    );
+
+    candidates
+        .into_iter()
+        .find(|d| d.join("brain_trainer.py").is_file())
+}
+
+fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        if FsPath::new(&format!("/proc/{pid}")).exists() {
+            return true;
+        }
+        std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn read_trainer_pid(brain_dir: &FsPath) -> (bool, Option<u32>) {
+    let pid_path = brain_dir.join("trainer.pid");
+    let Ok(raw) = std::fs::read_to_string(&pid_path) else {
+        return (false, None);
+    };
+    let Some(pid) = raw
+        .lines()
+        .next()
+        .and_then(|l| l.trim().parse::<u32>().ok())
+    else {
+        return (false, None);
+    };
+    if pid_is_alive(pid) {
+        (true, Some(pid))
+    } else {
+        (false, Some(pid))
+    }
+}
+
+fn discover_trainer_brains(primary_home: &FsPath) -> Vec<(String, String, PathBuf, PathBuf, bool)> {
+    let Some(trainer_dir) = resolve_trainer_dir(primary_home) else {
+        return Vec::new();
+    };
+    let brains_dir = trainer_dir.join("brains");
+    let Ok(entries) = std::fs::read_dir(&brains_dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    let mut out = Vec::new();
+    for bdir in dirs {
+        let Some(slug) = bdir.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let lhome = bdir.join("locira_home");
+        let ws = bdir.join("workspace");
+        if lhome.is_dir() && ws.join(".locira").join("memory.db").is_file() {
+            let (running, _) = read_trainer_pid(&bdir);
+            out.push((format!("trainer:{slug}"), slug, lhome, ws, running));
+        }
+    }
+    out
+}
+
+fn slugify_question(raw: &str) -> anyhow::Result<String> {
+    const STOP: &[&str] = &[
+        "what", "why", "how", "when", "where", "who", "which", "does", "do", "did", "is", "are",
+        "was", "were", "be", "been", "being", "can", "could", "should", "would", "will", "may",
+        "might", "the", "a", "an", "of", "in", "on", "at", "to", "for", "from", "by", "with",
+        "about", "into", "through", "over", "between", "and", "or", "but", "if", "as", "that",
+        "this", "these", "those", "it", "its", "we", "our", "us", "you", "your", "they", "their",
+        "work", "works", "really", "actually",
+    ];
+    let mut raw_tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            raw_tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        raw_tokens.push(cur);
+    }
+    if raw_tokens.is_empty() {
+        anyhow::bail!("Research question cannot be empty");
+    }
+    let meaningful: Vec<String> = raw_tokens
+        .iter()
+        .filter(|t| t.len() >= 2 && !STOP.contains(&t.as_str()))
+        .cloned()
+        .collect();
+    let chosen: Vec<String> = if meaningful.is_empty() {
+        raw_tokens.into_iter().take(5).collect()
+    } else {
+        meaningful.into_iter().take(5).collect()
+    };
+    let mut trimmed = String::new();
+    for tok in chosen {
+        let next = if trimmed.is_empty() {
+            tok.clone()
+        } else {
+            format!("{trimmed}-{tok}")
+        };
+        if next.len() <= 36 {
+            trimmed = next;
+        } else {
+            break;
+        }
+    }
+    if trimmed.is_empty() {
+        trimmed = raw.trim().chars().take(36).collect();
+    }
+    let slug = slugify_brain_id(&trimmed)?;
+    Ok(slug.chars().take(36).collect::<String>().trim_matches(|c| c == '-' || c == '_').to_string())
+}
+
+fn trainer_defaults_json() -> Value {
+    json!({
+        "topic": "food",
+        "question": "",
+        "model": "Qwen4-35B-A3B-Unbound",
+        "endpoint": "http://127.0.0.1:8000/v1",
+        "reasoning": "max",
+        "research_profile": "auto",
+        "curiosity_depth": "auto",
+        "temperature": null,
+        "top_p": null,
+        "top_k": null,
+        "sleep_temperature": null,
+        "study_minutes": 10,
+        "max_turns": 40,
+        "cooldown_secs": 15,
+        "max_cycles": 0,
+        "schedule": "",
+        "plug_mode": "sub-brain",
+        "auto_plug": false,
+    })
+}
+
+async fn get_trainer_status(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (_, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
+        return Json(json!({
+            "ok": true,
+            "available": false,
+            "trainer_dir": null,
+            "topics": [],
+            "trainers": [],
+            "defaults": trainer_defaults_json(),
+        }))
+        .into_response();
+    };
+
+    let tdir_clone = trainer_dir.clone();
+    let st_for_block = st.clone();
+    let payload = tokio::task::spawn_blocking(move || {
+        let mut topics: Vec<Value> = Vec::new();
+        let topics_dir = tdir_clone.join("topics");
+        if let Ok(entries) = std::fs::read_dir(&topics_dir) {
+            let mut paths: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().and_then(|s| s.to_str()) == Some("json")
+                        && !p
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .ends_with(".eval.json")
+                })
+                .collect();
+            paths.sort();
+            for p in paths {
+                if let Ok(raw) = std::fs::read_to_string(&p) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                        let slug = v
+                            .get("slug")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                p.file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("topic")
+                                    .to_string()
+                            });
+                        let name = v
+                            .get("name")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or(&slug)
+                            .to_string();
+                        let summary = v
+                            .get("summary")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let module_count = v
+                            .get("modules")
+                            .and_then(|m| m.as_array())
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        let tags = v.get("tags").cloned().unwrap_or_else(|| json!([]));
+                        let question = v
+                            .get("question")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let research_profile = v
+                            .get("research_profile")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string);
+                        let curiosity_depth = v
+                            .get("curiosity_depth")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string);
+                        let temperature = v.get("temperature").and_then(|x| x.as_f64());
+                        let top_p = v.get("top_p").and_then(|x| x.as_f64());
+                        let top_k = v.get("top_k").and_then(|x| x.as_u64());
+                        let sleep_temperature = v.get("sleep_temperature").and_then(|x| x.as_f64());
+                        let initial_seeds_count = v
+                            .get("initial_seeds")
+                            .and_then(|a| a.as_array())
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        topics.push(json!({
+                            "slug": slug,
+                            "name": name,
+                            "summary": summary,
+                            "question": question,
+                            "research_profile": research_profile,
+                            "curiosity_depth": curiosity_depth,
+                            "temperature": temperature,
+                            "top_p": top_p,
+                            "top_k": top_k,
+                            "sleep_temperature": sleep_temperature,
+                            "initial_seeds_count": initial_seeds_count,
+                            "module_count": module_count,
+                            "tags": tags,
+                        }));
+                    }
+                }
+            }
+        }
+
+        let mut trainers: Vec<Value> = Vec::new();
+        let brains_dir = tdir_clone.join("brains");
+        let packs_dir = tdir_clone.join("packs");
+        if let Ok(entries) = std::fs::read_dir(&brains_dir) {
+            let mut dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            for bdir in dirs {
+                let slug = bdir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                let ws_dir = bdir.join("workspace");
+                let has_ws_db = ws_dir.join(".locira").join("memory.db").is_file();
+                let has_any_artifact = has_ws_db
+                    || bdir.join("state.json").is_file()
+                    || bdir.join("trainer.log").is_file()
+                    || bdir.join("trainer.pid").is_file();
+                if !has_any_artifact {
+                    continue;
+                }
+                let (running, pid) = read_trainer_pid(&bdir);
+                let state_val: Value = std::fs::read_to_string(bdir.join("state.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_else(|| json!({}));
+                let mut last_stats = state_val
+                    .get("last_stats")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let recorded_items = last_stats
+                    .get("items")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                if (running || recorded_items == 0) && has_ws_db {
+                    let lhome = bdir.join("locira_home");
+                    if let Ok((tstore, _)) =
+                        st_for_block.open_trainer_store(&format!("trainer:{slug}"), &lhome, &ws_dir)
+                    {
+                        let (live_items, live_links) = tstore.project_store_counts();
+                        if live_items > 0 || recorded_items == 0 {
+                            if !last_stats.is_object() {
+                                last_stats = json!({});
+                            }
+                            if let Some(obj) = last_stats.as_object_mut() {
+                                obj.insert("items".to_string(), json!(live_items));
+                                obj.insert("links".to_string(), json!(live_links));
+                            }
+                        }
+                    }
+                }
+                let meta_val: Value =
+                    std::fs::read_to_string(packs_dir.join(format!("{slug}.meta.json")))
+                        .ok()
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_else(|| json!({}));
+                let pack_path = packs_dir.join(format!("{slug}.ctxpack"));
+                let pack_bytes = std::fs::metadata(&pack_path).map(|m| m.len()).unwrap_or(0);
+                let covered_count = state_val
+                    .get("covered_modules")
+                    .and_then(|a| a.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let last_eval: Value = std::fs::read_to_string(bdir.join("eval_scorecard.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                    .map(|ev| {
+                        json!({
+                            "verdict": ev.get("verdict").cloned().unwrap_or(Value::Null),
+                            "mode": ev.get("mode").cloned().unwrap_or(Value::Null),
+                            "updated_at": ev.get("updated_at").cloned().unwrap_or(Value::Null),
+                            "metrics": ev.get("metrics").cloned().unwrap_or_else(|| json!({})),
+                            "coverage_health": ev.get("coverage_health").cloned().unwrap_or_else(|| json!({})),
+                            "reasons": ev.get("reasons").cloned().unwrap_or_else(|| json!([])),
+                        })
+                    })
+                    .unwrap_or(Value::Null);
+                trainers.push(json!({
+                    "slug": slug,
+                    "running": running,
+                    "pid": pid,
+                    "cycle": state_val.get("cycle").and_then(|v| v.as_u64()).unwrap_or(0),
+                    "covered_modules": covered_count,
+                    "total_study_secs": state_val.get("total_study_secs").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    "last_updated": state_val.get("last_updated").cloned().unwrap_or(Value::Null),
+                    "last_stats": last_stats,
+                    "last_plug": state_val.get("last_plug").cloned().unwrap_or_else(|| json!({})),
+                    "coverage_health": state_val.get("coverage_health").cloned().unwrap_or_else(|| json!({})),
+                    "last_eval": last_eval,
+                    "active_settings": state_val.get("active_settings").cloned().unwrap_or(Value::Null),
+                    "history": state_val.get("history").cloned().unwrap_or_else(|| json!([])),
+                    "pack_bytes": pack_bytes,
+                    "meta": meta_val,
+                }));
+            }
+        }
+
+        json!({
+            "ok": true,
+            "available": true,
+            "trainer_dir": tdir_clone.display().to_string(),
+            "topics": topics,
+            "trainers": trainers,
+            "defaults": trainer_defaults_json(),
+        })
+    })
+    .await;
+
+    match payload {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct TrainerStartBody {
+    topic: Option<String>,
+    question: Option<String>,
+    model: Option<String>,
+    endpoint: Option<String>,
+    reasoning: Option<String>,
+    research_profile: Option<String>,
+    curiosity_depth: Option<String>,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    top_k: Option<u32>,
+    sleep_temperature: Option<f64>,
+    rebuild_curriculum: Option<bool>,
+    study_minutes: Option<f64>,
+    max_turns: Option<u32>,
+    cooldown_secs: Option<u32>,
+    max_cycles: Option<u32>,
+    schedule: Option<String>,
+    plug_mode: Option<String>,
+    auto_plug: Option<bool>,
+}
+
+async fn post_trainer_start(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+    Json(body): Json<TrainerStartBody>,
+) -> impl IntoResponse {
+    let (_, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "trainer/brain_trainer.py not found" })),
+        )
+            .into_response();
+    };
+    let question = body
+        .question
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let topic_opt = body
+        .topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "__question__");
+    let (raw_topic, slug) = if let Some(t) = topic_opt {
+        match slugify_brain_id(t) {
+            Ok(s) => (t.to_string(), s),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    } else if !question.is_empty() {
+        match slugify_question(&question) {
+            Ok(s) => (s.clone(), s),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        ("food".to_string(), "food".to_string())
+    };
+
+    let model = body
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Qwen4-35B-A3B-Unbound")
+        .to_string();
+    let endpoint = body
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("http://127.0.0.1:8000/v1")
+        .to_string();
+    let reasoning = body
+        .reasoning
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("max")
+        .to_string();
+    let research_profile = match body
+        .research_profile
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("exact") => "exact".to_string(),
+        Some("balanced") => "balanced".to_string(),
+        Some("creative") => "creative".to_string(),
+        Some("frontier") => "frontier".to_string(),
+        _ => "auto".to_string(),
+    };
+    let explicit_depth = match body
+        .curiosity_depth
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("practical") => Some("practical".to_string()),
+        Some("deep") => Some("deep".to_string()),
+        Some("unlimited") => Some("unlimited".to_string()),
+        _ => None,
+    };
+    let study_minutes = body.study_minutes.unwrap_or(10.0).clamp(0.5, 240.0);
+    let max_turns = body.max_turns.unwrap_or(40).clamp(1, 200);
+    let cooldown_secs = body.cooldown_secs.unwrap_or(15).min(3600);
+    let max_cycles = body.max_cycles.unwrap_or(0);
+    let schedule = body.schedule.unwrap_or_default().trim().to_string();
+    let plug_mode = match body.plug_mode.as_deref().map(str::trim) {
+        Some("merge") => "merge".to_string(),
+        _ => "sub-brain".to_string(),
+    };
+    let auto_plug = body.auto_plug.unwrap_or(false);
+    let main_home = base_store.locira_home.display().to_string();
+    let script_path = trainer_dir.join("brain_trainer.py");
+
+    let mut args = vec![
+        script_path.display().to_string(),
+        raw_topic.clone(),
+        "--daemon".to_string(),
+        "--model".to_string(),
+        model,
+        "--endpoint".to_string(),
+        endpoint,
+        "--reasoning".to_string(),
+        reasoning,
+        "--research-profile".to_string(),
+        research_profile,
+        "--study-minutes".to_string(),
+        format!("{study_minutes}"),
+        "--max-turns".to_string(),
+        max_turns.to_string(),
+        "--cooldown-secs".to_string(),
+        cooldown_secs.to_string(),
+        "--max-cycles".to_string(),
+        max_cycles.to_string(),
+        "--plug-mode".to_string(),
+        plug_mode,
+        "--main-locira-home".to_string(),
+        main_home,
+    ];
+    if !question.is_empty() {
+        args.push("--question".to_string());
+        args.push(question.clone());
+    }
+    if let Some(depth) = explicit_depth {
+        args.push("--curiosity-depth".to_string());
+        args.push(depth);
+    }
+    if let Some(t) = body.temperature.filter(|x| x.is_finite()) {
+        args.push("--temperature".to_string());
+        args.push(format!("{:.3}", t.clamp(0.0, 2.0)));
+    }
+    if let Some(tp) = body.top_p.filter(|x| x.is_finite()) {
+        args.push("--top-p".to_string());
+        args.push(format!("{:.3}", tp.clamp(0.05, 1.0)));
+    }
+    if let Some(tk) = body.top_k {
+        args.push("--top-k".to_string());
+        args.push(tk.min(500).to_string());
+    }
+    if let Some(st_temp) = body.sleep_temperature.filter(|x| x.is_finite()) {
+        args.push("--sleep-temperature".to_string());
+        args.push(format!("{:.3}", st_temp.clamp(0.0, 1.5)));
+    }
+    if body.rebuild_curriculum == Some(true) {
+        args.push("--rebuild-curriculum".to_string());
+    }
+    if !schedule.is_empty() {
+        args.push("--schedule".to_string());
+        args.push(schedule);
+    }
+    if auto_plug {
+        args.push("--auto-plug".to_string());
+    } else {
+        args.push("--no-auto-plug".to_string());
+    }
+
+    let run = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::task::spawn_blocking(move || {
+            std::process::Command::new("python3")
+                .args(&args)
+                .output()
+        }),
+    )
+    .await;
+
+    match run {
+        Ok(Ok(Ok(out))) => {
+            let stdout_s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr_s = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if out.status.success() {
+                Json(json!({
+                    "ok": true,
+                    "topic": raw_topic,
+                    "slug": slug,
+                    "question": question,
+                    "output": stdout_s,
+                }))
+                .into_response()
+            } else {
+                let err_msg = if stderr_s.is_empty() {
+                    stdout_s
+                } else {
+                    stderr_s
+                };
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err_msg })),
+                )
+                    .into_response()
+            }
+        }
+        Ok(Ok(Err(e))) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Failed to spawn python3: {e}") })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "ok": false, "error": "Trainer launcher timed out after 30s" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct TrainerPlugBody {
+    topic: Option<String>,
+    mode: Option<String>,
+    trust_pack: Option<bool>,
+}
+
+async fn post_trainer_plug(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+    Json(body): Json<TrainerPlugBody>,
+) -> impl IntoResponse {
+    let (brain_id, base_store, base_researcher) =
+        match st.resolve_base(&headers, bq.brain.as_deref()) {
+            Ok(triple) => triple,
+            Err(resp) => return resp,
+        };
+    let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "trainer/packs not found" })),
+        )
+            .into_response();
+    };
+    let raw_topic = body
+        .topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("food");
+    let slug = match slugify_brain_id(raw_topic) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let packs_dir = trainer_dir.join("packs");
+    let pack_path = packs_dir.join(format!("{slug}.ctxpack"));
+    let bytes = match tokio::fs::read(&pack_path).await {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({
+                    "ok": false,
+                    "error": format!("No exported pack found at {} ({e}). Train '{slug}' first.", pack_path.display())
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let meta_path = packs_dir.join(format!("{slug}.meta.json"));
+    let meta: Option<Value> = tokio::fs::read_to_string(&meta_path)
+        .await
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let summary = meta
+        .as_ref()
+        .and_then(|m| m.get("summary"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let tags: Vec<String> = meta
+        .as_ref()
+        .and_then(|m| m.get("tags"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mode = body.mode.as_deref().unwrap_or("sub-brain");
+    let trust_pack = body.trust_pack.unwrap_or(true);
+
+    install_ctxpack_into_brain(
+        &st,
+        &headers,
+        &brain_id,
+        bq.brain.as_deref(),
+        &base_store,
+        &base_researcher,
+        bytes,
+        mode,
+        Some(slug),
+        summary,
+        tags,
+        trust_pack,
+    )
+    .await
+}
+
+#[derive(Deserialize, Default)]
+struct TrainerStopBody {
+    topic: Option<String>,
+}
+
+async fn post_trainer_stop(
+    State(st): State<ServerState>,
+    Query(bq): Query<BrainOnlyQuery>,
+    headers: HeaderMap,
+    Json(body): Json<TrainerStopBody>,
+) -> impl IntoResponse {
+    let (_, base_store, _) = match st.resolve_base(&headers, bq.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "trainer directory not found" })),
+        )
+            .into_response();
+    };
+    let slug_opt = body
+        .topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| slugify_brain_id(s).ok());
+    let stop_script = trainer_dir.join("stop.sh");
+    let slug_for_cmd = slug_opt.clone();
+
+    let run = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new("bash");
+            cmd.arg(stop_script);
+            if let Some(ref slug) = slug_for_cmd {
+                cmd.arg(slug);
+            }
+            cmd.output()
+        }),
+    )
+    .await;
+
+    match run {
+        Ok(Ok(Ok(out))) => {
+            let stdout_s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr_s = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if out.status.success() {
+                Json(json!({
+                    "ok": true,
+                    "topic": slug_opt,
+                    "output": stdout_s,
+                }))
+                .into_response()
+            } else {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": if stderr_s.is_empty() { stdout_s } else { stderr_s } })),
+                )
+                    .into_response()
+            }
+        }
+        Ok(Ok(Err(e))) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "ok": false, "error": "Trainer stop timed out after 15s" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct TrainerLogQuery {
+    brain: Option<String>,
+    topic: Option<String>,
+    lines: Option<usize>,
+}
+
+async fn get_trainer_log(
+    State(st): State<ServerState>,
+    Query(q): Query<TrainerLogQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (_, base_store, _) = match st.resolve_base(&headers, q.brain.as_deref()) {
+        Ok(triple) => triple,
+        Err(resp) => return resp,
+    };
+    let raw_topic = q
+        .topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("food");
+    let slug = slugify_brain_id(raw_topic).unwrap_or_else(|_| "food".to_string());
+    let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
+        return Json(json!({
+            "ok": true,
+            "slug": slug,
+            "running": false,
+            "pid": null,
+            "log": "",
+        }))
+        .into_response();
+    };
+    let max_lines = q.lines.unwrap_or(400).clamp(20, 2000);
+    let brain_dir = trainer_dir.join("brains").join(&slug);
+    let (running, pid) = read_trainer_pid(&brain_dir);
+    let log_path = brain_dir.join("trainer.log");
+
+    let log_text = tokio::task::spawn_blocking(move || -> String {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(&log_path) else {
+            return String::new();
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let tail_bytes: u64 = 65536;
+        if len > tail_bytes {
+            let _ = f.seek(SeekFrom::Start(len - tail_bytes));
+        }
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() {
+            return String::new();
+        }
+        let raw = String::from_utf8_lossy(&buf);
+        let mut lines: Vec<&str> = raw.lines().collect();
+        if len > tail_bytes && !lines.is_empty() {
+            lines.remove(0);
+        }
+        if lines.len() > max_lines {
+            let start = lines.len() - max_lines;
+            lines = lines[start..].to_vec();
+        }
+        lines.join("\n")
+    })
+    .await
+    .unwrap_or_default();
+
+    Json(json!({
+        "ok": true,
+        "slug": slug,
+        "running": running,
+        "pid": pid,
+        "log": log_text,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct TrainerModelsBody {
+    endpoint: Option<String>,
+}
+
+async fn post_trainer_models(Json(body): Json<TrainerModelsBody>) -> impl IntoResponse {
+    let endpoint = body
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("http://127.0.0.1:8000/v1")
+        .trim_end_matches('/')
+        .to_string();
+    let url = format!("{endpoint}/models");
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
+            )
+                .into_response();
+        }
+    };
+
+    match client.get(&url).send().await {
+        Ok(resp) => match resp.error_for_status() {
+            Ok(ok_resp) => match ok_resp.json::<Value>().await {
+                Ok(v) => {
+                    let mut models: Vec<String> = Vec::new();
+                    if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
+                        for item in arr {
+                            if let Some(id) = item.get("id").and_then(|s| s.as_str()) {
+                                let t = id.trim();
+                                if !t.is_empty() && !models.iter().any(|m| m == t) {
+                                    models.push(t.to_string());
+                                }
+                            }
+                        }
+                    }
+                    Json(json!({
+                        "ok": true,
+                        "endpoint": endpoint,
+                        "models": models,
+                    }))
+                    .into_response()
+                }
+                Err(e) => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
+                )
+                    .into_response(),
+            },
+            Err(e) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
+            )
+                .into_response(),
+        },
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
         )
             .into_response(),
     }
@@ -2510,6 +4139,8 @@ struct RegisterProjectBody {
     path: String,
     name: Option<String>,
     summary: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
 }
 
 async fn post_register_project(
@@ -2544,7 +4175,18 @@ async fn post_register_project(
         )
             .into_response();
     }
-    let canon = expanded.canonicalize().unwrap_or(expanded);
+    let resolved_dir = if !expanded.join(".locira").join("memory.db").is_file()
+        && expanded
+            .join("workspace")
+            .join(".locira")
+            .join("memory.db")
+            .is_file()
+    {
+        expanded.join("workspace")
+    } else {
+        expanded
+    };
+    let canon = resolved_dir.canonicalize().unwrap_or(resolved_dir);
     let existing_name = {
         let cfg_path = canon.join(".locira").join("config.toml");
         if cfg_path.is_file() {
@@ -2570,11 +4212,20 @@ async fn post_register_project(
                 .unwrap_or_else(|| "project".into())
         });
 
-    let p_store = match DualBrainStore::init_project(
+    let tags: Vec<String> = body
+        .tags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let p_store = match DualBrainStore::init_project_with_tags(
         &base_store.locira_home,
         &canon,
         &eff_name,
         body.summary.as_deref(),
+        tags.clone(),
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -2599,6 +4250,7 @@ async fn post_register_project(
                 "name": eff_name,
                 "root_path": canon.display().to_string(),
                 "exists_on_disk": true,
+                "tags": tags,
                 "items": items,
                 "links": links,
             }
@@ -2695,7 +4347,17 @@ async fn post_sleep_project(
             };
             (proj.name, proj.root_path, ps, pr)
         };
-    st.sleep_running.store(true, Ordering::SeqCst);
+    if st
+        .sleep_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "Sleep consolidation is already running" })),
+        )
+            .into_response();
+    }
     let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
     reset_sleep_log(
         &st.sleep_log,
@@ -2750,7 +4412,17 @@ async fn post_sleep_all_projects(
         Ok(triple) => triple,
         Err(resp) => return resp,
     };
-    st.sleep_running.store(true, Ordering::SeqCst);
+    if st
+        .sleep_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "Sleep consolidation is already running" })),
+        )
+            .into_response();
+    }
     let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
     reset_sleep_log(
         &st.sleep_log,
@@ -2782,7 +4454,17 @@ async fn post_sleep(
         )
             .into_response();
     }
-    st.sleep_running.store(true, Ordering::SeqCst);
+    if st
+        .sleep_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "Sleep consolidation is already running" })),
+        )
+            .into_response();
+    }
     let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
 
     let mut target_names: Vec<String> = Vec::new();
@@ -2819,6 +4501,9 @@ async fn post_sleep(
         sleep_provider: cfg_sleep.provider,
         sleep_model: cfg_sleep.model,
         sleep_warning: None,
+        topic_coverage_entropy: 1.0,
+        max_topic_share: 0.0,
+        top_topic_path: None,
     };
     let mut all_nodes: Vec<i64> = Vec::new();
     let mut all_edges: Vec<(i64, i64)> = Vec::new();
@@ -2852,6 +4537,11 @@ async fn post_sleep(
         }
         if let Some(w) = rep.sleep_warning {
             warnings.push(w);
+        }
+        if rep.top_topic_path.is_some() && agg.top_topic_path.is_none() {
+            agg.topic_coverage_entropy = rep.topic_coverage_entropy;
+            agg.max_topic_share = rep.max_topic_share;
+            agg.top_topic_path = rep.top_topic_path;
         }
         all_nodes.extend(nodes);
         all_edges.extend(edges);
@@ -3127,7 +4817,11 @@ async fn post_remember(
         Err(resp) => return resp,
     };
     let req = build_remember_request(body);
-    let embed_input = format!("{} {}", req.title, req.content);
+    let embed_input = format!(
+        "{} {}",
+        locira_core::scrubber::scrub_secrets(&req.title),
+        locira_core::scrubber::scrub_secrets(&req.content)
+    );
     let vt = researcher
         .infer
         .embed_text_batch(&[embed_input.as_str()])
@@ -3263,7 +4957,9 @@ async fn post_recall(
         } else {
             RecallDepth::Fast
         },
-        token_budget: body.token_budget.unwrap_or(1500),
+        token_budget: body
+            .token_budget
+            .unwrap_or_else(|| layers.base_store.config.read().recall.default_token_budget),
         session_id: body.session_id,
         delta: body.delta.unwrap_or(false),
         include_cross_project: body.include_cross_project.unwrap_or(true) && layers.include_permanent,
@@ -4980,6 +6676,202 @@ async fn post_mcp(
     }
 }
 
+static DREAM_AUDIT_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn resolve_dream_stores(
+    st: &ServerState,
+    headers: &HeaderMap,
+) -> Result<Vec<Arc<DualBrainStore>>, axum::response::Response> {
+    let layers = st.resolve_layers(headers, None)?;
+    let mut stores: Vec<Arc<DualBrainStore>> = Vec::new();
+    let mut seen: Vec<usize> = Vec::new();
+    for (_sf, store) in layers.active_stores() {
+        let ptr = Arc::as_ptr(store) as usize;
+        if !seen.contains(&ptr) {
+            seen.push(ptr);
+            stores.push(store.clone());
+        }
+    }
+    if stores.is_empty() {
+        stores.push(st.default.store.clone());
+    }
+    Ok(stores)
+}
+
+async fn dream_runs_list(State(st): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let mut runs = Vec::new();
+    for store in stores {
+        match store.list_dream_runs(30) {
+            Ok(mut r) => runs.append(&mut r),
+            Err(e) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))).into_response();
+            }
+        }
+    }
+    runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+    runs.truncate(30);
+    Json(serde_json::json!({ "runs": runs })).into_response()
+}
+
+#[derive(Deserialize)]
+struct DreamProposalsQuery {
+    status: Option<String>,
+}
+
+async fn dream_proposals_list(
+    State(st): State<ServerState>,
+    Query(q): Query<DreamProposalsQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let filter = q.status.as_deref().filter(|s| !s.is_empty() && *s != "all");
+    let mut proposals = Vec::new();
+    for store in stores {
+        match store.list_dream_proposals(filter) {
+            Ok(mut p) => proposals.append(&mut p),
+            Err(e) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))).into_response();
+            }
+        }
+    }
+    proposals.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+    Json(serde_json::json!({ "proposals": proposals })).into_response()
+}
+
+async fn dream_proposal_approve(
+    State(st): State<ServerState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let mut last_err = "proposal not found".to_string();
+    for store in stores {
+        match store.approve_dream_proposal(id) {
+            Ok(p) => return Json(serde_json::json!({ "proposal": p })).into_response(),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": last_err }))).into_response()
+}
+
+async fn dream_proposal_reject(
+    State(st): State<ServerState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let mut last_err = "proposal not found".to_string();
+    for store in stores {
+        match store.reject_dream_proposal(id) {
+            Ok(p) => return Json(serde_json::json!({ "proposal": p })).into_response(),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": last_err }))).into_response()
+}
+
+async fn dream_proposal_apply_patch(
+    State(st): State<ServerState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let mut last_err = "proposal not found".to_string();
+    for store in stores {
+        match store.apply_dream_repo_patch(id) {
+            Ok(p) => return Json(serde_json::json!({ "proposal": p })).into_response(),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": last_err }))).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct DreamRollbackBody {
+    target: Option<String>,
+}
+
+async fn dream_run_rollback(
+    State(st): State<ServerState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    body: Option<Json<DreamRollbackBody>>,
+) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    let target = match body.and_then(|b| b.0.target) {
+        Some(t) if t.eq_ignore_ascii_case("permanent") => StoreTarget::Permanent,
+        _ => StoreTarget::Project,
+    };
+    let mut total_affected = 0usize;
+    let mut any_ok = false;
+    let mut last_err = "dream run not found".to_string();
+    for store in stores {
+        match store.rollback_dream_run(target, id) {
+            Ok(affected) => {
+                total_affected += affected;
+                any_ok = true;
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    if any_ok {
+        Json(serde_json::json!({ "rolled_back": id, "affected": total_affected })).into_response()
+    } else {
+        (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": last_err }))).into_response()
+    }
+}
+
+async fn dream_audit_collisions(State(st): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
+    let stores = match resolve_dream_stores(&st, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if DREAM_AUDIT_RUNNING
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "collision audit already running" })),
+        )
+            .into_response();
+    }
+    let mut total_edges = 0usize;
+    for store in stores {
+        for target in [StoreTarget::Project, StoreTarget::Permanent] {
+            if let Ok(n) = store.run_collision_audit(target).await {
+                total_edges += n;
+            }
+        }
+    }
+    DREAM_AUDIT_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    Json(serde_json::json!({ "ok": true, "edges_upserted": total_edges })).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5857,7 +7749,7 @@ mod tests {
             .unwrap();
         let reset_json: Value = serde_json::from_slice(&reset_bytes).unwrap();
         assert_eq!(reset_json["_reset"], json!(true));
-        assert_eq!(reset_json["recall.default_token_budget"], json!(1500));
+        assert_eq!(reset_json["recall.default_token_budget"], json!(3500));
         assert_eq!(reset_json["recall.default_depth"], json!("fast"));
 
         let _ = std::fs::remove_dir_all(&base);
@@ -7011,5 +8903,237 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
 
         srv_handle.abort();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn pack_export_and_import_subbrain_and_merge_routes_work() {
+        let base = std::env::temp_dir().join(format!("locira_srv_pack_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project_with_tags(
+                &home,
+                &proj,
+                "chef-src",
+                Some("Chef source"),
+                vec!["food".into(), "chef".into()],
+            )
+            .unwrap(),
+        );
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Pan-Sear Rule".into(),
+                    content: "Preheat stainless steel until water beads (Leidenfrost effect).".into(),
+                    topic_path: Some("food/technique".into()),
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: Vec::new(),
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let (tx, _) = broadcast::channel(16);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let infer = Arc::new(locira_infer_onnx::CpuInferenceProvider::with_config(
+            &home,
+            store.config.read().inference.clone(),
+        ));
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        let exp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/pack/export?name=food&tags=food,recipe")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(exp_res.status(), StatusCode::OK);
+        let pack_bytes = axum::body::to_bytes(exp_res.into_body(), 10 * 1024 * 1024)
+            .await
+            .unwrap();
+        assert!(!pack_bytes.is_empty());
+
+        let imp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/pack/import?mode=sub-brain&name=food&tags=food,recipe&trust_pack=true")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(pack_bytes.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_res.status(), StatusCode::OK);
+        let imp_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(imp_res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imp_json["ok"], json!(true));
+        assert_eq!(imp_json["mode"], json!("sub-brain"));
+        assert_eq!(imp_json["name"], json!("food"));
+        assert!(imp_json["imported"].as_u64().unwrap() >= 1);
+
+        // Idempotent second install skips duplicates
+        let imp_res2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/pack/import?mode=sub-brain&name=food&trust_pack=true")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(pack_bytes.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_res2.status(), StatusCode::OK);
+        let imp_json2: Value = serde_json::from_slice(
+            &axum::body::to_bytes(imp_res2.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imp_json2["imported"], json!(0));
+        assert!(imp_json2["skipped"].as_u64().unwrap() >= 1);
+
+        // Merge mode merges cleanly
+        let merge_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/pack/import?mode=merge&trust_pack=true")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(pack_bytes))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(merge_res.status(), StatusCode::OK);
+        let merge_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(merge_res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(merge_json["mode"], json!("merge"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn trainer_status_and_log_endpoints_work() {
+        let base = std::env::temp_dir().join(format!("locira_srv_trainer_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+
+        let store = Arc::new(DualBrainStore::open(&home, None).unwrap());
+        let (tx, _) = broadcast::channel(16);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let infer = Arc::new(locira_infer_onnx::CpuInferenceProvider::with_config(
+            &home,
+            store.config.read().inference.clone(),
+        ));
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        let st_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/trainer/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(st_res.status(), StatusCode::OK);
+        let st_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(st_res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_json["ok"], json!(true));
+        assert_eq!(st_json["available"], json!(true));
+        assert!(st_json["defaults"].get("top_k").is_some());
+        assert!(st_json["topics"].as_array().is_some_and(|a| !a.is_empty()));
+
+        let log_res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/trainer/log?topic=food&lines=50")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(log_res.status(), StatusCode::OK);
+        let log_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(log_res.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(log_json["ok"], json!(true));
+        assert_eq!(log_json["slug"], json!("food"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trainer_slugify_question_extracts_clean_slug() {
+        let s1 = slugify_question("How might quantum gravity reconcile black hole information with spacetime emergence?")
+            .unwrap();
+        assert_eq!(s1, "quantum-gravity-reconcile-black-hole");
+        assert!(s1.len() <= 36);
+
+        let s2 = slugify_question("Why do things work?").unwrap();
+        assert_eq!(s2, "things");
+
+        assert!(slugify_question("   ???   ").is_err());
     }
 }

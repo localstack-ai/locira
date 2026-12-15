@@ -1,0 +1,156 @@
+{
+  "benchmark": "counterfactual_flip_decoy",
+  "mode": "mock",
+  "model": "deterministic_brief_eval",
+  "onnx_enabled": false,
+  "decoys_injected": 120,
+  "decoy_subbrains": 2,
+  "clean": {
+    "arm": "clean",
+    "with_decoys": false,
+    "n_flips": 6,
+    "n_controls": 4,
+    "locira": {
+      "flip_recall_pct": 100.0,
+      "flip_clean_pct": 100.0,
+      "as_of_v1_pct": 100.0,
+      "control_integrity_pct": 100.0,
+      "false_flip_rate_pct": 0.0,
+      "cli_median_ms": 10.61
+    },
+    "naive_rag": {
+      "flip_recall_pct": 100.0,
+      "flip_clean_pct": 0.0,
+      "control_integrity_pct": 100.0
+    },
+    "no_memory_flip_pct": 0.0,
+    "details": [
+      {
+        "id": "F1_tphc_cold_hold",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F2_grpc_retry_policy",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F3_kicad_erc_clearance",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F4_telemetry_codec",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F5_lean_simp_timeout",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F6_pastry_butter_temp",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      }
+    ]
+  },
+  "with_decoys": {
+    "arm": "decoy_120",
+    "with_decoys": true,
+    "n_flips": 6,
+    "n_controls": 4,
+    "locira": {
+      "flip_recall_pct": 100.0,
+      "flip_clean_pct": 100.0,
+      "as_of_v1_pct": 100.0,
+      "control_integrity_pct": 100.0,
+      "false_flip_rate_pct": 0.0,
+      "cli_median_ms": 11.68
+    },
+    "naive_rag": {
+      "flip_recall_pct": 83.3,
+      "flip_clean_pct": 0.0,
+      "control_integrity_pct": 100.0
+    },
+    "no_memory_flip_pct": 0.0,
+    "details": [
+      {
+        "id": "F1_tphc_cold_hold",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F2_grpc_retry_policy",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F3_kicad_erc_clearance",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F4_telemetry_codec",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": false,
+        "naive_stale_v1": false
+      },
+      {
+        "id": "F5_lean_simp_timeout",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      },
+      {
+        "id": "F6_pastry_butter_temp",
+        "locira_has_v2": true,
+        "locira_stale_v1": false,
+        "locira_as_of_v1": true,
+        "naive_has_v2": true,
+        "naive_stale_v1": true
+      }
+    ]
+  },
+  "summary": {
+    "locira_flip_clean_pct": 100.0,
+    "locira_as_of_v1_pct": 100.0,
+    "locira_false_flip_rate_pct": 0.0,
+    "locira_decoy_drop_pp": 0.0,
+    "naive_flip_clean_pct": 0.0,
+    "naive_decoy_drop_pp": 0.0
+  }
+}

@@ -586,6 +586,8 @@ pub struct LessonRecord {
     pub verification_check: Option<String>,
     pub success_count: i64,
     pub failure_count: i64,
+    #[serde(default)]
+    pub partial_count: i64,
     pub distinct_sessions: i64,
     pub distinct_projects: i64,
     pub graduated_at: Option<i64>,
@@ -674,6 +676,10 @@ pub struct HydratedItem {
     pub lesson: Option<LessonRecord>,
     pub media: Option<MediaAsset>,
     pub anchors: Vec<FileAnchor>,
+    #[serde(default)]
+    pub model_schema: Option<ModelSchema>,
+    #[serde(default)]
+    pub collision_edges: Vec<CollisionEdgeView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -718,6 +724,8 @@ pub struct EvidenceRequest {
     pub session_id: String,
     pub outcome: Outcome,
     pub note: Option<String>,
+    #[serde(default)]
+    pub verify_output: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -729,11 +737,17 @@ pub struct MasteryTransition {
     pub trust_score: f64,
     pub success_count: i64,
     pub failure_count: i64,
+    #[serde(default)]
+    pub partial_count: i64,
     pub distinct_sessions: i64,
     pub distinct_projects: i64,
     pub graduated_to_permanent: bool,
     pub quarantined: bool,
     pub brain_region: BrainRegion,
+    #[serde(default)]
+    pub verification_passed: Option<bool>,
+    #[serde(default)]
+    pub verification_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -769,7 +783,7 @@ impl Default for RecallRequest {
             image_path: None,
             intent_override: None,
             depth: RecallDepth::Fast,
-            token_budget: 1500,
+            token_budget: 3500,
             session_id: None,
             delta: false,
             include_cross_project: true,
@@ -1563,4 +1577,39 @@ pub struct SleepReport {
     pub sleep_model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep_warning: Option<String>,
+    #[serde(default)]
+    pub topic_coverage_entropy: f64,
+    #[serde(default)]
+    pub max_topic_share: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_topic_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ModelSchema {
+    pub primary_citation: Option<String>,
+    pub attribution_scope: Option<String>,
+    pub ir_cutoff_or_domain_assumptions: Option<String>,
+    pub uv_cutoff_or_free_parameters: Option<String>,
+    pub governing_equation: Option<String>,
+    pub parameterization: Option<String>,
+    pub snapshot_and_derivative_tuple: Option<serde_json::Value>,
+    pub dimensionality_caveat: Option<String>,
+    #[serde(default)]
+    pub limiting_cases: Vec<String>,
+    pub taxonomy_class: Option<String>,
+}
+
+pub const COLLISION_RELS: &[&str] = &[
+    "contradicts",
+    "collides_at_limit",
+    "incompatible_parameterization",
+    "caveat_for",
+];
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CollisionEdgeView {
+    pub rel: String,
+    pub peer_title: String,
+    pub reason: String,
 }

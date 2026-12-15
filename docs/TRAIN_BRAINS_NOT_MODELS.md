@@ -1,6 +1,6 @@
 # Train Brains, Not Models: Decoupling Fluid Reasoning from Crystallized Expertise in Autonomous AI Agents
 
-**Document Type:** Research & Architectural Position Paper · **Companion to:** [`TECHNICAL_PAPER.md`](./TECHNICAL_PAPER.md) (`Locira v1.1.1`)  
+**Document Type:** Research & Architectural Position Paper · **Companion to:** [`TECHNICAL_PAPER.md`](./TECHNICAL_PAPER.md) (`Locira v2.0.0`)  
 **Repository:** 7-crate Rust + SQLite cognitive memory engine & Sandboxed Self-Improvement Arena (`./lab`)
 
 ---
@@ -102,7 +102,7 @@ If external memory is to replace parametric fine-tuning as the primary substrate
 | **Verification & Rollback** | Expensive checkpoint re-eval | `git revert` | None | **5-Gate CRSI** + **`~5.7–6.3 ms` rollback** |
 | **Cloud Dependency & Cost** | GPU clusters | Local text | Often cloud embed/LLM API | **100% local CPU** (`1.24–11.01 ms` recall `p50`) |
 
-Making external memory genuinely **trainable** requires five architectural primitives implemented across Locira (`v1.1.1`):
+Making external memory genuinely **trainable** requires five architectural primitives implemented across Locira (`v2.0.0`):
 
 1. **Verification-Gated Procedural Consolidation (Mastery Gate):** Candidate lessons never enter permanent procedural memory (`basal_ganglia`) on a single lucky run. Promotion requires $\ge 3$ verified wins across $\ge 2$ distinct sessions (`1/3` `candidate` $\rightarrow$ `2/3` `probationary` $\rightarrow$ `>=3/3` `graduated`), while regressions trigger `TrustDrop` or automatic quarantine.
 2. **Negative-Constraint Separation (Amygdala Quarantine):** Failures are explicitly quarantined (`quarantined = true` or `kind = warning`) so semantic similarity never surfaces broken hotfixes as valid advice. Warnings remain searchable only in structured `warnings[]` slots—with automatic prompt-injection redaction (`--small-model`) below the `1B` scale floor.
@@ -267,4 +267,4 @@ Empirical evidence from Locira—spanning public `LoCoMo`/`LongMemEval-S` evalua
 9. Wang, G., et al. (2023). Voyager: An Open-Ended Embodied Agent with Large Language Models. *arXiv:2305.16291*.
 10. Maharana, A., et al. (2024). Evaluating Very Long-Term Conversational Memory of LLM Agents (`LoCoMo`). *ACL*.
 11. Wu, D., et al. (2024). LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory. *ICLR 2025*.
-12. Locira Authors (2026). *Locira: A CPU-Native, Mastery-Gated Cognitive Memory Engine for Local and Cloud AI Agents (`v1.1.1`)*. [`docs/TECHNICAL_PAPER.md`](./TECHNICAL_PAPER.md).
+12. Locira Authors (2026). *Locira: A CPU-Native, Mastery-Gated Cognitive Memory Engine for Local and Cloud AI Agents (`v2.0.0`)*. [`docs/TECHNICAL_PAPER.md`](./TECHNICAL_PAPER.md).

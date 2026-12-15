@@ -91,6 +91,15 @@ pub trait StorageBackend: Send + Sync {
     async fn record_recall_trace(&self, _trace: &RecallTraceRecord) -> Result<()> {
         Ok(())
     }
+
+    async fn fetch_document_siblings(
+        &self,
+        _store: StoreTarget,
+        _title_prefix: &str,
+        _limit: usize,
+    ) -> Result<Vec<HydratedItem>> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]

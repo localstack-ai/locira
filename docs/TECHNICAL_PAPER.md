@@ -1,6 +1,6 @@
 # Locira: A CPU-Native, Mastery-Gated Cognitive Memory Engine for Local and Cloud AI Agents
 
-**Version:** `v1.1.1` · **License:** Apache-2.0 · **Implementation:** 7-crate Rust workspace ([`Cargo.toml`](../Cargo.toml))
+**Version:** `v2.0.0` · **License:** Apache-2.0 · **Implementation:** 7-crate Rust workspace ([`Cargo.toml`](../Cargo.toml))
 
 > **Working Status & Testing Disclosure:** Locira is under active research and engineering development; internal schemas, retrieval heuristics, and UI surfaces continue to evolve. While Locira is model- and harness-agnostic across cloud/local LLMs and MCP/CLI agents, primary day-to-day testing, autonomous agent workflows, and sandboxed arena runs have been conducted with **`Inkling-2-Mini-IQ4R`** and **`Hermes`** (`Hermes Agent`), alongside a 6-model scaling ladder (`0.8B`–`35B`) and 11-harness clean-container verification.
 
@@ -20,7 +20,7 @@ Across unmodified public benchmarks (`Qwen4-35B-A3B-Unbound`, thinking OFF, `0` 
 
 Large language models encode two functionally distinct capabilities inside static parameters: *fluid reasoning* (syntax synthesis, decomposition, pattern inference) and *crystallized domain memory* (private APIs, post-cutoff conventions, environment quirks, and scar tissue from prior failures). Relying on model weights alone forces recurring discovery costs and fails on private or evolving state. Conversely, naive external memory pipelines degrade model accuracy when they inject unverified, stale, or contradictory snippets into finite context windows.
 
-| Architectural Dimension | Static Prompt File (`CLAUDE.md`) | Naive / Stuffed Vector RAG | Cloud / LLM Graph Memory | **Locira (`v1.1.0`)** |
+| Architectural Dimension | Static Prompt File (`CLAUDE.md`) | Naive / Stuffed Vector RAG | Cloud / LLM Graph Memory | **Locira (`v2.0.0`)** |
 | :--- | :---: | :---: | :---: | :--- |
 | **Runtime & CPU Latency** | Zero (static text) | 20–250 ms (+ embed API) | 150–1,500+ ms (cloud LLM calls) | `1.24 ms` lexical `p50`; `11.01 ms` warm ONNX `p50` |
 | **Cloud Dependency** | Local markdown | Usually embed API | Cloud LLM/DB dependent | **100% local Rust + SQLite + quantized ONNX** |
@@ -29,7 +29,7 @@ Large language models encode two functionally distinct capabilities inside stati
 | **Temporal Evolution** | Manual overwrite | Version collision (`0%–43.3%` on 3-era) | LLM-extracted graph edges | **Deterministic `belief_triples` + `--as-of`** (`73.3%–100%`) |
 | **Self-Improvement Guard** | Unbounded edits | None | Unbounded prompt/memory rewrites | **SIM + 5-Gate CRSI** + `~5.7–6.3 ms` rollback |
 | **Multi-Turn Efficiency** | Re-sent every turn | Re-sent every turn (`top-k`) | Re-sent or summarized | **Session `--delta`** (`-75.2%` to `-76.5%` tokens) |
-| **Spatial & Tool Surface** | Text editor | None | Web dashboard | **3D WebGL2/WebXR Brain, 21-tool MCP, 11 harnesses** |
+| **Spatial & Tool Surface** | Text editor | None | Web dashboard | **3D WebGL2/WebXR Brain, 20-tool MCP, 11 harnesses** |
 
 Because a Locira brain is pure portable data (`SQLite` + `JSONL`, `.ctxpack` bundles, and SHA-256 verified `.tar.gz` snapshots) rather than model-specific LoRA weights, a brain trained via live engineering, `locira sleep`, or sandboxed study loops transfers cleanly across edge models (`2B–9B`), local workstation models (`27B–70B`), and frontier cloud models with zero retraining.
 
@@ -144,10 +144,11 @@ The final ranking score scales $S_{\text{base}}$ by salience, Mastery multiplier
 
 $$S_{\text{final}} = S_{\text{base}} \cdot \text{salience} \cdot m_{\text{mastery}} \cdot \text{trust} \cdot m_{\text{fresh}}$$
 
-Before packing into `default_token_budget = 1500`, Stage 2 applies three precision guards:
+Before packing into `default_token_budget = 3500`, Stage 2 applies four precision guards:
 1. **Hard Neural Rejection Guard:** Suppresses false-premise distractors when MiniLM strongly rejects candidates ($\sigma_{\text{rr}} < 0.015$, or $\sigma_{\text{rr}} < 0.025$ at `rank >= 2` without lexical/vector backing), while preserving high-cosine neural hits (`vec_text >= 0.72`, or `>= 0.45` for Graduated playbooks).
 2. **Diversity & Anti-Monopoly:** Token-Jaccard redundancy pruning (`mmr_lambda = 0.75`, dropping near-identical siblings with `max_sim > 0.88`) and a per-title cap of `2` items before deferral.
-3. **Greedy `L0–L2` Packing & `--delta`:** Packs up to `max_playbooks_packed = 4` playbooks, redacts `anti_pattern` / warning bodies when `small_model_safe = true` (`--small-model`), and omits unchanged items already recorded in `session_deliveries` (`-75.2%` to `-76.5%` cumulative 10-turn tokens).
+3. **L2 Caveat Co-Packing & `#ID` Sanitization (`researcher.rs`):** Directly beneath each packed L2 memory (using its true `StoreKind` including `CrossProject`), `LeadResearcher` renders up to `dream.max_inline_collision_tokens = 90` tokens of structured `[Schema Constraints]` (`parameterization`, `dimensionality_caveat`, `attribution_scope`, `limiting_cases`) and active `[Active Cross-Memory Collisions]` (`valid_until IS NULL` edges across `COLLISION_RELS`, respecting `include_private`), stripping any raw `#<digits>` internal IDs and isolating scientific domain sub-brains from unrelated Permanent formatting `Preference` noise.
+4. **Greedy `L0–L2` Packing & `--delta`:** Packs up to `max_playbooks_packed = 6` playbooks, redacts `anti_pattern` / warning bodies when `small_model_safe = true` (`--small-model`), and omits unchanged items already recorded in `session_deliveries` (`-75.2%` to `-76.5%` cumulative 10-turn tokens).
 
 ---
 
@@ -158,7 +159,7 @@ To prevent one-shot hallucinations or lucky shortcuts from polluting global memo
 ### 4.1 Exponential Moving Average (EMA) Trust Updates
 On every `locira_report_outcome` signal, trust $T_t \in [0, 1]$ updates as:
 
-$$T_{t+1} = \begin{cases} T_t + 0.14\,(1 - T_t) & \text{if Success} \\ T_t + 0.03\,(0.7 - T_t) & \text{if Partial} \\ T_t - 0.28\,T_t & \text{if Failure} \end{cases}$$
+$$T_{t+1} = \begin{cases} T_t + 0.14\,(1 - T_t) & \text{if Success} \\ 0.93\,T_t & \text{if Partial} \\ T_t - 0.28\,T_t & \text{if Failure} \end{cases}$$
 
 ### 4.2 Stage Transitions & Anti-Gaming Invariants
 1. **`candidate` (`1/3`):** Initial stage in `<project>/.locira/` (`Hippocampus`, `m_mastery = 0.75`). Never copied to Permanent Brain.
@@ -187,11 +188,13 @@ When a new item emits a triple sharing `normalized_key` with an active triple wh
 
 ## 6. Sleep Consolidation, Dreaming, Proactive Curiosity & Self-Model
 
-### 6.1 Sleep Consolidation (`locira sleep`)
+### 6.1 Sleep Consolidation, Revolving Collision Audit & Ephemeral Dream Lab (`locira sleep`, `dream.rs`)
 Designed for offline or overnight execution (automatically scheduled inside `locira ui` honoring `sleep.window`, default `22:00`–`08:00`), `locira sleep` supports `7` providers (`cpu_default`, `switchgear`, `openai_compatible`, `openai`, `anthropic`, `gemini`, `openrouter`) with graceful fallback to zero-network CPU heuristics:
 - Refines `brain_region` placement across untyped items.
-- Extracts concise **atomic facts** linked via `part_of` edges back to source episodes (via `6`-way concurrent LLM batching when an LLM provider is configured).
+- Extracts concise **atomic facts** linked via `part_of` edges back to source episodes (via `6`-way concurrent LLM batching when an LLM provider is configured), preserving evolving equations and parameters inside structured `ModelSchema` metadata (`primary_citation`, `attribution_scope`, `ir_cutoff_or_domain_assumptions`, `uv_cutoff_or_free_parameters`, `governing_equation`, `parameterization`, `snapshot_and_derivative_tuple`, `dimensionality_caveat`, `limiting_cases`, `taxonomy_class`) preserved across SQLite and JSONL mirrors.
 - Proposes associative graph edges (`supports`, `fixes`, `caused_by`) and merges duplicate SIM root-cause records via `sim_aliases`.
+- **Revolving Offline Cross-Chunk Collision Audit (`audit_topic_cluster_collisions`, `run_collision_audit`):** When `dream.collision_audit_enabled = true`, Sleep Consolidation executes a Pass-2 cluster audit advancing a persistent `meta.collision_audit_cursor` across active non-archived items (pooling cross-topic singletons up to `dream.collision_cluster_size = 10`). The audit persists typed collision edges (`COLLISION_RELS = {contradicts, collides_at_limit, incompatible_parameterization, caveat_for}`), patches `model_schema`, and diverts contradicted playbooks into `dream_proposals(kind='demote_playbook')` plus an immediate `contradicts` edge.
+- **Ephemeral Dream Lab (`dream_sandbox.rs`, `dream.rs`):** Gives dreaming sessions isolated code/test execution inside `/tmp/locira-dream-<run_id>/` (Linux unprivileged `bwrap` + `overlayfs` mounting live repos read-only with copy-on-write `upper/`, or `git clone --shared` fallback; masked `.ssh`/`.aws`/`.env*`; disabled `remote.origin.pushurl`; scoped per-run `X-Locira-Dream-Token`). Rust guardrails force protected items (`pinned = 1`, `rule`/`preference`/`decision`, `file_anchors`, `Graduated` playbooks, and tracked `.locira/` writes under `auto_untracked`) into `dream_proposals`, while Auto-Tidy runs remain atomically reversible via `rollback_dream_run` (`locira dream rollback <run_id>`).
 - When `curiosity.dream_in_sleep = true`, synthesizes `dream_curiosity` research seeds and `self_reflections`.
 
 ### 6.2 Proactive Curiosity, Autonomous Validation & Emergent `locira_self`
@@ -236,10 +239,11 @@ The Attention Layer evaluates `attention_items` (`urgency × importance × recen
 
 ### 8.3 Embedded 3D WebGL2/WebXR Brain Atlas & Agent Surfaces
 `locira-server` (`axum` HTTP/WebSocket) embeds a Three.js WebGL2/WebXR Brain UI (`./scripts/open-viewer.sh`):
-- **Anatomical & Semantic 3D Views:** Dual-hemisphere anatomical cortex + cerebellum + brainstem + corpus callosum + amygdala/hippocampal arches, or 7-constellation Semantic 3D, with live WebSocket synaptic firing beams and **Retrace** playback over the last `50` recall/curiosity calls (`0.1×`–`2×` speed, Ride Along / Free Orbit, camera-facing multimodal cards).
+- **Apple/DJI Single-Panel Interface & Non-Freezing 5-Second Auto-Reset:** Replaces multi-panel overlays with a floating glass top pill (`Brain Idle` status chip, live search/recall, layer toggles, `Simple | Advanced` mode toggle, `Panel`), one collapsible right-hand tabbed drawer (`Explore`, `Actions`, `Review`, `Settings` in Simple mode; unlocking `Dream Lab`, `Trainer`, `Retrace`, and `Brains` in Advanced mode), and a left-side Node Inspector displaying collapsible **Model Schema** and clickable **Cross-Memory Collisions**. Triggering a recall or clicking a neuron sends non-freezing 2s electric bolts across white-matter/collision synapses, fades cleanly over 2s, and automatically returns 100% to calm idle after 5s.
+- **Anatomical, Semantic & Collision-Isolated 3D Views:** Dual-hemisphere anatomical cortex + cerebellum + brainstem + corpus callosum + amygdala/hippocampal arches, or 7-constellation Semantic 3D, with a **Collisions Only** toggle highlighting `contradicts` (crimson), `collides_at_limit` (amber), and `incompatible_parameterization` / `caveat_for` (violet) synapses, plus **Retrace** playback over the last `50` recall/curiosity calls (`0.1×`–`2×` speed, Ride Along / Free Orbit, camera-facing multimodal cards).
 - **Outer-Halo Validation Lock-In:** Provisional `self_researched` discoveries orbit in a cyan/violet halo before locking inward (gold-white flash) on verification or flashing crimson on debunk.
 - **Meta Quest 3 VR & Mixed Reality:** `Enter VR` (`immersive-vr`) and color-passthrough `Enter MR` (`immersive-ar`) via `./scripts/start-vr-https.sh` (local Caddy self-signed TLS proxy on port `8778`), scaling the scene to a ~1 m hologram with a 7-button 3D Control Dock and Quest Touch shortcuts.
-- **MCP, CLI & 7-Tab Settings:** Exposes `21` MCP tools and `4` MCP resources (`locira://attention/pending`, `locira://sim/problems`, `locira://curiosity/discoveries`, `locira://self/profile`) over stdio and Streamable HTTP (`POST /mcp`), auto-configured across `11` harnesses via `scripts/install-agents.sh`. All settings persist across `<project>/.locira/config.toml` and `~/.locira/config.toml`.
+- **MCP, CLI & 7-Tab Settings:** Exposes `locira dream` CLI subcommands, Dream Lab routes (`/v1/dream/*` + `X-Locira-Dream-Token`), and stdio / Streamable HTTP MCP (`/mcp`), auto-configured across `11` harnesses via `scripts/install-agents.sh`. All settings persist across `<project>/.locira/config.toml` and `~/.locira/config.toml`.
 
 ---
 
@@ -302,6 +306,8 @@ During study cycles `1`–`9` + sleep/dreaming, Locira accumulated **`5` permane
 | **Unattended Autonomous Poke E2E** | Non-dry-run `locira poke dispatch` (`Qwen4-35B`) | **`6/6` (`2,691.2 ms` wall)** -> MCP synthesis -> `0.65` discovery -> `done` | [`UNATTENDED_POKE_E2E_RESULTS.md`](../benchmarks/UNATTENDED_POKE_E2E_RESULTS.md) |
 | **Real Hermes CLI Poke E2E** | `hermes chat -Q --oneshot` + `locira mcp` | **`3` discoveries saved (`4/7` checks)**; hit `max_turns=20` before `locira_poke_resolve` | [`HERMES_LIVE_POKE_RESULTS.md`](../benchmarks/HERMES_LIVE_POKE_RESULTS.md) |
 | **11-Harness Container Install** | Fresh `ubuntu:26.04` installs (`6` live CLIs + `5` IDE/Desktop) | **`11/11` harnesses passed** config, `.bak.*` backup, sibling preservation & uninstall | [`HARNESS_INSTALL_RESULTS.md`](../benchmarks/HARNESS_INSTALL_RESULTS.md) |
+| **Stochastic Calculus A/B (`60` Cycles)** | Novel Itô–Stratonovich SDEs & limit caveats (`Qwen4-35B-A3B-Unbound`, 10-Q scored A/B) | Baseline **`68.3%`** → **With Locira `78.3%` (`+10.0 pp`)**; `755` active items (`664` `.ctxpack`), `174` graduated playbooks, `52` sleep `dream_runs`, `1,886` active collision edges (`903` limit, `502` contradicts, `289` parameterization, `192` caveat), `660` schema-annotated memories | `trainer/brains/stochastic-calculus-ito-stratonovich/` |
+| **Gravity Revolving Collision Audit** | Live Pass-2 audit on `emergent-spacetime-quantum` workspace | **`482` active collision edges** (`198` `collides_at_limit`, `176` `contradicts`, `62` `incompatible_parameterization`, `46` `caveat_for`) surfaced via L2 recall co-packing | `trainer/brains/emergent-spacetime-quantum/` |
 
 ---
 
@@ -324,13 +330,13 @@ During study cycles `1`–`9` + sleep/dreaming, Locira accumulated **`5` permane
 
 | Crate | Responsibility |
 | :--- | :--- |
-| `locira-core` | Domain types, Mastery Gate (`mastery.rs`), `IntentRouter`, `LeadResearcher`, bi-temporal `belief.rs`, Curiosity/Self, CRSI (`rsi.rs`), `brains` discovery, idle-aware Attention dispatch, `scrubber.rs` |
-| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync, Sleep Consolidation & Dreaming, autonomous discovery self-validation, layer-filtered ops (`X-Locira-Layers`), live similarity-edge pruning, `.tar.gz` backup/restore, `.ctxpack` bundles |
+| `locira-core` | Domain types (`ModelSchema`, `COLLISION_RELS`), `DreamConfig`, `DreamSandbox`, Mastery Gate (`mastery.rs`), `IntentRouter`, `LeadResearcher` caveat co-packing, bi-temporal `belief.rs`, Curiosity/Self, CRSI (`rsi.rs`), `brains` discovery, idle-aware Attention dispatch, `scrubber.rs` |
+| `locira-store-sqlite` | WAL SQLite (`FTS5`, `int8`/1-bit vectors), JSONL sync (`metadata_json` preservation), `dream.rs` (bi-temporal tidying, guardrails, atomic `rollback_dream_run`, revolving collision audit), Sleep Consolidation & Dreaming, autonomous discovery validation, layer-filtered ops (`X-Locira-Layers`), `.tar.gz` backup/restore, `.ctxpack` bundles |
 | `locira-infer-onnx` | Local CPU quantized ONNX embeddings (`bge-small`) & MaxP cross-encoder reranking (`ms-marco-MiniLM`) |
 | `locira-media` | Image thumbnails/`dHash`, audio/video metadata, secret-scrubbed `1,800`/`200` document chunking |
-| `locira-server` | `axum` HTTP/WS server, embedded 3D WebGL2/WebXR Brain UI, multi-brain layer toggles, streaming dispatch logs & pop-out viewer, Retrace traces, 7-tab Settings + Backup/Restore API, Streamable HTTP MCP |
-| `locira-mcp` | Stdio MCP server (`21` tools + `4` resources) |
-| `locira-cli` | Single native `locira` CLI binary (`init`, `remember`, `recall`, `sleep`, `poke`, `curiosity`, `self`, `sim`, `rsi`, `backup`, `restore`, `bench`, `ui`, `mcp`, `doctor`) |
+| `locira-server` | `axum` HTTP/WS server, Apple/DJI single-panel 3D WebGL2/WebXR Brain UI with 5s auto-resetting synapse bolts, multi-brain layer toggles, Dream Lab routes (`/v1/dream/*` + `X-Locira-Dream-Token`), Retrace traces, Settings + Backup/Restore API, Streamable HTTP MCP |
+| `locira-mcp` | Stdio MCP server (memory, Dream Lab consolidation/supersession/link/patch, SIM, Curiosity, Self resources) |
+| `locira-cli` | Single native `locira` CLI binary (`init`, `remember`, `recall`, `sleep`, `dream`, `poke`, `curiosity`, `self`, `sim`, `rsi`, `backup`, `restore`, `bench`, `ui`, `mcp`, `doctor`) |
 
 **Factory Release Defaults (100% Offline):** `inference.provider = "cpu_builtin"`, `sleep.provider = "cpu_default"`, `attention.default_autonomy = "notify"`, `attention.executor = "none"`, `attention.hermes_yolo = false`, `curiosity.enabled = false`, `ambient.enabled = false`, `rsi.auto_apply_cpu_weights = false`.
 

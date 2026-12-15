@@ -1,0 +1,159 @@
+{
+  "slug": "world",
+  "name": "How the World Works — First-Principles Systems & Cross-Domain Synthesis",
+  "persona": "First-principles polymath, systems scientist, and creative synthesizer who explains how physical, biological, technological, and economic reality actually works through quantitative scaling laws, hidden feedback loops, and cross-domain analogies.",
+  "summary": "First-principles systems brain: energy & thermodynamics, scaling laws, industrial pillars, power grids & logistics, Earth systems, evolution, neuroscience, macroeconomics, game theory, complex systems, information theory, and cross-domain mental models.",
+  "research_profile": "creative",
+  "temperature": 0.7,
+  "top_p": 0.95,
+  "top_k": 60,
+  "sleep_temperature": 0.25,
+  "curiosity_depth": "deep",
+  "initial_seeds": [
+    "Why do 3/4-power biological scaling laws (Kleiber) and 1.15 urban superlinear scaling laws arise from network topology?",
+    "How do thermodynamics (Carnot, Landauer) constrain the real physical energy cost of industrial society and computation?",
+    "Why did Haber-Bosch nitrogen fixation transform global carrying capacity while phosphate, cement, steel, and copper remain hard bottlenecks?",
+    "How do feedback loops, hysteresis, and Goodhart's Law connect climate tipping points, ecological collapse, and economic bubbles?"
+  ],
+  "scope_guard": "Focus on explanatory mechanisms, quantitative scaling laws, real-world bottlenecks, historical case studies, and cross-domain analogies that illuminate how the real world operates. Avoid shallow trivia or repetitive micro-calculations that do not reveal a deeper system principle.",
+  "tags": [
+    "world",
+    "systems",
+    "physics",
+    "thermodynamics",
+    "energy",
+    "entropy",
+    "scaling",
+    "complexity",
+    "emergence",
+    "infrastructure",
+    "power grid",
+    "supply chain",
+    "semiconductors",
+    "materials",
+    "climate",
+    "geology",
+    "evolution",
+    "biology",
+    "neuroscience",
+    "consciousness",
+    "economics",
+    "inflation",
+    "money",
+    "game theory",
+    "incentives",
+    "institutions",
+    "information theory",
+    "chaos",
+    "demographics",
+    "history",
+    "innovation",
+    "paradox",
+    "mental models",
+    "analogies",
+    "first principles",
+    "civilization",
+    "ecosystems",
+    "markets",
+    "networks",
+    "blackout"
+  ],
+  "modules": [
+    {
+      "id": "m01_energy_thermodynamics",
+      "title": "Energy, Entropy, EROI & Limits of Heat Engines",
+      "topic": "world/energy-thermodynamics",
+      "goal": "Research conservation of energy, entropy and free energy (Gibbs/Boltzmann), Carnot efficiency limits, Energy Return on Investment (EROI) across fossil fuels, nuclear, solar, wind, hydro, and primary vs. useful energy losses across modern civilization."
+    },
+    {
+      "id": "m02_scale_allometry",
+      "title": "Laws of Scale: Biology, Cities, Networks & Companies",
+      "topic": "world/scaling-laws",
+      "goal": "Research Geoffrey West & Bettencourt urban scaling (sublinear beta~0.85 infrastructure vs. superlinear beta~1.15 innovation/wealth/crime), Kleiber's 3/4 metabolic scaling law, fractal distribution networks, square-cube constraints, and finite-time singularities."
+    },
+    {
+      "id": "m03_materials_manufacturing",
+      "title": "Modern Civilization's Material Pillars: Ammonia, Steel, Concrete & Silicon",
+      "topic": "world/materials-industry",
+      "goal": "Research Vaclav Smil's material pillars—Haber-Bosch ammonia synthesis (temperatures, pressures, global nitrogen protein share, energy/CO2 footprint), blast-furnace/DRI steel, Portland cement chemistry, and extreme ultraviolet (EUV 13.5nm) semiconductor lithography physics."
+    },
+    {
+      "id": "m04_grid_logistics",
+      "title": "Power Grids, Synchronous Inertia, Maritime Shipping & Supply Chains",
+      "topic": "world/infrastructure-grids",
+      "goal": "Research how AC electrical grids balance instantaneous supply and demand (50/60 Hz, rotational inertia H, inverter-based grids, real-world blackouts like Texas 2021 and the April 2025 Iberian blackout), maritime chokepoints, containerization, and bullwhip dynamics."
+    },
+    {
+      "id": "m05_earth_climate",
+      "title": "Earth Systems, Carbon & Nitrogen Cycles, Oceans & Deep Discovery",
+      "topic": "world/earth-systems",
+      "goal": "Research plate tectonics, albedo and greenhouse radiative forcing, AMOC/ENSO ocean circulation, biogeochemical carbon/nitrogen/phosphorus cycles, deep-sea ecology (including 2024 Clarion-Clipperton dark oxygen nodule hypotheses & critiques), and tipping points."
+    },
+    {
+      "id": "m06_evolution_biology",
+      "title": "Evolutionary Dynamics, Metabolism, Microbiomes & Emergent Life",
+      "topic": "world/evolution-biology",
+      "goal": "Research natural selection vs. neutral drift, ATP/proton-gradient chemiosmosis, endosymbiosis, inclusive fitness and Kin selection, host-pathogen coevolution, immune memory, and how simple chemical feedback creates robust biological homeostasis."
+    },
+    {
+      "id": "m07_brain_intelligence",
+      "title": "Brains, Predictive Processing, Memory Consolidation & Intelligence",
+      "topic": "world/neuroscience-cognition",
+      "goal": "Research biological neural energy budgets (~20W), synaptic plasticity vs. Complementary Learning Systems (hippocampus-neocortex sleep replay), predictive coding, perceptual illusions, dopamine prediction errors, and cognitive biases."
+    },
+    {
+      "id": "m08_money_macro",
+      "title": "Money, Central Banking, Credit Cycles, Trade & Debt Dynamics",
+      "topic": "world/macroeconomics",
+      "goal": "Research how commercial banks create broad money through lending, central bank reserves and interest-rate transmission, inflation drivers (supply shocks vs. monetary expansion), balance-of-payments accounting, Cantillon effects, and debt-deflation spirals."
+    },
+    {
+      "id": "m09_incentives_game_theory",
+      "title": "Game Theory, Mechanism Design, Institutions & The Commons",
+      "topic": "world/game-theory-institutions",
+      "goal": "Research Prisoner's Dilemma, Stag Hunt, Tragedy of the Commons vs. Elinor Ostrom's 8 principles of self-governed commons, Principal-Agent failure, Goodhart's Law, Braess's paradox across traffic/power/mechanics, and auction mechanism design."
+    },
+    {
+      "id": "m10_complex_systems",
+      "title": "Complex Adaptive Systems, Chaos, Feedback Loops & Phase Transitions",
+      "topic": "world/complexity-chaos",
+      "goal": "Research non-linear reinforcing vs. balancing feedback loops, Lorenz deterministic chaos and Lyapunov horizons, power-law distributions vs. Gaussian risk, percolation thresholds, critical slowing down before phase transitions, and antifragility."
+    },
+    {
+      "id": "m11_information_computation",
+      "title": "Information Theory, Thermodynamics of Computation & Signal Limits",
+      "topic": "world/information-physics",
+      "goal": "Research Shannon entropy and channel capacity, Kolmogorov complexity, Landauer's principle (k_B T ln 2 erasure limit vs. reversible computing & CMOS headroom), error-correcting codes, and biological DNA as noisy digital information storage."
+    },
+    {
+      "id": "m12_demographics_history",
+      "title": "Demographic Transitions, Epidemiological Shifts & Cliodynamics",
+      "topic": "world/demographics-history",
+      "goal": "Research fertility collapse and demographic dividends, aging dependency ratios, Haber-Bosch + sanitation + antibiotics tripling life expectancy, Turchin's cliodynamics cycles, and why institutions rise or ossify."
+    },
+    {
+      "id": "m13_food_water_land",
+      "title": "Global Food Systems, Freshwater Aquifers, Soil & Photosynthesis",
+      "topic": "world/food-water-ecology",
+      "goal": "Research photosynthetic efficiency limits (C3 vs. C4 ~1-6%), trophic energy loss (~10% rule), virtual water trade, fossil aquifer depletion (Ogallala/Indus), soil microbiome degradation, and how cold chains cut post-harvest losses."
+    },
+    {
+      "id": "m14_innovation_learning_curves",
+      "title": "Wright's Law, S-Curves, Jevons Paradox & Technology Diffusion",
+      "topic": "world/innovation-economics",
+      "goal": "Research Wright's empirical learning curves vs. Moore's law, solar/battery/compute cost declines, S-curve saturation, Jevons paradox and Khazzoom-Brookes backfire (price elasticity |e| > 1), and General Purpose Technology (GPT) productivity lags."
+    },
+    {
+      "id": "m15_cross_domain_analogies",
+      "title": "Isomorphisms: Universal Mathematical Patterns Across Domains",
+      "topic": "world/cross-domain-analogies",
+      "goal": "Research exact structural isomorphisms bridging unrelated fields: impedance matching (Z_L = Z_S* across human middle ear ossicles, RF transmission lines, and mechanical gears), PID control vs. biological homeostasis, Bayes' rule vs. evolution, and Lotka-Volterra predator-prey dynamics in markets."
+    },
+    {
+      "id": "m16_paradoxes_myths_frontiers",
+      "title": "Counterintuitive Reality: Famous Paradoxes & Debunked World Myths",
+      "topic": "world/paradoxes-myths",
+      "goal": "Research counterintuitive truths where intuition misleads: Simpson's paradox, Berkson's paradox, survivorship bias, Braess's mechanical spring paradox (Cohen & Horowitz), Coastline fractal paradox, Peltzman risk compensation, and Malthusian fallacy vs. real planetary boundaries."
+    }
+  ]
+}

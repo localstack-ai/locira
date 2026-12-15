@@ -14,6 +14,7 @@ Welcome to the complete handbook for **Locira** — a local-first, CPU-native co
 7. [Universal MCP & CLI Reference](#7-universal-mcp--cli-reference)
 8. [Local Small-Model Evaluation (Harness + Model)](#8-local-small-model-evaluation-harness--model)
 9. [Architecture Trait Boundaries](#9-architecture-trait-boundaries)
+10. [Dream Lab, Collision Audit & `[dream]` Config](#10-dream-lab-collision-audit--dream-config)
 
 ---
 
@@ -83,7 +84,7 @@ When a query arrives, the **Intent Router** (`< 1 ms`) classifies intent (`how_t
 6. **Historian Intern (`historian`):** Scores recent episodes, approaching Comets, and active candidate/probationary lessons.
 7. **Auditor Intern (`auditor`):** Surfaces warnings/rules linked to candidates, filters out quarantined items, and validates `file_anchors`.
 
-The **Lead Researcher** fuses results using weighted RRF + **Spreading-Activation Convergence** (multi-intern agreement boost), runs an optional **Round-2 Cross-Project Summoner** (`<= 2` referenced projects, `40 ms` cap), reranks the top `28` candidates, applies **Session Delta** deduplication, and returns a token-budgeted **Research Brief**.
+The **Lead Researcher** fuses results using weighted RRF + **Spreading-Activation Convergence** (multi-intern agreement boost), runs an optional **Round-2 Cross-Project Summoner** (`<= 2` referenced projects, `40 ms` cap), reranks the top `22` candidates (`rerank_top_n`), applies **Session Delta** deduplication, and returns a token-budgeted **Research Brief**.
 
 ---
 
@@ -111,16 +112,26 @@ Start the embedded WebGL2 + WebXR (Meta Quest VR) visualizer in any project:
 locira ui --port 8777
 ```
 
-Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..8797` if the port is busy).
+Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..=8797` if the port is busy).
 
-- **Anatomical 3D Brain:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes.
-- **Live Cross-Process Synaptic Firing:** Running `locira recall` or external `locira mcp` tools sends fire-and-forget telemetry to `http://127.0.0.1:8777/v1/telemetry/event`, broadcasting over `WS /v1/recall/stream` so you watch the 7 Interns fire pulses along white-matter tracts in real time.
-- **Live Tuner (`⚙ Tuner`):** Adjust all 7 Intern weights, `alpha_conv`, Mastery Gate thresholds (`min_successes`, `min_distinct_sessions`, `min_trust`, `quarantine_threshold`), configure the **Sleep Model** provider & API, trigger `Sleep Consolidation`, or switch between **Brain Atlas** and **Semantic 3D**.
+<p align="center">
+  <img src="./assets/locira-brain-viewer-v1.1.png" alt="Locira 3D Living Brain Visualizer — Simple Mode" width="100%" />
+</p>
+
+- **Anatomical 3D Brain & Apple/DJI Single-Panel Layout:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes. A single floating glass top pill (`Brain Idle` chip, search/recall, layer switcher, `Simple | Advanced`, `Panel`) pairs with one unified right-hand tabbed drawer and a non-overlapping left **Node Inspector**.
+- **Non-Freezing 5-Second Synapse Firing:** Running `locira recall`, external `locira mcp` tools, search-box recalls, or clicking any neuron sends telemetry or a glowing electric bolt along its white-matter/collision path over `2s`, fades smoothly over `2s`, and **automatically resets back to `Brain Idle` after `5s`** without freezing the camera or requiring any button click ([view firing GIF](./assets/locira-memory-firing.gif) · [MP4](./assets/locira-memory-firing.mp4)).
+- **Simple vs. Advanced Modes & Node Inspector:** **Simple** exposes `Explore` (with `Collisions Only` filter), `Actions` (`Run Sleep`, `Run Collision Audit`, Curiosity, Trainer link), `Review` (`Dream Proposals`, Attention, Discoveries), and `Settings`. Switching to **Advanced** unlocks `Dream Lab` (`dream_runs` history + one-click rollback), `Trainer`, `Retrace` (50-call playback), `Brains` (`.ctxpack` / manage), `As-Of History`, and the full 7-tab Cognitive Tuner (`Sleep Model`, Intern weights, Mastery Gate, `[dream]` policy). Selecting any node opens collapsible **Model Schema** and **Cross-Memory Collisions** sections with clickable peer navigation.
+
+<p align="center">
+  <img src="./assets/locira-ui-advanced-dreamlab.png" alt="Advanced Mode — Dream Lab & Collision Audit" width="49%" />
+  <img src="./assets/locira-node-inspector-schema.png" alt="Node Inspector — Model Schema & Cross-Memory Collisions" width="49%" />
+</p>
 
 ### Configuring the Sleep Consolidation Model
 
 Open **`⚙ Tuner` -> `// SLEEP MODEL & CONSOLIDATION`** (or edit `~/.locira/config.toml` under `[sleep]`):
 
+- **`switchgear`:** Local Switchgear OpenAI-compatible router (`http://127.0.0.1:8899/v1`).
 - **`openai_compatible`:** Local OpenAI-compatible endpoints (`llama-server`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
 - **`openai`:** OpenAI (`https://api.openai.com/v1`, reads `sleep.api_key` or `OPENAI_API_KEY`).
 - **`anthropic`:** Anthropic Messages API (`https://api.anthropic.com`, reads `sleep.api_key` or `ANTHROPIC_API_KEY`).
@@ -163,7 +174,7 @@ Locira exposes `20` tools (`^[A-Za-z0-9_-]{1,64}$`) and `4` MCP resources (`loci
 - `locira_pokes_list` / `locira_poke_resolve` — Inspect and resolve/snooze Attention Layer pokes cross-agent.
 - `locira_sim_open` / `locira_sim_attempt` / `locira_sim_verify` / `locira_sim_list` — Track root-cause SIM problems, pre-verification predictions, and model/domain provenance.
 - `locira_rsi_status` — Inspect bounded 5-gate CRSI status and weight history.
-- `locira_curiosity_seed` / `locira_discoveries_list` / `locira_self_profile` — Queue proactive curiosity research questions, inspect provisional/validated `self_researched` discoveries, and read Locira's emergent `locira_self` temperament/taste profile.
+- `locira_curiosity_seed` / `locira_discoveries_list` / `locira_discovery_verify` / `locira_self_profile` — Queue proactive curiosity research questions, inspect or empirically verify `self_researched` discoveries, and read Locira's emergent `locira_self` temperament/taste profile.
 
 ### Attention Layer ("Pokes"), Proactive Curiosity & Autonomous Dispatch
 
@@ -220,3 +231,43 @@ Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D 
 ## 9. Architecture Trait Boundaries
 
 `locira-core` isolates storage, inference, and auth behind traits in [`crates/locira-core/src/traits.rs`](../crates/locira-core/src/traits.rs) (`StorageBackend`, `InferenceProvider`, `AuthTenantPolicy`) so alternative storage or inference backends can be swapped cleanly without changing core recall logic.
+
+---
+
+## 10. Dream Lab, Collision Audit & `[dream]` Config
+
+### CLI Commands
+```bash
+locira dream status
+locira dream proposals [--status pending|approved|rejected|applied|all]
+locira dream approve <id|--all>
+locira dream reject <id>
+locira dream apply-patch <id>
+locira dream rollback <run_id> [--permanent]
+```
+
+### HTTP Endpoints
+- `GET /v1/dream/runs` — list recent Dream Lab runs
+- `GET /v1/dream/proposals` — list staged proposals (`consolidate`, `supersede`, `demote_playbook`, `repo_patch`)
+- `POST /v1/dream/proposals/{id}/approve` | `/reject` | `/apply-patch`
+- `POST /v1/dream/runs/{id}/rollback` — single-transaction rollback of a Dream run
+- `POST /v1/dream/audit-collisions` — trigger a revolving topic-cluster collision audit pass
+
+### Web Viewer (`Simple` & `Advanced` Modes)
+- **Floating Top Pill & Left Inspector:** Minimal top pill with live status, search/recall, layer toggles, **Simple | Advanced** mode switch, and **Panel** toggle; clicking any neuron triggers a non-freezing **2s electric bolt + 2s fade** along its path and opens the left-side inspector with collapsible **Model Schema** and **Cross-Memory Collisions**.
+- **Simple Mode:** **Explore** (stats, region/type/Collisions-Only filters, zoom, layout), **Actions** (`Run Sleep`, `Run Collision Audit`, Curiosity, Trainer link), **Review** (Dream Proposals, Attention, Discoveries), and **Settings** (Dreaming & Audit controls + viewer/sleep basics).
+- **Advanced Mode:** Unlocks **Dream Lab** (`dream_runs` history & one-click Rollback), **Trainer**, **Retrace** (Recall Calls, Self-Model, Failure Memory, Optimizer), and **Brains** (Manage Brains, `.ctxpack` import/export, Help Guide), plus the full 7-tab Cognitive Tuner in Settings.
+
+### `[dream]` Configuration (`config.toml`)
+```toml
+[dream]
+enabled = true
+sandbox_backend = "auto"            # "auto" | "bwrap" | "git_shared"
+project_write_mode = "auto_untracked" # "ask" | "auto_untracked" | "auto"
+max_consolidations_per_run = 15
+collision_audit_enabled = true
+collision_cluster_size = 10
+max_inline_collision_tokens = 90
+```
+
+- **Rust-Enforced Guardrails:** `pinned` memories, `rule`/`preference`/`decision` items, `file_anchors`-attached notes, `Graduated` Basal Ganglia playbooks, and tracked project stores (under `auto_untracked` / `ask`) are never auto-overwritten by Dreaming; mutations are staged in `dream_proposals` until approved via `locira dream approve` or the **Review** tab, and Dream tool calls carry a scoped per-run `X-Locira-Dream-Token`.

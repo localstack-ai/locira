@@ -1,14 +1,41 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const LOCIRA_BIN = process.env.LOCIRA_BIN || "/usr/local/bin/locira";
-const LOCIRA_HOME = process.env.LOCIRA_HOME || "/home/labuser/.locira";
+function resolveLociraBin(): string {
+  if (process.env.LOCIRA_BIN) return process.env.LOCIRA_BIN;
+  const candidates = [
+    path.join(os.homedir(), ".local", "bin", "locira"),
+    path.join(os.homedir(), ".cargo", "bin", "locira"),
+    "/usr/local/bin/locira",
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return "locira";
+}
+
+const LOCIRA_BIN = resolveLociraBin();
+const LOCIRA_HOME = process.env.LOCIRA_HOME || path.join(os.homedir(), ".locira");
 const LOCIRA_MODELS_DIR = process.env.LOCIRA_MODELS_DIR || "/opt/locira-models";
 const READ_ONLY = /^(1|true|yes|on)$/i.test(process.env.LOCIRA_READ_ONLY || "");
 const MAX_TURNS = Math.max(0, Number.parseInt(process.env.PI_MAX_TURNS || "0", 10) || 0);
-const MAX_ITEM_CHARS = 700;
+const MAX_ITEM_CHARS = 1800;
+const MAX_PLAYBOOK_CHARS = 2400;
+const READ_ONLY_TOOLS = new Set([
+  "read",
+  "read_file",
+  "grep",
+  "find",
+  "ls",
+  "list_files",
+  "search_files",
+  "web_search",
+]);
 
 interface ToolObservation {
   toolName: string;
@@ -113,9 +140,10 @@ function formatBrief(brief: any): { text: string; count: number } {
   for (const pb of brief.playbooks_and_rules || []) {
     count += 1;
     const title = pb.title || "Playbook";
-    const proc = String(pb.procedure_text || "").slice(0, MAX_ITEM_CHARS);
+    const proc = String(pb.procedure_text || "").slice(0, MAX_PLAYBOOK_CHARS);
     const anti = pb.anti_pattern ? ` | Avoid: ${pb.anti_pattern}` : "";
-    lines.push(`- [PLAYBOOK ${pb.stage || ""}] ${title}: ${proc}${anti}`);
+    const verify = pb.verification_check ? ` | Verify: ${pb.verification_check}` : "";
+    lines.push(`- [PLAYBOOK ${pb.stage || ""}] ${title}: ${proc}${anti}${verify}`);
   }
 
   for (const w of brief.warnings || []) {
@@ -189,7 +217,53 @@ export default function lociraExtension(pi: ExtensionAPI) {
     let totalErrChars = 0;
 
     for (const obs of observedTools) {
-      const cleaned = (obs.text || "").replace(ansiRe, "");
+      const cleaned = (obs.text || "").replace(ansiRe, "").trim();
+      if (!cleaned) continue;
+      if (cleaned.startsWith("{")) {
+        try {
+          const obj: any = JSON.parse(cleaned);
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            if (obj.success === true && !obj.error && !obj.backend_error) continue;
+            if (obj.exit_code === 0 && !obj.error) continue;
+            const errField = obj.error || obj.backend_error;
+            if (typeof errField === "string" && errField.trim()) {
+              for (const rawLn of errField.split(/\r?\n/)) {
+                const ln = rawLn.replace(/\s+/g, " ").trim();
+                if (ln.length < 8 || noiseRe.test(ln)) continue;
+                const snip = ln.slice(0, 200);
+                const norm = snip.toLowerCase();
+                if (seenNorm.has(norm)) continue;
+                seenNorm.add(norm);
+                if (totalErrChars + snip.length > 1000 || errLines.length >= 8) break;
+                errLines.push(snip);
+                totalErrChars += snip.length;
+              }
+              continue;
+            }
+            if (typeof obj.exit_code === "number" && obj.exit_code !== 0) {
+              const outStr = String(obj.output || "");
+              for (const rawLn of outStr.split(/\r?\n/)) {
+                const ln = rawLn.replace(/\s+/g, " ").trim();
+                if (ln.length < 8 || noiseRe.test(ln) || !errRe.test(ln)) continue;
+                const snip = ln.slice(0, 200);
+                const norm = snip.toLowerCase();
+                if (seenNorm.has(norm)) continue;
+                seenNorm.add(norm);
+                if (totalErrChars + snip.length > 1000 || errLines.length >= 8) break;
+                errLines.push(snip);
+                totalErrChars += snip.length;
+              }
+              continue;
+            }
+            if (!obs.isError) continue;
+          }
+        } catch {
+          // Fall through to line scanning on non-JSON output
+        }
+      }
+      if (!obs.isError && READ_ONLY_TOOLS.has((obs.toolName || "").toLowerCase())) {
+        continue;
+      }
       for (const rawLn of cleaned.split(/\r?\n/)) {
         const ln = rawLn.replace(/\s+/g, " ").trim();
         if (ln.length < 8 || noiseRe.test(ln)) continue;
@@ -207,10 +281,7 @@ export default function lociraExtension(pi: ExtensionAPI) {
 
     const takeaway = (lastAssistantText || "").replace(/\s+/g, " ").trim().slice(0, 300);
     const limitRe = /\b(max turns|max iterations|turn limit|run budget|budget exhausted|timed out)\b/i;
-    const limitHit =
-      hitTurnLimit ||
-      limitRe.test(takeaway) ||
-      (observedTools.length >= 12 && !wroteMemoryThisSession);
+    const limitHit = hitTurnLimit || limitRe.test(takeaway);
 
     const digest = createHash("sha256")
       .update(`${subject}\n${errLines.join("\n")}\n${takeaway.slice(0, 160)}`)
@@ -288,12 +359,13 @@ export default function lociraExtension(pi: ExtensionAPI) {
       "Search Locira dual-brain long-term memory (playbooks, rules, Amygdala warnings, verified syntax, and episodes).",
     parameters: Type.Object({
       query: Type.String({ description: "Search query describing the domain concept, error, or API rule." }),
-      budget: Type.Optional(Type.Integer({ description: "Token budget for recalled brief (default 1500)." })),
+      budget: Type.Optional(Type.Integer({ description: "Token budget for recalled brief (defaults to Locira config)." })),
       scope: Type.Optional(Type.String({ description: "Optional scope/depth (e.g. 'deep')." })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       activeCwd = ctx.cwd || activeCwd;
-      const cmd = ["recall", params.query, "--budget", String(params.budget ?? 1500)];
+      const cmd = ["recall", params.query];
+      if (params.budget) cmd.push("--budget", String(params.budget));
       if (params.scope === "deep") cmd.push("--depth", "deep");
       return textResult(runLocira(cmd, activeCwd, 10000));
     },
@@ -365,24 +437,29 @@ export default function lociraExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "memory_lesson_outcome",
     label: "Report Lesson Outcome",
-    description: "Report whether an applied Locira lesson succeeded or failed.",
+    description: "Report success, partial (near-miss), or failure for an applied Locira lesson.",
     parameters: Type.Object({
       id: Type.Integer({ description: "Lesson item ID." }),
-      success: Type.Boolean({ description: "True if lesson helped pass verification, false otherwise." }),
+      outcome: Type.Optional(Type.Union([Type.Literal("success"), Type.Literal("partial"), Type.Literal("failure")])),
+      success: Type.Optional(Type.Boolean({ description: "Legacy boolean flag (true=success, false=failure)." })),
       note: Type.Optional(Type.String({ description: "Short observation note." })),
+      verify_output: Type.Optional(Type.String({ description: "Optional output to evaluate against verification_check." })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       activeCwd = ctx.cwd || activeCwd;
       if (READ_ONLY) return textResult({ ok: false, error: "Locira memory is read-only" });
+      const resolvedOutcome = params.outcome ?? (params.success === false ? "failure" : "success");
+      const flag = resolvedOutcome === "failure" ? "--failure" : resolvedOutcome === "partial" ? "--partial" : "--success";
       const cmd = [
         "lesson",
         "outcome",
         String(params.id),
-        params.success ? "--success" : "--failure",
+        flag,
         "--session",
         sessionId,
       ];
       if (params.note) cmd.push("--note", params.note);
+      if (params.verify_output) cmd.push("--verify-output", params.verify_output);
       return textResult(runLocira(cmd, activeCwd, 10000));
     },
   });
@@ -468,7 +545,7 @@ export default function lociraExtension(pi: ExtensionAPI) {
       return;
     }
     subject = extractSubject(initialPrompt);
-    const brief = runLocira(["recall", initialPrompt.slice(0, 600), "--budget", "1400"], activeCwd, 12000);
+    const brief = runLocira(["recall", initialPrompt.slice(0, 600), "--budget", "3200", "--session", sessionId, "--delta"], activeCwd, 12000);
     const { text, count } = formatBrief(brief);
     const body = count > 0
       ? `<locira_memory items="${count}">\n${text}\n</locira_memory>\nUse these recalled Locira playbooks, syntax rules, and Amygdala warnings immediately. When you discover a reusable tool rule or pitfall, save ONLY the reusable methodology with \`memory_remember\` or \`memory_lesson_add\`.`

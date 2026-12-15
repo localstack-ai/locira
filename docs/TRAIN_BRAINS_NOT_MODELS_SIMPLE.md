@@ -105,5 +105,5 @@ Keep the model fast, clean, and competent—and put your effort into training a 
 
 ### Read Next
 - **[Train Brains, Not Models — Full Research Paper](./TRAIN_BRAINS_NOT_MODELS.md)**
-- **[Locira Technical Paper (`v1.1.1`)](./TECHNICAL_PAPER.md)**
+- **[Locira Technical Paper (`v2.0.0`)](./TECHNICAL_PAPER.md)**
 - **[Back to README](../README.md)**

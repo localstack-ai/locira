@@ -41,9 +41,19 @@ PROVIDER_NAME = "locira"
 RECALL_GLYPH = "\U0001F9E0"
 DEFAULT_BIN = _resolve_default_bin()
 DEFAULT_LOCIRA_HOME = os.environ.get("LOCIRA_HOME") or str(Path.home() / ".locira")
-RECALL_BUDGET_TOKENS = 1400
-MAX_ITEM_CHARS = 600
+RECALL_BUDGET_TOKENS = 3200
+MAX_ITEM_CHARS = 1800
+MAX_PLAYBOOK_CHARS = 2400
 _THREAD_DRAIN_S = 5.0
+_READ_ONLY_INSPECTION_TOOLS = frozenset({
+    "skill_view",
+    "skills_list",
+    "read_file",
+    "search_files",
+    "web_search",
+    "list_files",
+    "grep",
+})
 
 _TRIVIAL_RE = re.compile(
     r"^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|"
@@ -55,7 +65,11 @@ _TRIVIAL_RE = re.compile(
 SYSTEM_PROMPT_BLOCK = """\
 You have Locira cognitive long-term memory active (Dual-Brain: Permanent Brain + active Project Brain, including imported Ferro memories).
 - Recalled Locira context (graduated playbooks, facts, warnings, active pokes, SIM history, and emergent self taste) may be injected before a turn.
-- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, `memory_discovery_verify`, and `memory_self_profile`.
+- Obey every `[Schema Constraints]` and `[Active Cross-Memory Collisions]` warning verbatim when drafting analyses, equations, or comparison tables.
+- Never expose opaque internal Locira IDs (`#1833`, `Playbook #1312`, `Poke #79`, `warning #...`, trust scores, or cycle labels) in user-facing prose—always translate unresolved conflicts into concept names and real literature citations.
+- Never bleed unrelated software/work styling or branding preferences into pure science/domain responses unless explicitly requested.
+- Use `memory_recall` (supports `--as-of` via `as_of`), `memory_remember`, `memory_lesson_add`, `memory_lesson_outcome`, `memory_pokes_list`, `memory_sim_list`, `memory_rsi_status`, `memory_curiosity_seed`, `memory_discovery_verify`, `memory_self_profile`, and Dream Lab tools (`memory_consolidate`, `memory_supersede`, `memory_link`, `memory_propose_patch`).
+- During Dreaming sessions inside the Ephemeral Dream Lab sandbox: run quick Python/SymPy limit or Jacobian sanity checks in `scratch/` before writing `collides_at_limit` or `incompatible_parameterization` edges; resolve duplicate/contradictory taxonomy pairs via `memory_supersede` / `memory_consolidate` or a self-contained `contradicts` edge (zero `#ID`s); test any repo fix inside the sandbox overlay and submit via `memory_propose_patch`.
 - Save non-obvious tool rules, syntax requirements, and recurring errors with `memory_remember` / `memory_lesson_add` as soon as you discover them — do not wait until the end of the session in case a turn or time limit is reached.
 - Lessons only graduate to Permanent Basal Ganglia after repeated verified success across distinct sessions; bad advice quarantines to Amygdala."""
 
@@ -240,9 +254,12 @@ def _format_brief(brief: dict[str, Any]) -> tuple[str, int]:
     for pb in brief.get("playbooks_and_rules") or []:
         count += 1
         title = pb.get("title") or "Playbook"
-        proc = str(pb.get("procedure_text") or "")[:MAX_ITEM_CHARS]
+        proc = str(pb.get("procedure_text") or "")[:MAX_PLAYBOOK_CHARS]
         anti = pb.get("anti_pattern")
+        verify = pb.get("verification_check")
         suffix = f" | Avoid: {anti}" if anti else ""
+        if verify:
+            suffix += f" | Verify: {verify}"
         lines.append(f"- [PLAYBOOK {pb.get('stage', '')}] {title}: {proc}{suffix}")
 
     for w in brief.get("warnings") or []:
@@ -380,17 +397,29 @@ class LociraMemoryProvider:
             return "", 0
         args = ["recall", query, "--budget", str(RECALL_BUDGET_TOKENS)]
         if self._session_id:
-            args.extend(["--session", self._session_id])
+            args.extend(["--session", self._session_id, "--delta"])
         if self._include_private:
             args.append("--include-private")
         try:
-            brief = self._run_cli(args, timeout=3.0)
+            brief = self._run_cli(args, timeout=5.0)
         except Exception as exc:
             logger.debug("locira prefetch failed: %s", exc)
             return "", 0
         if not isinstance(brief, dict):
             return "", 0
-        return _format_brief(brief)
+        text, count = _format_brief(brief)
+        if text:
+            text += (
+                "\n<locira_output_rules>\n"
+                "1. NEVER expose internal memory IDs (e.g. Playbook #..., Poke #..., lesson #..., warning #...), "
+                "internal trust scores, or trainer cycle tags in user-facing responses. Translate recalled knowledge into "
+                "self-contained prose backed by real primary literature citations (authors, year, arXiv/DOI).\n"
+                "2. DOMAIN NAMESPACE ISOLATION: Never bleed unrelated software/project branding or deliverable styling "
+                "preferences (such as CavityX PDF/color themes) into pure scientific, mathematical, or unrelated domain "
+                "answers unless the user explicitly asks about that project or requests a styled PDF/HTML export.\n"
+                "</locira_output_rules>"
+            )
+        return text, count
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         sid = session_id or self._session_id
@@ -460,6 +489,10 @@ class LociraMemoryProvider:
         ):
             return
         sid = session_id or self._session_id or "hermes"
+        asst_text = str(assistant_content or "").strip()
+        turn_body = f"User: {text[:1200]}"
+        if asst_text:
+            turn_body += f"\n\nAssistant: {asst_text[:1800]}"
         title = f"Turn {sid[:24]}: {text[:48]}"
 
         def job() -> None:
@@ -472,7 +505,7 @@ class LociraMemoryProvider:
                         "--title",
                         title,
                         "--content",
-                        text[:1800],
+                        turn_body[:3000],
                     ],
                     timeout=5.0,
                 )
@@ -484,11 +517,73 @@ class LociraMemoryProvider:
     def get_tool_schemas(self) -> list[dict[str, Any]]:
         schemas = [
             {
+                "name": "memory_consolidate",
+                "description": "Consolidate 2-10 unpinned memories into one canonical memory (protected items are staged as proposals).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_ids": {"type": "array", "items": {"type": "integer"}},
+                        "title": {"type": "string"},
+                        "content": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "topic": {"type": "string"},
+                        "model_schema": {"type": "object"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["source_ids", "title", "content", "kind", "topic", "reason"],
+                },
+            },
+            {
+                "name": "memory_supersede",
+                "description": "Bi-temporally supersede an outdated memory (protected items/playbooks are staged as proposals).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "old_id": {"type": "integer"},
+                        "title": {"type": "string"},
+                        "content": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "model_schema": {"type": "object"},
+                        "reason": {"type": "string"},
+                        "is_contradiction": {"type": "boolean"},
+                    },
+                    "required": ["old_id", "title", "content", "reason"],
+                },
+            },
+            {
+                "name": "memory_link",
+                "description": "Create or update a typed collision or associative edge between two memories in the same store.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "src_id": {"type": "integer"},
+                        "dst_id": {"type": "integer"},
+                        "rel": {"type": "string"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["src_id", "dst_id", "rel", "reason"],
+                },
+            },
+            {
+                "name": "memory_propose_patch",
+                "description": "Submit a pre-tested sandbox repo patch as a human-reviewable Dream proposal.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project": {"type": "string"},
+                        "title": {"type": "string"},
+                        "rationale": {"type": "string"},
+                        "test_cmd": {"type": "string"},
+                    },
+                    "required": ["project", "title", "rationale", "test_cmd"],
+                },
+            },
+            {
                 "name": "memory_recall",
                 "description": "Recall memories, graduated playbooks, warnings, pokes, and SIM context from Locira.",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "query": {"type": "string", "description": "Search query or task description."},
                         "depth": {"type": "string", "enum": ["fast", "deep"]},
@@ -503,12 +598,14 @@ class LociraMemoryProvider:
                 "description": "Store a typed decision, fact, preference, rule, comet deadline, or warning in Locira.",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "title": {"type": "string"},
                         "content": {"type": "string"},
                         "kind": {"type": "string", "enum": ["fact", "episode", "decision", "preference", "rule", "comet", "warning", "project_ref"]},
                         "permanent": {"type": "boolean"},
+                        "topic": {"type": "string"},
+                        "origin": {"type": "string"},
                     },
                     "required": ["title", "content"],
                 },
@@ -518,7 +615,7 @@ class LociraMemoryProvider:
                 "description": "Record a new procedural lesson into Locira Mastery Gate (starts candidate 1/3).",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "title": {"type": "string"},
                         "trigger_pattern": {"type": "string"},
@@ -531,16 +628,18 @@ class LociraMemoryProvider:
             },
             {
                 "name": "memory_lesson_outcome",
-                "description": "Report success or failure for a Locira lesson id to advance Mastery Gate or quarantine.",
+                "description": "Report success, partial (near-miss), or failure for a Locira lesson id to advance Mastery Gate or quarantine.",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "item_id": {"type": "integer"},
+                        "outcome": {"type": "string", "enum": ["success", "partial", "failure"]},
                         "success": {"type": "boolean"},
                         "note": {"type": "string"},
+                        "verify_output": {"type": "string"},
                     },
-                    "required": ["item_id", "success"],
+                    "required": ["item_id"],
                 },
             },
             {
@@ -583,7 +682,7 @@ class LociraMemoryProvider:
                 "description": "Queue a question or topic for Locira's proactive curiosity research loop.",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "question": {"type": "string"},
                         "topic_path": {"type": "string"},
@@ -596,7 +695,7 @@ class LociraMemoryProvider:
                 "description": "Record empirical verification or refutation for an existing Locira discovery.",
                 "parameters": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "properties": {
                         "item_id": {"type": "integer"},
                         "outcome": {"type": "string", "enum": ["verified", "debunked"]},
@@ -626,12 +725,14 @@ class LociraMemoryProvider:
             return json.dumps({"ok": False, "error": "Locira memory is in read-only mode"})
         try:
             if name == "memory_recall":
-                cmd = ["recall", str(args.get("query", "")), "--budget", str(int(args.get("token_budget") or 1500))]
+                cmd = ["recall", str(args.get("query", ""))]
+                if args.get("token_budget"):
+                    cmd.extend(["--budget", str(int(args["token_budget"]))])
                 if args.get("depth") == "deep":
                     cmd.extend(["--depth", "deep"])
                 if args.get("as_of"):
                     cmd.extend(["--as-of", str(args["as_of"])])
-                res = self._run_cli(cmd, timeout=5.0)
+                res = self._run_cli(cmd, timeout=8.0)
                 return json.dumps(res or {"error": "recall returned empty"}, ensure_ascii=False)
 
             if name == "memory_remember":
@@ -646,6 +747,16 @@ class LociraMemoryProvider:
                 ]
                 if args.get("permanent"):
                     cmd.append("--permanent")
+                if args.get("topic"):
+                    cmd.extend(["--topic", str(args["topic"])])
+                if args.get("origin"):
+                    cmd.extend(["--origin", str(args["origin"])])
+                meta = {}
+                for mk in ("sources", "novelty_score", "relevance_score"):
+                    if mk in args and args[mk] is not None:
+                        meta[mk] = args[mk]
+                if meta:
+                    cmd.extend(["--metadata-json", json.dumps(meta)])
                 res = self._run_cli(cmd, timeout=5.0)
                 if res is not None:
                     self._wrote_memory_this_session = True
@@ -674,7 +785,13 @@ class LociraMemoryProvider:
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
             if name == "memory_lesson_outcome":
-                flag = "--success" if args.get("success") else "--failure"
+                outcome_val = str(args.get("outcome") or "").strip().lower()
+                if outcome_val == "partial":
+                    flag = "--partial"
+                elif outcome_val == "failure" or (not outcome_val and args.get("success") is False):
+                    flag = "--failure"
+                else:
+                    flag = "--success"
                 cmd = [
                     "lesson",
                     "outcome",
@@ -685,6 +802,8 @@ class LociraMemoryProvider:
                 ]
                 if args.get("note"):
                     cmd.extend(["--note", str(args["note"])])
+                if args.get("verify_output"):
+                    cmd.extend(["--verify-output", str(args["verify_output"])])
                 res = self._run_cli(cmd, timeout=5.0)
                 return json.dumps(res or {"ok": False}, ensure_ascii=False)
 
@@ -810,6 +929,51 @@ class LociraMemoryProvider:
                     return ln[:72]
         return "active session"
 
+    @staticmethod
+    def _extract_tool_error_lines(
+        raw_text: str,
+        tname: str,
+        ansi_re: re.Pattern[str],
+        err_re: re.Pattern[str],
+        noise_re: re.Pattern[str],
+    ) -> list[str]:
+        cleaned = ansi_re.sub("", raw_text or "").strip()
+        if not cleaned:
+            return []
+        if cleaned.startswith("{"):
+            try:
+                obj = json.loads(cleaned)
+            except Exception:
+                obj = None
+            if isinstance(obj, dict):
+                err_field = obj.get("error") or obj.get("backend_error")
+                if obj.get("success") is True and not err_field:
+                    return []
+                if obj.get("exit_code") == 0 and not err_field:
+                    return []
+                collected: list[str] = []
+                if isinstance(err_field, str) and err_field.strip():
+                    for raw_ln in err_field.splitlines():
+                        ln = re.sub(r"\s+", " ", raw_ln).strip()
+                        if len(ln) >= 8 and not noise_re.search(ln):
+                            collected.append(ln[:200])
+                exit_code = obj.get("exit_code")
+                if isinstance(exit_code, int) and exit_code != 0:
+                    out_txt = str(obj.get("output") or "")
+                    for raw_ln in out_txt.splitlines():
+                        ln = re.sub(r"\s+", " ", raw_ln).strip()
+                        if len(ln) >= 8 and not noise_re.search(ln) and err_re.search(ln):
+                            collected.append(ln[:200])
+                return collected
+        if tname in _READ_ONLY_INSPECTION_TOOLS:
+            return []
+        collected = []
+        for raw_ln in cleaned.splitlines():
+            ln = re.sub(r"\s+", " ", raw_ln).strip()
+            if len(ln) >= 8 and not noise_re.search(ln) and err_re.search(ln):
+                collected.append(ln[:200])
+        return collected
+
     def _distill_session_messages(self, messages: list[dict[str, Any]], *, trigger: str) -> None:
         if self._closed or self._read_only or self._agent_context != "primary" or not messages:
             return
@@ -851,14 +1015,9 @@ class LociraMemoryProvider:
         seen_norm: set[str] = set()
         total_err_chars = 0
         for m in tool_msgs:
-            raw = ansi_re.sub("", self._msg_text(m.get("content")))
-            for raw_ln in raw.splitlines():
-                ln = re.sub(r"\s+", " ", raw_ln).strip()
-                if len(ln) < 8 or noise_re.search(ln):
-                    continue
-                if not err_re.search(ln):
-                    continue
-                snip = ln[:200]
+            tname = str(m.get("name") or "").lower()
+            raw = self._msg_text(m.get("content"))
+            for snip in self._extract_tool_error_lines(raw, tname, ansi_re, err_re, noise_re):
                 norm = snip.lower()
                 if norm in seen_norm:
                     continue
@@ -867,6 +1026,8 @@ class LociraMemoryProvider:
                     break
                 err_lines.append(snip)
                 total_err_chars += len(snip)
+            if total_err_chars >= 1000 or len(err_lines) >= 8:
+                break
 
         takeaway = ""
         for m in reversed(messages):
@@ -882,7 +1043,6 @@ class LociraMemoryProvider:
         limit_hit = (
             last_role == "tool"
             or (last_role == "assistant" and bool(limit_re.search(takeaway)))
-            or (tool_count >= 12 and not self._wrote_memory_this_session)
         )
 
         digest_src = subject + "\n" + "\n".join(err_lines) + "\n" + takeaway[:160]

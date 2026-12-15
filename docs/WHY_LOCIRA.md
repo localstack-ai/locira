@@ -12,7 +12,7 @@ Locira was engineered specifically to solve these failure modes with a **single 
 
 ## Side-by-Side Architecture Comparison
 
-| Capability | Static `CLAUDE.md` | Naive / Stuffed Vector RAG | Mem0 / Zep / Letta-Style | **Locira v4.0** |
+| Capability | Static `CLAUDE.md` | Naive / Stuffed Vector RAG | Mem0 / Zep / Letta-Style | **Locira (`v2.0.0`)** |
 | :--- | :---: | :---: | :---: | :--- |
 | **Runtime & Recall Latency** | Free (static file) | 20–250 ms (+ embedder) | 150–1,500+ ms (cloud/LLM calls) | **`1.42–2.01 ms` p50 / `1.81–3.03 ms` p95** at 2,000 items on host CPU |
 | **Zero-Cloud / Offline Privacy** | Local markdown | Often requires embed API | Often cloud/LLM API dependent | **100% local Rust + SQLite (`FTS5` + `int8`/1-bit vectors + ONNX)** |
@@ -23,7 +23,8 @@ Locira was engineered specifically to solve these failure modes with a **single 
 | **Project Isolation vs. Transfer** | Single folder | Global leak risk or zero sharing | User/agent namespace | **Permanent Brain (`~/.locira/permanent/`) + Per-Project (`<proj>/.locira/`)** |
 | **Multi-Turn Token Efficiency** | Re-sent every turn | Re-sent every turn (`top-k`) | Re-sent or compressed | **Session `--delta` cuts 10-turn prompt tokens by `-75.2%` to `-76.5%`** |
 | **Git Provenance & Portability** | Yes (`git` only) | DB opaque binary | DB/API service | **Git-synced `memories.jsonl`, `locira diff/blame/pr-summary`, `.ctxpack`** |
-| **Observability & Agent Surface** | Text editor | None | Web dashboard | **3D WebGL2/WebXR Brain UI, 16-tool MCP, Hermes plugin, 10-agent setup GUI** |
+| **Bi-Temporal Tidying & Dream Lab** | Manual edits only | Append-only duplication | Unbounded graph mutability | **OS-isolated `DreamSandbox`, `dream_proposals` guardrails, atomic `rollback` & revolving collision audit** |
+| **Observability & Agent Surface** | Text editor | None | Web dashboard | **Apple/DJI 3D WebGL2/WebXR Brain (`Simple | Advanced`, 5s synapse bolts), MCP, Hermes & Pi plugins, 11-agent GUI** |
 
 ---
 
@@ -111,6 +112,10 @@ To enable Neural ONNX CPU locally:
 ```bash
 locira models pull --role text_embed && locira models pull --role reranker
 ```
+
+### 6. Ephemeral Dream Lab, Revolving Collision Audit & Standalone Domain Training
+- **Stochastic Calculus A/B Study (`stochastic-calculus-ito-stratonovich`, `60` Cycles):** Trained completely from scratch via Locira's Brain Trainer + automatic sleep-time collision auditing (`755` active items / `664` exported in `.ctxpack`, `174` graduated playbooks, `52` dream runs, `1,886` active collision edges, `660` items with `model_schema`). Across a 10-question scored A/B test on `Qwen4-35B-A3B-Unbound`, plugging in the trained brain boosted accuracy from **`68.3%` baseline to `78.3%` (`+10.0 pp`)**.
+- **Safety & Auditability:** `DreamSandbox` (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) isolates code/test checks away from live repositories and `.locira/` files; Rust guardrails stage protected/graduated items in `dream_proposals`; and `LeadResearcher` co-packs `[Schema Constraints]` + `[Active Cross-Memory Collisions]` directly into L2 recall briefs without leaking `#ID`s.
 
 ---
 

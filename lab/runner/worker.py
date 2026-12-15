@@ -485,7 +485,7 @@ def collect_locira_telemetry() -> dict[str, Any]:
     lessons_raw = run_locira(["lesson", "list"], use_project=True)
     pokes_all = run_locira(["poke", "list", "--status", "all"], use_project=True)
 
-    stage_counts = {"candidate": 0, "probationary": 0, "graduated": 0, "quarantined": 0}
+    stage_counts = {"candidate": 0, "probationary": 0, "graduated": 0, "demoted": 0, "quarantined": 0}
     if isinstance(lessons_raw, list):
         for entry in lessons_raw:
             if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[1], dict):

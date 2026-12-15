@@ -21,8 +21,26 @@ jobs:
           node-version: "22"
       - name: Run workspace unit & integration tests
         run: cargo test --workspace
-      - name: Check Python scripts & Hermes plugin syntax
-        run: python3 -m py_compile scripts/*.py plugins/hermes/locira/__init__.py benchmarks/proactive_curiosity_benchmark.py benchmarks/unattended_poke_e2e.py benchmarks/hard_benchmark.py benchmarks/run_benchmarks.py benchmarks/hermes_live_poke_e2e.py benchmarks/warm_onnx_bench.py
+      - name: Check Python scripts, Trainer, Arena Lab & Hermes plugin syntax
+        run: |
+          python3 - <<'PY'
+          import pathlib, py_compile, sys
+          roots = ['scripts', 'plugins/hermes/locira', 'trainer', 'lab', 'benchmarks', 'tests']
+          failed = []
+          for r in roots:
+              p = pathlib.Path(r)
+              if not p.exists():
+                  continue
+              for f in sorted(p.rglob('*.py')):
+                  if any(part in ('runs', 'brains', '__pycache__') for part in f.parts):
+                      continue
+                  try:
+                      py_compile.compile(str(f), doraise=True)
+                  except Exception as exc:
+                      failed.append(f'{f}: {exc}')
+          if failed:
+              sys.exit('\n'.join(failed))
+          PY
       - name: Check 3D Brain UI JS syntax
         run: for f in crates/locira-server/ui/js/*.js; do node --check "$f"; done
       - name: Build release binary

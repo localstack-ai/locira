@@ -9,7 +9,10 @@ use std::time::Duration;
 
 fn birthday_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)\b(birthday|b-?day|turns?\s+\d+)\b").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:birthday|b-?day|turns?\s+\d{1,3}\s+(?:years?\s+old|today|tomorrow|on\b))\b")
+            .unwrap()
+    })
 }
 
 fn reminder_re() -> &'static Regex {
@@ -149,7 +152,10 @@ pub fn parse_due_date(text: &str, now_ts: i64) -> Option<i64> {
     for (name, target_idx) in weekdays {
         if regex_word_match(&low, name) {
             let cur_idx = today.weekday().num_days_from_monday() as i64;
-            let delta = (target_idx - cur_idx).rem_euclid(7);
+            let mut delta = (target_idx - cur_idx).rem_euclid(7);
+            if delta == 0 && low.contains("next ") {
+                delta = 7;
+            }
             let d = today + ChronoDuration::days(delta);
             let naive_dt = d.and_hms_opt(18, 0, 0)?;
             return Local
@@ -234,6 +240,80 @@ pub fn score_curiosity_gap(
         + 0.20 * recency.clamp(0.0, 1.0)
         + seed_bonus;
     raw.min(score_cap.clamp(0.05, 1.0)).clamp(0.0, 1.0)
+}
+
+/// Smoothly down-weights curiosity candidates whose local semantic neighborhood
+/// (`semantic_neighbors` with high cosine similarity) or topic cluster (`topic_share`)
+/// is already saturated, nudging exploration toward under-covered regions.
+pub fn curiosity_diversity_multiplier(semantic_neighbors: usize, topic_share: f64) -> f64 {
+    let sem_decay = 1.0 / (1.0 + 0.35 * (semantic_neighbors as f64));
+    let excess_share = (topic_share.clamp(0.0, 1.0) - 0.15).max(0.0);
+    let topic_decay = 1.0 / (1.0 + 2.5 * excess_share);
+    (sem_decay * topic_decay).clamp(0.20, 1.0)
+}
+
+pub fn score_curiosity_gap_diverse(
+    salience: f64,
+    edge_count: usize,
+    recency: f64,
+    is_seed: bool,
+    score_cap: f64,
+    semantic_neighbors: usize,
+    topic_share: f64,
+) -> f64 {
+    let base = score_curiosity_gap(salience, edge_count, recency, is_seed, score_cap);
+    (base * curiosity_diversity_multiplier(semantic_neighbors, topic_share))
+        .clamp(0.0, score_cap.clamp(0.05, 1.0))
+}
+
+/// Compute normalized Shannon entropy `[0.0..=1.0]`, max topic share, and
+/// dominant topic path across non-empty topic buckets.
+pub fn compute_topic_coverage_metrics(
+    topic_counts: &[(String, usize)],
+) -> (f64, f64, Option<String>) {
+    let non_zero: Vec<(&str, usize)> = topic_counts
+        .iter()
+        .filter(|(_, c)| *c > 0)
+        .map(|(t, c)| (t.as_str(), *c))
+        .collect();
+    let total: usize = non_zero.iter().map(|(_, c)| *c).sum();
+    if total == 0 {
+        return (1.0, 0.0, None);
+    }
+
+    let mut top_topic: Option<&str> = None;
+    let mut max_count: usize = 0;
+    for &(topic, count) in &non_zero {
+        let replace = match top_topic {
+            None => true,
+            Some(prev) => count > max_count || (count == max_count && topic < prev),
+        };
+        if replace {
+            top_topic = Some(topic);
+            max_count = count;
+        }
+    }
+
+    let max_share = (max_count as f64) / (total as f64);
+    let normalized_entropy = if non_zero.len() <= 1 {
+        0.0
+    } else {
+        let total_f = total as f64;
+        let h: f64 = non_zero
+            .iter()
+            .map(|(_, c)| {
+                let p = (*c as f64) / total_f;
+                -p * p.ln()
+            })
+            .sum();
+        (h / (non_zero.len() as f64).ln()).clamp(0.0, 1.0)
+    };
+
+    (
+        normalized_entropy,
+        max_share,
+        top_topic.map(str::to_string),
+    )
 }
 
 pub fn score_discovery(novelty: f64, relevance: f64, cross_topic_bridge: bool) -> f64 {
@@ -1759,5 +1839,49 @@ mod tests {
         let (_, args_dedup) =
             build_executor_command_with_title(&cfg, "hello", None, None).expect("command");
         assert_eq!(args_dedup.iter().filter(|a| *a == "--yolo").count(), 1);
+    }
+
+    #[test]
+    fn curiosity_diversity_and_topic_coverage_metrics() {
+        assert!((curiosity_diversity_multiplier(0, 0.0) - 1.0).abs() < 1e-9);
+        assert!((curiosity_diversity_multiplier(0, 0.15) - 1.0).abs() < 1e-9);
+        let saturated = curiosity_diversity_multiplier(8, 0.50);
+        assert!(saturated < 0.30 && saturated >= 0.20, "got {saturated}");
+
+        let sparse_score = score_curiosity_gap_diverse(0.8, 0, 0.9, false, 0.62, 0, 0.10);
+        let dense_score = score_curiosity_gap_diverse(0.8, 0, 0.9, false, 0.62, 5, 0.45);
+        assert!(sparse_score > dense_score);
+        assert!(sparse_score <= 0.62);
+
+        let (e_empty, s_empty, top_empty) = compute_topic_coverage_metrics(&[]);
+        assert!((e_empty - 1.0).abs() < 1e-9);
+        assert!((s_empty - 0.0).abs() < 1e-9);
+        assert!(top_empty.is_none());
+
+        let (e_single, s_single, top_single) =
+            compute_topic_coverage_metrics(&[("only".into(), 12)]);
+        assert!((e_single - 0.0).abs() < 1e-9);
+        assert!((s_single - 1.0).abs() < 1e-9);
+        assert_eq!(top_single.as_deref(), Some("only"));
+
+        let (e_bal, s_bal, top_bal) = compute_topic_coverage_metrics(&[
+            ("a".into(), 10),
+            ("b".into(), 10),
+            ("c".into(), 10),
+            ("d".into(), 10),
+        ]);
+        assert!((e_bal - 1.0).abs() < 1e-6);
+        assert!((s_bal - 0.25).abs() < 1e-9);
+        assert_eq!(top_bal.as_deref(), Some("a"));
+
+        let (e_skew, s_skew, top_skew) = compute_topic_coverage_metrics(&[
+            ("maillard".into(), 42),
+            ("safety".into(), 6),
+            ("knife".into(), 6),
+            ("emulsion".into(), 6),
+        ]);
+        assert!(e_skew < 0.70, "expected low entropy, got {e_skew}");
+        assert!((s_skew - 0.70).abs() < 1e-9);
+        assert_eq!(top_skew.as_deref(), Some("maillard"));
     }
 }

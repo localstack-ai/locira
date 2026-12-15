@@ -350,7 +350,7 @@ def ensure_locira_ui_running() -> dict[str, Any]:
         try:
             pid = int(pid_file.read_text(encoding="utf-8").strip())
             os.kill(pid, 0)
-            with urllib.request.urlopen("http://127.0.0.1:8777/v1/doctor", timeout=2) as r:
+            with urllib.request.urlopen("http://127.0.0.1:8777/v1/viewer/stats", timeout=2) as r:
                 if r.status == 200:
                     return {"running": True, "pid": pid, "already_running": True}
         except Exception:

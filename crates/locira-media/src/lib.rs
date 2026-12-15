@@ -4,7 +4,7 @@ use image::imageops::FilterType;
 use image::GenericImageView;
 use locira_core::scrubber::scrub_secrets;
 use locira_core::traits::InferenceProvider;
-use locira_core::types::{ItemKind, Modality, Origin, RememberRequest, Sensitivity, StoreTarget};
+use locira_core::types::{EdgeRel, ItemKind, Modality, Origin, RememberRequest, Sensitivity, StoreTarget};
 use locira_store_sqlite::DualBrainStore;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -301,6 +301,8 @@ pub async fn ingest_file(
                 None,
                 None,
             );
+        } else if first_id > 0 {
+            let _ = store.link_items(target, item_id, first_id, EdgeRel::PartOf, 1.0, "media_ingest");
         }
         let _ = StoreTarget::Project;
     }

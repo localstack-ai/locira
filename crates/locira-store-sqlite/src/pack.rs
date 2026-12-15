@@ -9,6 +9,18 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::Path;
 
+const MAX_CTXPACK_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+
+fn decode_gzip_bounded(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut dec = GzDecoder::new(bytes).take(MAX_CTXPACK_UNCOMPRESSED_BYTES + 1);
+    let mut buf = Vec::new();
+    dec.read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_CTXPACK_UNCOMPRESSED_BYTES {
+        anyhow::bail!("ctxpack exceeds 128 MiB uncompressed limit");
+    }
+    Ok(buf)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CtxPackManifest {
     pub format_version: u32,
@@ -21,6 +33,10 @@ pub struct CtxPackManifest {
     pub version: String,
     #[serde(default)]
     pub domain: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub min_trust: Option<f64>,
     #[serde(default)]
@@ -83,6 +99,72 @@ pub fn export_ctxpack_with_meta(
     domain: Option<&str>,
     tested_models: Vec<String>,
 ) -> Result<PackExportResult> {
+    export_ctxpack_full(
+        store,
+        out_path,
+        topic_filter,
+        graduated_only,
+        pack_id,
+        domain,
+        None,
+        Vec::new(),
+        tested_models,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_ctxpack_full(
+    store: &DualBrainStore,
+    out_path: &Path,
+    topic_filter: Option<&str>,
+    graduated_only: bool,
+    pack_id: Option<&str>,
+    domain: Option<&str>,
+    summary: Option<&str>,
+    tags: Vec<String>,
+    tested_models: Vec<String>,
+) -> Result<PackExportResult> {
+    let fallback_id = out_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("locira-pack");
+    let eff_pack_id = pack_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_id);
+
+    let (bytes, mut res) = export_ctxpack_bytes(
+        store,
+        topic_filter,
+        graduated_only,
+        Some(eff_pack_id),
+        domain,
+        summary,
+        tags,
+        tested_models,
+    )?;
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(out_path, &bytes)?;
+    res.path = out_path.display().to_string();
+    Ok(res)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_ctxpack_bytes(
+    store: &DualBrainStore,
+    topic_filter: Option<&str>,
+    graduated_only: bool,
+    pack_id: Option<&str>,
+    domain: Option<&str>,
+    summary: Option<&str>,
+    tags: Vec<String>,
+    tested_models: Vec<String>,
+) -> Result<(Vec<u8>, PackExportResult)> {
     let items_jsonl = store.export_items_jsonl(topic_filter, graduated_only)?;
     let count = items_jsonl.lines().filter(|l| !l.trim().is_empty()).count();
     let mut hasher = Sha256::new();
@@ -92,13 +174,17 @@ pub fn export_ctxpack_with_meta(
     let resolved_pack_id = pack_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            out_path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("locira-pack")
-                .to_string()
-        });
+        .unwrap_or_else(|| "locira-pack".to_string());
+
+    let clean_summary = summary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let clean_tags: Vec<String> = tags
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
 
     let bundle = CtxPackBundle {
         manifest: CtxPackManifest {
@@ -109,6 +195,8 @@ pub fn export_ctxpack_with_meta(
             pack_id: resolved_pack_id.clone(),
             version: "1.0.0".into(),
             domain: domain.map(|s| s.to_string()),
+            summary: clean_summary,
+            tags: clean_tags,
             min_trust: Some(0.75),
             tested_models,
             graduated_only,
@@ -117,32 +205,30 @@ pub fn export_ctxpack_with_meta(
     };
 
     let raw_json = serde_json::to_vec(&bundle)?;
-    if let Some(parent) = out_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let f = std::fs::File::create(out_path)?;
-    let mut enc = GzEncoder::new(f, Compression::default());
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
     enc.write_all(&raw_json)?;
-    enc.finish()?;
+    let gz_bytes = enc.finish()?;
 
-    let file_bytes = std::fs::read(out_path)?;
     let mut fhash = Sha256::new();
-    fhash.update(&file_bytes);
+    fhash.update(&gz_bytes);
     let file_sha = hex::encode(fhash.finalize());
 
-    Ok(PackExportResult {
-        path: out_path.display().to_string(),
+    let res = PackExportResult {
+        path: String::new(),
         item_count: count,
         sha256: file_sha,
         pack_id: resolved_pack_id,
-    })
+    };
+    Ok((gz_bytes, res))
 }
 
 pub fn inspect_ctxpack(in_path: &Path) -> Result<CtxPackInspectResult> {
-    let f = std::fs::File::open(in_path)?;
-    let mut dec = GzDecoder::new(f);
-    let mut buf = Vec::new();
-    dec.read_to_end(&mut buf)?;
+    let bytes = std::fs::read(in_path)?;
+    inspect_ctxpack_bytes(&bytes)
+}
+
+pub fn inspect_ctxpack_bytes(bytes: &[u8]) -> Result<CtxPackInspectResult> {
+    let buf = decode_gzip_bounded(bytes)?;
     let bundle: CtxPackBundle = serde_json::from_slice(&buf)?;
 
     let mut hasher = Sha256::new();
@@ -180,10 +266,17 @@ pub fn import_ctxpack_with_trust(
     in_path: &Path,
     trust_pack: bool,
 ) -> Result<PackImportResult> {
-    let f = std::fs::File::open(in_path)?;
-    let mut dec = GzDecoder::new(f);
-    let mut buf = Vec::new();
-    dec.read_to_end(&mut buf)?;
+    let bytes = std::fs::read(in_path)?;
+    let (res, _) = import_ctxpack_bytes_with_trust(store, &bytes, trust_pack)?;
+    Ok(res)
+}
+
+pub fn import_ctxpack_bytes_with_trust(
+    store: &DualBrainStore,
+    bytes: &[u8],
+    trust_pack: bool,
+) -> Result<(PackImportResult, CtxPackManifest)> {
+    let buf = decode_gzip_bounded(bytes)?;
     let bundle: CtxPackBundle = serde_json::from_slice(&buf)?;
 
     let mut hasher = Sha256::new();
@@ -193,5 +286,6 @@ pub fn import_ctxpack_with_trust(
         anyhow::bail!("ctxpack checksum mismatch");
     }
 
-    store.import_items_jsonl_with_trust(&bundle.items_jsonl, trust_pack)
+    let res = store.import_items_jsonl_with_trust(&bundle.items_jsonl, trust_pack)?;
+    Ok((res, bundle.manifest))
 }

@@ -4,6 +4,17 @@
   var FG = (window.FG = window.FG || {});
   var $ = function (id) { return document.getElementById(id); };
 
+  var idleResetTimer = null;
+  function scheduleIdleStatusReset(ms) {
+    if (idleResetTimer) clearTimeout(idleResetTimer);
+    idleResetTimer = setTimeout(function () {
+      idleResetTimer = null;
+      if (state.retrace && state.retrace.isPlaying && state.retrace.isPlaying()) return;
+      setFiringStatus("Brain Idle", "idle");
+      if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
+    }, ms || 5000);
+  }
+
   function setFiringStatus(text, tone) {
     var msg = text != null ? String(text) : "Brain Idle";
     if ($("firingStatus")) $("firingStatus").textContent = msg;
@@ -26,6 +37,35 @@
   }
 
   var SETTINGS_KEY = "locira-brain-settings";
+  var TRAINER_FORM_KEY = "locira-trainer-form-v4";
+  var RESEARCH_PROFILE_PRESETS = {
+    exact: { temperature: "0.15", topP: "0.85", topK: "20", sleepTemperature: "0.10", curiosityDepth: "practical" },
+    balanced: { temperature: "0.35", topP: "0.90", topK: "40", sleepTemperature: "0.15", curiosityDepth: "practical" },
+    creative: { temperature: "0.70", topP: "0.95", topK: "60", sleepTemperature: "0.25", curiosityDepth: "deep" },
+    frontier: { temperature: "0.90", topP: "0.95", topK: "80", sleepTemperature: "0.35", curiosityDepth: "unlimited" },
+  };
+  var QUESTION_STOPWORDS = {
+    what: 1, why: 1, how: 1, when: 1, where: 1, who: 1, which: 1, does: 1, do: 1, did: 1,
+    is: 1, are: 1, was: 1, were: 1, be: 1, been: 1, being: 1, can: 1, could: 1, should: 1,
+    would: 1, will: 1, may: 1, might: 1, the: 1, a: 1, an: 1, of: 1, in: 1, on: 1, at: 1,
+    to: 1, for: 1, from: 1, by: 1, with: 1, about: 1, into: 1, through: 1, over: 1,
+    between: 1, and: 1, or: 1, but: 1, if: 1, as: 1, that: 1, this: 1, these: 1, those: 1,
+    it: 1, its: 1, we: 1, our: 1, us: 1, you: 1, your: 1, they: 1, their: 1, work: 1,
+    works: 1, really: 1, actually: 1,
+  };
+  function slugifyQuestionJs(q) {
+    var raw = String(q || "").trim().toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (!raw.length) return "";
+    var meaningful = raw.filter(function (t) { return t.length >= 2 && !QUESTION_STOPWORDS[t]; });
+    var chosen = (meaningful.length ? meaningful : raw).slice(0, 5);
+    var out = "";
+    for (var i = 0; i < chosen.length; i++) {
+      var cand = out ? (out + "-" + chosen[i]) : chosen[i];
+      if (cand.length <= 36) out = cand; else break;
+    }
+    if (!out) out = chosen[0].slice(0, 36);
+    return out.replace(/^[-_]+|[-_]+$/g, "");
+  }
   var SLEEP_PRESETS = {
     switchgear: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
     openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen4", models: ["qwen4", "qwen2.5:7b", "llama3.2:3b"] },
@@ -45,6 +85,31 @@
     expandedPokeLogs: {},
     pokeLogTimer: null,
     sleepLogTimer: null,
+    trainerLogTimer: null,
+    trainerModels: [],
+    trainerForm: Object.assign({
+      topic: "food",
+      customTopic: "",
+      question: "",
+      model: "Qwen4-35B-A3B-Unbound",
+      endpoint: "http://127.0.0.1:8000/v1",
+      reasoning: "max",
+      researchProfile: "auto",
+      curiosityDepth: "auto",
+      temperature: "",
+      topP: "",
+      topK: "",
+      sleepTemperature: "",
+      studyMinutes: 10,
+      maxTurns: 40,
+      cooldownSecs: 15,
+      maxCycles: 0,
+      schedule: "",
+      plugMode: "sub-brain",
+      autoPlug: false,
+    }, (function () {
+      try { return JSON.parse(localStorage.getItem(TRAINER_FORM_KEY) || "{}"); } catch (_) { return {}; }
+    })()),
     logModalTimer: null,
     logModalOpts: null,
     logModalFontSize: 13,
@@ -125,11 +190,6 @@
   function renderPopup(node) {
     var pop = $("memPopup");
     if (!node || !node.item) { pop.classList.add("hidden"); return; }
-    if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
-    if ($("opsDrawer")) {
-      if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
-      $("opsDrawer").classList.add("hidden");
-    }
     var it = node.item;
     var secret = it.sensitivity === "secret";
     var regInfo = (FG.REGIONS && FG.REGIONS[it.brain_region]) || { label: it.brain_region };
@@ -169,6 +229,91 @@
         " · Convergence Bonus: +" + Number(bd.convergence || 0).toFixed(2) +
         " · Final Score: " + Number(bd.final_score || 0).toFixed(3) + "</div>";
       bdBox.appendChild(line);
+    }
+
+    var schemaBox = $("popSchemaSection");
+    if (schemaBox) {
+      schemaBox.innerHTML = "";
+      schemaBox.classList.add("hidden");
+      var ms = it.model_schema;
+      if (!secret && ms && typeof ms === "object") {
+        var sFields = [
+          ["Citation", ms.primary_citation],
+          ["Taxonomy", ms.taxonomy_class],
+          ["Parameterization", ms.parameterization],
+          ["Covariance", ms.dimensionality_caveat],
+          ["Attribution", ms.attribution_scope],
+          ["Limits", Array.isArray(ms.limiting_cases) && ms.limiting_cases.length ? ms.limiting_cases.join("; ") : null],
+        ].filter(function (f) { return f[1]; });
+        if (sFields.length) {
+          schemaBox.classList.remove("hidden");
+          var sDet = document.createElement("details");
+          sDet.open = true;
+          var sSum = document.createElement("summary");
+          sSum.className = "pop-extra-label";
+          sSum.style.cursor = "pointer";
+          sSum.textContent = "Model Schema";
+          sDet.appendChild(sSum);
+          sFields.forEach(function (f) {
+            var r = document.createElement("div");
+            r.className = "pop-extra-val";
+            r.style.marginTop = "4px";
+            r.innerHTML = "<b>" + f[0] + ":</b> " + String(f[1]).replace(/</g, "&lt;");
+            sDet.appendChild(r);
+          });
+          schemaBox.appendChild(sDet);
+        }
+      }
+    }
+
+    var colBox = $("popCollisionsSection");
+    if (colBox) {
+      colBox.innerHTML = "";
+      colBox.classList.add("hidden");
+      var cols = (!secret && state.brain && state.brain.getCollisionEdgesForNode)
+        ? state.brain.getCollisionEdgesForNode(it.id)
+        : [];
+      if (cols.length) {
+        colBox.classList.remove("hidden");
+        var cDet = document.createElement("details");
+        cDet.open = true;
+        var cSum = document.createElement("summary");
+        cSum.className = "pop-extra-label";
+        cSum.style.cursor = "pointer";
+        cSum.textContent = "Cross-Memory Collisions (" + cols.length + ")";
+        cDet.appendChild(cSum);
+        cols.forEach(function (c) {
+          var itemDiv = document.createElement("div");
+          itemDiv.style.marginTop = "6px";
+          var b = document.createElement("span");
+          b.className = "col-badge col-" + c.rel;
+          b.textContent = c.rel;
+          itemDiv.appendChild(b);
+          var txt = document.createElement("span");
+          txt.className = "pop-extra-val";
+          txt.textContent = c.reason || "(active collision edge)";
+          itemDiv.appendChild(txt);
+          if (c.peerNode) {
+            var pBtn = document.createElement("button");
+            pBtn.type = "button";
+            pBtn.className = "col-peer-btn";
+            pBtn.textContent = "→ " + (c.peerNode.item.title || ("Memory #" + c.peerId)).slice(0, 46);
+            pBtn.onclick = function () {
+              if (state.brain.flyTo) state.brain.flyTo(c.peerNode);
+              if (state.brain.firePathBolt) {
+                state.brain.firePathBolt([it.id, c.peerNode.item.id], "#f59e0b");
+                setFiringStatus("Collision Link Firing", "active");
+                scheduleIdleStatusReset(5000);
+              }
+              renderPopup(c.peerNode);
+            };
+            itemDiv.appendChild(document.createElement("br"));
+            itemDiv.appendChild(pBtn);
+          }
+          cDet.appendChild(itemDiv);
+        });
+        colBox.appendChild(cDet);
+      }
     }
 
     $("popBody").textContent = secret ? "[secret — content hidden]" : (FG.redactText ? FG.redactText(it.text || it.snippet || "(no text)") : (it.text || it.snippet || "(no text)"));
@@ -259,15 +404,27 @@
 
   function applyFilters() {
     if (!state.brain || !state.data) return;
+    var collisionNodeIds = null;
+    if (state.filters.collisionsOnly) {
+      collisionNodeIds = {};
+      var rels = { contradicts: 1, collides_at_limit: 1, incompatible_parameterization: 1, caveat_for: 1 };
+      (state.data.edges || []).forEach(function (e) {
+        if (rels[e.rel]) {
+          collisionNodeIds[e.src] = true;
+          collisionNodeIds[e.dst] = true;
+        }
+      });
+    }
     var vis = state.brain.applyFilter(function (it) {
       if (!state.filters.priv && it.sensitivity === "private") return false;
       if (state.filters.region !== "all" && it.brain_region !== state.filters.region) return false;
       if (state.filters.type === "playbook" && it.kind !== "playbook" && it.kind !== "lesson") return false;
       if (state.filters.type === "ephemeral" && it.ephemeral !== 1) return false;
       if (state.filters.type === "pinned" && it.pinned !== 1) return false;
+      if (collisionNodeIds && !collisionNodeIds[it.id]) return false;
       return true;
     });
-    $("visCount").textContent = vis + " / " + (state.data.items || []).length;
+    if ($("visCount")) $("visCount").textContent = vis + " / " + (state.data.items || []).length;
   }
 
   function updateStats() {
@@ -324,8 +481,9 @@
   function replayTraceOnBrain(trace) {
     if (!trace || !state.brain) return;
     state.brain.beginSearchFocus(trace.query || "");
-    if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+    if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
     setFiringStatus("Retracing: " + (trace.query || "").slice(0, 48), "active");
+    scheduleIdleStatusReset(5000);
     (trace.intern_hits || []).forEach(function (ih, idx) {
       setTimeout(function () {
         state.brain.fireFromIntern(ih.intern, ih.node_ids, ih.color);
@@ -634,7 +792,7 @@
     if (ev.type === "recall_start") {
       if (ev.intent !== "sleep_consolidation") {
         state.brain.beginSearchFocus(ev.query);
-        if ($("btnClearFocus")) $("btnClearFocus").classList.remove("hidden");
+        if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
         if (ev.recall_id) {
           state.liveTraceBuf[ev.recall_id] = {
             recall_id: ev.recall_id,
@@ -653,6 +811,7 @@
         }
       }
       setFiringStatus("Tracing: " + ev.intent, "active");
+      scheduleIdleStatusReset(5000);
     } else if (ev.type === "intern_hit") {
       if (ev.recall_id && state.liveTraceBuf[ev.recall_id]) {
         state.liveTraceBuf[ev.recall_id].intern_hits.push({
@@ -704,12 +863,9 @@
       }
       setTimeout(function () {
         var ms = Number(ev.total_ms || 0).toFixed(1);
-        if (state.brain.isSearchFrozen && state.brain.isSearchFrozen()) {
-          setFiringStatus("Frozen · " + (ev.item_count || 0) + " lit (" + ms + " ms)", "frozen");
-        } else {
-          setFiringStatus("Ready (" + ms + " ms)", "idle");
-        }
-      }, Math.round(1500 * delayMult));
+        setFiringStatus("Ready (" + ms + " ms)", "idle");
+        scheduleIdleStatusReset(2500);
+      }, Math.round(2100 * delayMult));
     } else if (ev.type === "attention_poke") {
       if (state.data && Array.isArray(state.data.items)) {
         var pfcIds = state.data.items
@@ -720,7 +876,8 @@
           state.brain.fireNodes(pfcIds, "#facc15");
         }
       }
-      setFiringStatus("Attention Poke: " + (ev.title || "").slice(0, 48), "frozen");
+      setFiringStatus("Attention: " + (ev.title || "").slice(0, 44), "active");
+      scheduleIdleStatusReset(5000);
     } else if (ev.type === "curiosity_spark") {
       if (state.data && Array.isArray(state.data.items) && state.brain) {
         var neoIds = state.data.items
@@ -734,8 +891,10 @@
         }
       }
       setFiringStatus("Curiosity Spark: " + (ev.title || "").slice(0, 48), "curiosity");
+      scheduleIdleStatusReset(5000);
     } else if (ev.type === "discovery_ready") {
       setFiringStatus("Discovery Ready: " + (ev.title || "").slice(0, 48), "curiosity");
+      scheduleIdleStatusReset(5000);
       loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
         if (state.brain && ev.item_id != null) {
           if (state.brain.fireCuriosityWave) state.brain.fireCuriosityWave(null, [], ev.item_id);
@@ -921,6 +1080,11 @@
       setV("setRetGrace", "retention.ephemeral_grace_hours");
       setV("setRetYears", "retention.inactive_years");
       setV("setRetRawDays", "retention.raw_days");
+      if ($("setDreamEnabled") && s["dream.enabled"] != null) $("setDreamEnabled").checked = !!s["dream.enabled"];
+      if ($("setDreamAuditEnabled") && s["dream.collision_audit_enabled"] != null) $("setDreamAuditEnabled").checked = !!s["dream.collision_audit_enabled"];
+      if ($("setDreamWriteMode") && s["dream.project_write_mode"] != null) $("setDreamWriteMode").value = s["dream.project_write_mode"];
+      if ($("setDreamSandboxBackend") && s["dream.sandbox_backend"] != null) $("setDreamSandboxBackend").value = s["dream.sandbox_backend"];
+      if ($("setDreamMaxConsolidations") && s["dream.max_consolidations_per_run"] != null) $("setDreamMaxConsolidations").value = s["dream.max_consolidations_per_run"];
 
       var prov = s["sleep.provider"] || "cpu_default";
       if (prov === "switchyard") prov = "switchgear";
@@ -969,6 +1133,7 @@
           }
           if (lastEv.type === "memory_created" && lastEv.title) {
             setFiringStatus("New Memory: " + String(lastEv.title).slice(0, 44), "active");
+            scheduleIdleStatusReset(5000);
           }
         }
       });
@@ -998,6 +1163,7 @@
   function loadBrain(includePrivate, opts) {
     return FG.api.load({ includePrivate: !!includePrivate, asOf: state.filters.asOf }).then(function (data) {
       state.data = data;
+      if (state.refreshDreamProposals) state.refreshDreamProposals();
       var suffix = state.filters.asOf ? (" · " + new Date(state.filters.asOf * 1000).toISOString().slice(0, 10)) : "";
       var srcLbl = data.source === "live" ? "Live" : "Demo";
       $("sourceBadge").textContent = srcLbl + " · " + data.items.length + suffix;
@@ -1227,7 +1393,24 @@
         if (!spec) { $("hoverTip").classList.add("hidden"); return; }
         showCanvasTip(spec.role + " (" + spec.sub + ")", spec.desc, x, y);
       },
-      onSelect: function (node) { renderPopup(node); },
+      onSelect: function (node) {
+        if (state.brain && state.brain.fireMemoryBolt && node && node.item) {
+          state.brain.fireMemoryBolt(node.item.id, "#38bdf8");
+          setFiringStatus("Memory Firing", "active");
+          scheduleIdleStatusReset(5000);
+        }
+        renderPopup(node);
+      },
+      onFiringIdle: function () {
+        if (idleResetTimer) {
+          clearTimeout(idleResetTimer);
+          idleResetTimer = null;
+        }
+        if (!(state.retrace && state.retrace.isPlaying && state.retrace.isPlaying())) {
+          setFiringStatus("Brain Idle", "idle");
+          if ($("btnClearFocus")) $("btnClearFocus").classList.add("hidden");
+        }
+      },
       onZoomChange: function () { syncNavbarZoom(); },
     });
     state.brain = brain;
@@ -2587,8 +2770,11 @@
         } else {
           var cur = FG.api.getActiveLayers();
           var cleaned = cur.filter(function (id) { return !!validSet[id]; });
+          if (FG.api.getActiveBrain().indexOf("trainer:") === 0 && state.activeStartupProject && validSet[state.activeStartupProject]) {
+            if (cleaned.indexOf(state.activeStartupProject) === -1) cleaned.push(state.activeStartupProject);
+          }
           if (cleaned.length !== cur.length) {
-            FG.api.setActiveLayers(cleaned);
+            FG.api.setActiveLayers(cleaned, { transient: FG.api.getActiveBrain().indexOf("trainer:") === 0 });
           }
         }
         updateBrainLayersLabel();
@@ -2614,8 +2800,9 @@
       } catch (_) {}
       renderPopup(null);
       exitRetraceSession();
-      refreshProjectsList();
-      return loadBrain(state.filters.priv).then(function () {
+      return refreshProjectsList().then(function () {
+        return loadBrain(state.filters.priv);
+      }).then(function () {
         if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden")) {
           renderOpsDrawer();
         }
@@ -3010,6 +3197,87 @@
         });
       };
     }
+    if ($("btnExportPack")) {
+      $("btnExportPack").onclick = function () {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var stEl = $("brainsModalStatus");
+        if (!base) {
+          if (stEl) stEl.textContent = "Demo mode — start live Locira server to export .ctxpack.";
+          return;
+        }
+        var packName = ($("packInstallName") && $("packInstallName").value.trim()) || "";
+        var packTags = ($("packInstallTags") && $("packInstallTags").value.trim()) || "";
+        if (stEl) stEl.textContent = "Exporting .ctxpack…";
+        FG.api.exportPack(base, { name: packName, tags: packTags }).then(function (r) {
+          if (!r || r.error || !r.blob) {
+            if (stEl) stEl.textContent = "Error: " + ((r && r.error) || "export failed");
+            return;
+          }
+          var url = URL.createObjectURL(r.blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = r.filename || "locira-pack.ctxpack";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          if (stEl) stEl.textContent = "Downloaded " + (r.filename || "locira-pack.ctxpack") + ".";
+        });
+      };
+    }
+    if ($("btnInstallPack")) {
+      $("btnInstallPack").onclick = function () {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var stEl = $("brainsModalStatus");
+        if (!base) {
+          if (stEl) stEl.textContent = "Demo mode — start live Locira server to install .ctxpack.";
+          return;
+        }
+        var fileEl = $("packFileInput");
+        var file = fileEl && fileEl.files && fileEl.files[0];
+        var src = ($("packSourceInput") && $("packSourceInput").value.trim()) || "";
+        if (!file && !src) {
+          if (stEl) stEl.textContent = "Choose a .ctxpack file or enter a path / URL first.";
+          return;
+        }
+        var mode = ($("packInstallMode") && $("packInstallMode").value) || "sub-brain";
+        var name = ($("packInstallName") && $("packInstallName").value.trim()) || "";
+        var tags = ($("packInstallTags") && $("packInstallTags").value.trim()) || "";
+        var trustPack = $("packTrustGraduated") ? !!$("packTrustGraduated").checked : true;
+        if (stEl) stEl.textContent = (mode === "merge" ? "Merging .ctxpack…" : "Installing sub-brain plugin…");
+        var req = file
+          ? FG.api.importPackUpload(base, file, { mode: mode, name: name, tags: tags, trustPack: trustPack })
+          : FG.api.importPackSource(base, {
+              source: src,
+              mode: mode,
+              name: name || null,
+              tags: tags ? tags.split(",").map(function (s) { return s.trim(); }).filter(Boolean) : [],
+              trust_pack: trustPack,
+            });
+        req.then(function (r) {
+          if (!r || r.error || r.ok === false) {
+            if (stEl) stEl.textContent = "Error: " + ((r && r.error) || "pack install failed");
+            return;
+          }
+          if (fileEl) fileEl.value = "";
+          if ($("packSourceInput")) $("packSourceInput").value = "";
+          if (stEl) {
+            stEl.textContent = (r.mode === "merge" ? "Merged pack '" : "Installed sub-brain '") +
+              (r.name || r.pack_id || "pack") + "': +" + (r.imported || 0) + " new, " +
+              (r.skipped || 0) + " skipped, " + (r.reindexed || 0) + " embedded.";
+          }
+          refreshProjectsList().then(function () {
+            if (r.project_uid && r.mode === "sub-brain") {
+              var next = FG.api.getActiveLayers();
+              if (next.indexOf(r.project_uid) === -1) next.push(r.project_uid);
+              applyActiveLayers(next);
+            } else {
+              loadBrain(state.filters.priv);
+            }
+          });
+        });
+      };
+    }
     if ($("btnSleepAllProjects")) {
       $("btnSleepAllProjects").onclick = function () {
         runSleepAllAction($("btnSleepAllProjects"), "Sleep All Projects", $("brainsModalStatus"));
@@ -3073,7 +3341,7 @@
       if (!modal || !bodyEl) return;
       state.logModalOpts = opts;
       if ($("logModalTitle")) {
-        $("logModalTitle").textContent = opts.title || (opts.type === "sleep" ? "Live Sleep Log" : ("Attention Log · #" + opts.id));
+        $("logModalTitle").textContent = opts.title || (opts.type === "sleep" ? "Live Sleep Log" : (opts.type === "trainer" ? ("Brain Trainer Log · " + (opts.topic || "food")) : ("Attention Log · #" + opts.id)));
       }
       bodyEl.style.fontSize = state.logModalFontSize + "px";
       bodyEl.textContent = "Loading log…";
@@ -3088,7 +3356,9 @@
       if (state.logModalTimer) { clearTimeout(state.logModalTimer); state.logModalTimer = null; }
       function tickModal() {
         if (!modal || modal.classList.contains("hidden")) return;
-        var req = (opts.type === "sleep") ? FG.api.getSleepLog(base) : FG.api.getPokeLog(base, opts.id);
+        var req = (opts.type === "sleep")
+          ? FG.api.getSleepLog(base)
+          : (opts.type === "trainer" ? FG.api.trainerLog(base, opts.topic || "food", 500) : FG.api.getPokeLog(base, opts.id));
         req.then(function (res) {
           if (!modal || modal.classList.contains("hidden")) return;
           if ($("logModalDot")) $("logModalDot").classList.toggle("hidden", !(res && res.running));
@@ -3115,8 +3385,10 @@
       var base = (state.data && state.data.baseUrl) || FG.api.resolveBase() || window.location.origin;
       var endpoint = opts.type === "sleep"
         ? "/v1/sleep/log"
-        : ("/v1/attention/pokes/" + encodeURIComponent(opts.id) + "/log");
-      var key = opts.type === "sleep" ? "sleep" : ("poke-" + String(opts.id || "0"));
+        : (opts.type === "trainer"
+          ? ("/v1/trainer/log?topic=" + encodeURIComponent(opts.topic || "food") + "&lines=600")
+          : ("/v1/attention/pokes/" + encodeURIComponent(opts.id) + "/log"));
+      var key = opts.type === "sleep" ? "sleep" : (opts.type === "trainer" ? ("trainer-" + (opts.topic || "food")) : ("poke-" + String(opts.id || "0")));
       var w = window.open("", "locira-log-" + key, "width=1120,height=780,resizable=yes,scrollbars=yes");
       if (!w) {
         openLogModal(opts);
@@ -3127,7 +3399,7 @@
         var curL = FG.api.getActiveLayers();
         headers["X-Locira-Layers"] = curL.length ? curL.join(",") : "__none__";
       }
-      var titleTxt = opts.title || (opts.type === "sleep" ? "Live Sleep Consolidation Log" : ("Attention Dispatch Log · #" + opts.id));
+      var titleTxt = opts.title || (opts.type === "sleep" ? "Live Sleep Consolidation Log" : (opts.type === "trainer" ? ("Brain Trainer Log · " + (opts.topic || "food")) : ("Attention Dispatch Log · #" + opts.id)));
       var html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Locira Log</title>" +
         "<style>" +
         "body{margin:0;background:#060a14;color:#e2e8f0;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;}" +
@@ -3216,6 +3488,7 @@
     function setOpsTabActive(tab) {
       if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
       if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
+      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
       state.opsTab = tab;
       [
         ["tabOpsPokes", "pokes"],
@@ -3223,6 +3496,7 @@
         ["tabOpsSelf", "self"],
         ["tabOpsSim", "sim"],
         ["tabOpsRsi", "rsi"],
+        ["tabOpsTrainer", "trainer"],
       ].forEach(function (pair) {
         var el = $(pair[0]);
         if (el) el.classList.toggle("btn-accent", pair[1] === tab);
@@ -3758,7 +4032,676 @@
             body.appendChild(card);
           });
         });
+      } else if (state.opsTab === "trainer") {
+        renderTrainerTab(base, body, st);
       }
+    }
+
+    function saveTrainerForm() {
+      try { localStorage.setItem(TRAINER_FORM_KEY, JSON.stringify(state.trainerForm)); } catch (_) {}
+    }
+
+    function activeTrainerTopic() {
+      var tf = state.trainerForm;
+      if (tf.topic === "__custom__") {
+        return (tf.customTopic || "").trim() || "food";
+      }
+      if (tf.topic === "__question__") {
+        return slugifyQuestionJs(tf.question) || "question-research";
+      }
+      return (tf.topic || "").trim() || "food";
+    }
+
+    function renderTrainerTab(base, body, st) {
+      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
+      body.innerHTML = "";
+      if (st) st.textContent = "Loading Brain Trainer status…";
+      var manualTopicPick = false;
+
+      var statusCard = mkEl("div", "ops-card");
+      var badgeRow = document.createElement("div");
+      badgeRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;";
+      var leftBadge = document.createElement("div");
+      leftBadge.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:600;color:#f8fafc;";
+      var statusDot = document.createElement("span");
+      statusDot.id = "trStatusDot";
+      statusDot.className = "poke-live-dot hidden";
+      var statusLbl = document.createElement("span");
+      statusLbl.id = "trStatusLabel";
+      statusLbl.textContent = "Checking…";
+      leftBadge.appendChild(statusDot);
+      leftBadge.appendChild(statusLbl);
+      var chipsWrap = document.createElement("div");
+      chipsWrap.id = "trChipsWrap";
+      chipsWrap.style.cssText = "display:flex;gap:4px;flex-wrap:wrap;";
+      badgeRow.appendChild(leftBadge);
+      badgeRow.appendChild(chipsWrap);
+      statusCard.appendChild(badgeRow);
+      var metaLine = mkEl("div", "ops-card-meta", "Loading stats…");
+      metaLine.id = "trStatsMeta";
+      statusCard.appendChild(metaLine);
+
+      var btnRow = document.createElement("div");
+      btnRow.className = "ops-card-actions";
+      btnRow.style.marginTop = "6px";
+      var bStart = mkEl("button", "btn btn-sm btn-accent", "▶ Start Trainer");
+      bStart.id = "btnTrStart";
+      bStart.setAttribute("data-tip", "Start Trainer|Launches or resumes the background Brain Trainer for the selected question or topic.");
+      var bStop = mkEl("button", "btn btn-sm", "■ Stop Trainer");
+      bStop.id = "btnTrStop";
+      bStop.setAttribute("data-tip", "Stop Trainer|Cleanly stops the active trainer after saving progress; restarting resumes where it left off.");
+      var bViewLive = mkEl("button", "btn btn-sm btn-accent", "👁 View Live in 3D");
+      bViewLive.id = "btnTrViewLive";
+      bViewLive.setAttribute("data-tip", "View Standalone Brain Live in 3D|Switches the 3D Living Brain directly to this isolated trainer workspace so you can watch its live memories, links, and growth without plugging into your Main Brain yet.");
+      var bPlug = mkEl("button", "btn btn-sm", "⚡ Add Pack to Main Brain");
+      bPlug.id = "btnTrPlug";
+      bPlug.setAttribute("data-tip", "Add Trained Pack|Installs the latest standalone .ctxpack (with graduated playbooks) into your active Main Brain now.");
+      var bRefresh = mkEl("button", "btn btn-sm", "↻ Refresh");
+      bRefresh.id = "btnTrRefresh";
+      btnRow.appendChild(bStart);
+      btnRow.appendChild(bStop);
+      btnRow.appendChild(bViewLive);
+      btnRow.appendChild(bPlug);
+      btnRow.appendChild(bRefresh);
+      statusCard.appendChild(btnRow);
+      body.appendChild(statusCard);
+
+      var termWrap = document.createElement("div");
+      termWrap.className = "poke-term-wrap";
+      termWrap.style.marginTop = "0";
+      termWrap.innerHTML =
+        "<div class='poke-term-head'>" +
+          "<span><span id='trTermDot' class='poke-live-dot hidden'></span>Trainer Monitor (<span id='trTermTopic'>food</span>)</span>" +
+          "<span class='poke-term-btns'>" +
+            "<label style='display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#94a3b8;cursor:pointer;'><input id='trAutoScroll' type='checkbox' checked />Auto-scroll</label>" +
+            "<button id='btnTrExpandLog' type='button' class='btn btn-sm'>⤢ Expand</button>" +
+            "<button id='btnTrPopoutLog' type='button' class='btn btn-sm'>↗ Pop Out</button>" +
+            "<button id='btnTrCopyLog' type='button' class='btn btn-sm'>Copy</button>" +
+          "</span>" +
+        "</div>" +
+        "<pre id='trLogBox' class='poke-term' style='min-height:190px;max-height:280px;'>Loading trainer log…</pre>";
+      body.appendChild(termWrap);
+
+      var formCard = mkEl("div", "ops-card");
+      formCard.innerHTML =
+        "<div class='ops-card-title' style='margin-bottom:6px;'>Trainer Configuration (Hermes + Local Model)</div>" +
+        "<div class='set-row' data-tip='Topic or Research Question|Choose ✨ Ask a Research Question to have the trainer survey the web, write its own curriculum, seed curiosity, and begin studying — or pick an existing preset / Custom Topic.'>" +
+          "<span>Topic / Mode</span>" +
+          "<select id='trTopicSelect'><option value='__question__'>✨ Ask a Research Question (Auto-Curriculum)…</option><option value='food'>food — Food (Expert Dietitian &amp; Chef)</option><option value='__custom__'>Custom Topic…</option></select>" +
+        "</div>" +
+        "<div id='trQuestionRow' class='hidden' style='padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>" +
+          "<div class='set-row' style='padding:0 0 4px 0;border-bottom:0;' data-tip='Autonomous Research Question|Type any question or open research goal. On start, the trainer surveys the web, writes its own structured curriculum JSON, anchors the question as a pinned goal, seeds opening curiosity gaps, and begins studying.|tip:Pick Research Style = Frontier for bold physics/theory, Creative for synthesis, Balanced for practical skills, or Exact for math/code.'>" +
+            "<span>Research Question / Goal</span>" +
+            "<span id='trQuestionSlugHint' style='font-size:10.5px;color:#94a3b8;'></span>" +
+          "</div>" +
+          "<textarea id='trQuestion' rows='3' placeholder='e.g. How might quantum entanglement and holographic duality explain spacetime emergence?' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;'></textarea>" +
+        "</div>" +
+        "<div id='trCustomTopicRow' class='set-row hidden' data-tip='Custom Topic Name|Enter any domain name (e.g. woodworking, sourdough, python-async). A structured curriculum is auto-generated on first run.'>" +
+          "<span>Custom Topic</span>" +
+          "<input id='trCustomTopic' type='text' placeholder='e.g. woodworking, longevity, rust' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Research Style Preset|Selects recommended Temperature, Top-P, Top-K, Sleep Temp, and Curiosity Depth for the domain. You can still tweak any number below afterward.|options:Exact (T=0.15) for math/code proofs; Balanced (T=0.35) for applied crafts; Creative (T=0.70) for synthesis; Frontier (T=0.90) for cutting-edge theory; Auto lets Phase-0 or topic JSON decide.'>" +
+          "<span>Research Style</span>" +
+          "<select id='trResearchProfile'>" +
+            "<option value='auto'>Auto (Match Question / Topic)</option>" +
+            "<option value='exact'>Exact — Math / Code / Proofs (T=0.15)</option>" +
+            "<option value='balanced'>Balanced — Applied Skills (T=0.35)</option>" +
+            "<option value='creative'>Creative — Synthesis (T=0.70)</option>" +
+            "<option value='frontier'>Frontier — Cutting-Edge Theory (T=0.90)</option>" +
+          "</select>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Study Temperature (0.0–2.0)|Controls randomness and exploration width while Hermes researches and reasons.|up:More creative leaps, diverse hypotheses, and novel analogies (0.70–0.95 recommended for frontier theory).|down:More deterministic, precise, step-by-step derivations (0.10–0.25 recommended for math, code, and exact specs).|tip:Leave blank for Auto (inherits Research Style / topic preset).'>" +
+          "<span>Study Temperature</span>" +
+          "<input id='trTemp' type='number' min='0' max='2' step='0.05' placeholder='Auto' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Top-P / Nucleus Sampling (0.05–1.0)|Restricts token choices to the smallest vocabulary set whose cumulative probability reaches Top-P.|up:Allows wider, less common phrasing and creative conceptual leaps (0.95 for Creative/Frontier).|down:Tightens wording to high-confidence tokens only (0.80–0.90 for Exact/Balanced).|tip:Works alongside Temperature; leave blank for Auto.'>" +
+          "<span>Top-P (Nucleus Sampling)</span>" +
+          "<input id='trTopP' type='number' min='0.05' max='1' step='0.05' placeholder='Auto' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Top-K Cap (0–500)|Caps how many highest-probability next tokens the sampler may consider at each step (0 omits the cap so the server default applies).|up:Broadens vocabulary and exploratory associative branches (60–80 for Creative/Frontier).|down:Keeps word choice focused and low-variance (20–40 for Exact/Balanced).|tip:Sent in Hermes extra_body alongside Temperature and Top-P.'>" +
+          "<span>Top-K Token Cap</span>" +
+          "<input id='trTopK' type='number' min='0' max='500' step='5' placeholder='Auto' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Sleep Temperature (0.0–1.5)|Sampling temperature used during Locira Sleep consolidation when extracting atomic facts, distilling playbooks, and merging duplicates.|up:Slightly looser abstract synthesis and cross-domain linking during Sleep dreaming (0.25–0.35).|down:Crisp, strictly faithful compression with near-zero hallucinated drift (0.10–0.15).|tip:Keep Sleep Temp lower than Study Temp so creative exploration gets distilled accurately.'>" +
+          "<span>Sleep Consolidation Temp</span>" +
+          "<input id='trSleepTemp' type='number' min='0' max='1.5' step='0.05' placeholder='Auto' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Server Endpoint|OpenAI-compatible API endpoint for Hermes and Sleep consolidation (e.g. http://127.0.0.1:8000/v1).'>" +
+          "<span>API Endpoint</span>" +
+          "<input id='trEndpoint' type='text' placeholder='http://127.0.0.1:8000/v1' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Model Selector|Choose a fetched model or type any model ID served by your endpoint.'>" +
+          "<span>Model</span>" +
+          "<div class='set-wide-row'>" +
+            "<input id='trModel' type='text' list='trModelList' placeholder='Qwen4-35B-A3B-Unbound' />" +
+            "<datalist id='trModelList'></datalist>" +
+            "<button id='btnTrFetchModels' type='button' class='btn btn-sm'>Fetch</button>" +
+          "</div>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Available Endpoint Models|Quick dropdown populated from Fetch Models.'>" +
+          "<span>Fetched Models</span>" +
+          "<select id='trModelSelect'><option value=''>Click Fetch to load models…</option></select>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Hermes Reasoning Effort|Controls thinking depth per study turn (max/xhigh recommended for deep research).'>" +
+          "<span>Reasoning Effort</span>" +
+          "<select id='trReasoning'>" +
+            "<option value='max'>max (Deepest)</option>" +
+            "<option value='xhigh'>xhigh</option>" +
+            "<option value='high'>high</option>" +
+            "<option value='medium'>medium</option>" +
+            "<option value='low'>low</option>" +
+            "<option value='minimal'>minimal</option>" +
+            "<option value='none'>none</option>" +
+          "</select>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Curiosity Depth Cap|Auto follows Research Style / topic preset; Practical keeps applied skills at 1-hop breadth-first; Deep allows 1 mechanistic follow-up; Unlimited dives freely into fundamental theory.'>" +
+          "<span>Curiosity Depth</span>" +
+          "<select id='trCuriosityDepth'>" +
+            "<option value='auto'>Auto (Match Style / Topic)</option>" +
+            "<option value='practical'>Practical (1-hop, breadth-first)</option>" +
+            "<option value='deep'>Deep (Focused follow-ups)</option>" +
+            "<option value='unlimited'>Unlimited (Deep Physics / Theory)</option>" +
+          "</select>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Study Minutes Per Cycle|How long Hermes searches the web and deeply thinks before running a full Locira Sleep cycle.'>" +
+          "<span>Study Minutes / Cycle</span>" +
+          "<input id='trStudyMin' type='number' min='0.5' max='240' step='0.5' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Max Turns Per Cycle|Maximum Hermes tool/reasoning turns allowed in one study session.'>" +
+          "<span>Max Turns / Cycle</span>" +
+          "<input id='trMaxTurns' type='number' min='1' max='200' step='1' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Cooldown Between Cycles (Seconds)|Short pause after Sleep + Sync before starting the next study cycle.'>" +
+          "<span>Cooldown (Seconds)</span>" +
+          "<input id='trCooldown' type='number' min='0' max='3600' step='5' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Max Cycles (0 = Continuous)|Set to 0 to keep training every cycle until you press Stop, or enter a fixed cycle count.'>" +
+          "<span>Max Cycles (0 = Forever)</span>" +
+          "<input id='trMaxCycles' type='number' min='0' max='10000' step='1' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Nightly Schedule Window|Optional local HH:MM-HH:MM window (e.g. 22:00-07:00). Leave blank to train anytime until stopped.'>" +
+          "<span>Nightly Schedule</span>" +
+          "<input id='trSchedule' type='text' placeholder='Blank = always, or 22:00-07:00' />" +
+        "</div>" +
+        "<div class='set-row' data-tip='Main Brain Integration|Sub-Brain Plugin installs into an isolated tag-routed sub-brain; Merge writes directly into your active Main Brain.'>" +
+          "<span>Main Brain Plug Mode</span>" +
+          "<select id='trPlugMode'>" +
+            "<option value='sub-brain'>Sub-Brain Plugin (Tag-Routed)</option>" +
+            "<option value='merge'>Merge Directly</option>" +
+          "</select>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Auto-Plug After Each Sleep|Off (default) trains completely separately in trainer/packs/ until you click Add Pack to Main Brain.'>" +
+          "<span>Auto-Plug Every Cycle (Off = Standalone)</span>" +
+          "<input id='trAutoPlug' type='checkbox' />" +
+        "</div>";
+      body.appendChild(formCard);
+
+      var tf = state.trainerForm;
+      function updateQuestionSlugHint() {
+        var hint = $("trQuestionSlugHint");
+        if (!hint) return;
+        var derived = slugifyQuestionJs(tf.question);
+        hint.textContent = derived ? ("slug: " + derived) : "type question to generate curriculum";
+      }
+      function syncFormToDom() {
+        if ($("trTopicSelect")) {
+          var sel = $("trTopicSelect");
+          var hasOpt = Array.from(sel.options).some(function (o) { return o.value === tf.topic; });
+          if (!hasOpt && tf.topic && tf.topic !== "__custom__" && tf.topic !== "__question__") {
+            var o = document.createElement("option");
+            o.value = tf.topic; o.textContent = tf.topic;
+            sel.insertBefore(o, sel.lastElementChild);
+          }
+          sel.value = tf.topic || "food";
+        }
+        if ($("trQuestionRow")) $("trQuestionRow").classList.toggle("hidden", tf.topic !== "__question__");
+        if ($("trQuestion")) $("trQuestion").value = tf.question || "";
+        updateQuestionSlugHint();
+        if ($("trCustomTopicRow")) $("trCustomTopicRow").classList.toggle("hidden", tf.topic !== "__custom__");
+        if ($("trCustomTopic")) $("trCustomTopic").value = tf.customTopic || "";
+        if ($("trResearchProfile")) $("trResearchProfile").value = tf.researchProfile || "auto";
+        if ($("trTemp")) $("trTemp").value = (tf.temperature !== undefined && tf.temperature !== null) ? String(tf.temperature) : "";
+        if ($("trTopP")) $("trTopP").value = (tf.topP !== undefined && tf.topP !== null) ? String(tf.topP) : "";
+        if ($("trTopK")) $("trTopK").value = (tf.topK !== undefined && tf.topK !== null) ? String(tf.topK) : "";
+        if ($("trSleepTemp")) $("trSleepTemp").value = (tf.sleepTemperature !== undefined && tf.sleepTemperature !== null) ? String(tf.sleepTemperature) : "";
+        if ($("trEndpoint")) $("trEndpoint").value = tf.endpoint || "http://127.0.0.1:8000/v1";
+        if ($("trModel")) $("trModel").value = tf.model || "Qwen4-35B-A3B-Unbound";
+        if ($("trReasoning")) $("trReasoning").value = tf.reasoning || "max";
+        if ($("trCuriosityDepth")) $("trCuriosityDepth").value = tf.curiosityDepth || "auto";
+        if ($("trStudyMin")) $("trStudyMin").value = String(tf.studyMinutes != null ? tf.studyMinutes : 10);
+        if ($("trMaxTurns")) $("trMaxTurns").value = String(tf.maxTurns != null ? tf.maxTurns : 40);
+        if ($("trCooldown")) $("trCooldown").value = String(tf.cooldownSecs != null ? tf.cooldownSecs : 15);
+        if ($("trMaxCycles")) $("trMaxCycles").value = String(tf.maxCycles != null ? tf.maxCycles : 0);
+        if ($("trSchedule")) $("trSchedule").value = tf.schedule || "";
+        if ($("trPlugMode")) $("trPlugMode").value = tf.plugMode || "sub-brain";
+        if ($("trAutoPlug")) $("trAutoPlug").checked = !!tf.autoPlug;
+        if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
+      }
+      function readDomToForm() {
+        if ($("trTopicSelect")) tf.topic = $("trTopicSelect").value;
+        if ($("trQuestion")) tf.question = $("trQuestion").value;
+        updateQuestionSlugHint();
+        if ($("trCustomTopic")) tf.customTopic = $("trCustomTopic").value;
+        if ($("trResearchProfile")) tf.researchProfile = $("trResearchProfile").value || "auto";
+        if ($("trTemp")) tf.temperature = $("trTemp").value.trim();
+        if ($("trTopP")) tf.topP = $("trTopP").value.trim();
+        if ($("trTopK")) tf.topK = $("trTopK").value.trim();
+        if ($("trSleepTemp")) tf.sleepTemperature = $("trSleepTemp").value.trim();
+        if ($("trEndpoint")) tf.endpoint = $("trEndpoint").value.trim();
+        if ($("trModel")) tf.model = $("trModel").value.trim();
+        if ($("trReasoning")) tf.reasoning = $("trReasoning").value;
+        if ($("trCuriosityDepth")) tf.curiosityDepth = $("trCuriosityDepth").value || "auto";
+        if ($("trStudyMin")) tf.studyMinutes = parseFloat($("trStudyMin").value) || 10;
+        if ($("trMaxTurns")) tf.maxTurns = parseInt($("trMaxTurns").value, 10) || 40;
+        if ($("trCooldown")) {
+          var cd = parseInt($("trCooldown").value, 10);
+          tf.cooldownSecs = isFinite(cd) ? cd : 15;
+        }
+        if ($("trMaxCycles")) {
+          var mc = parseInt($("trMaxCycles").value, 10);
+          tf.maxCycles = isFinite(mc) ? mc : 0;
+        }
+        if ($("trSchedule")) tf.schedule = $("trSchedule").value.trim();
+        if ($("trPlugMode")) tf.plugMode = $("trPlugMode").value;
+        if ($("trAutoPlug")) tf.autoPlug = !!$("trAutoPlug").checked;
+        if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
+        saveTrainerForm();
+      }
+      syncFormToDom();
+
+      function populateModelSelect(models) {
+        state.trainerModels = models || [];
+        var dl = $("trModelList");
+        var sel = $("trModelSelect");
+        if (dl) {
+          dl.innerHTML = "";
+          state.trainerModels.forEach(function (m) {
+            var opt = document.createElement("option");
+            opt.value = m;
+            dl.appendChild(opt);
+          });
+        }
+        if (sel) {
+          sel.innerHTML = "";
+          if (!state.trainerModels.length) {
+            var emptyOpt = document.createElement("option");
+            emptyOpt.value = ""; emptyOpt.textContent = "No models returned — type model ID above";
+            sel.appendChild(emptyOpt);
+          } else {
+            state.trainerModels.forEach(function (m) {
+              var opt = document.createElement("option");
+              opt.value = m; opt.textContent = m;
+              sel.appendChild(opt);
+            });
+            if (tf.model && state.trainerModels.indexOf(tf.model) !== -1) {
+              sel.value = tf.model;
+            }
+          }
+        }
+      }
+
+      function fetchTrainerModels(quiet) {
+        readDomToForm();
+        if (!quiet && st) st.textContent = "Fetching models from " + tf.endpoint + "…";
+        FG.api.trainerFetchModels(base, tf.endpoint).then(function (r) {
+          if (r && r.ok && Array.isArray(r.models)) {
+            populateModelSelect(r.models);
+            if (!quiet && st) st.textContent = "Loaded " + r.models.length + " model(s) from endpoint.";
+          } else if (!quiet && st) {
+            st.textContent = "Model fetch error: " + ((r && r.error) || "unreachable");
+          }
+        });
+      }
+
+      if ($("trQuestion")) {
+        $("trQuestion").oninput = function () {
+          tf.question = $("trQuestion").value;
+          updateQuestionSlugHint();
+          if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
+        };
+      }
+      if ($("trResearchProfile")) {
+        $("trResearchProfile").onchange = function () {
+          var prof = $("trResearchProfile").value || "auto";
+          tf.researchProfile = prof;
+          var preset = RESEARCH_PROFILE_PRESETS[prof];
+          if (preset) {
+            tf.temperature = preset.temperature;
+            tf.topP = preset.topP;
+            tf.topK = preset.topK;
+            tf.sleepTemperature = preset.sleepTemperature;
+            tf.curiosityDepth = preset.curiosityDepth;
+          } else {
+            tf.temperature = "";
+            tf.topP = "";
+            tf.topK = "";
+            tf.sleepTemperature = "";
+            tf.curiosityDepth = "auto";
+          }
+          syncFormToDom();
+          saveTrainerForm();
+        };
+      }
+
+      [
+        "trTopicSelect", "trQuestion", "trCustomTopic", "trTemp", "trTopP", "trTopK", "trSleepTemp",
+        "trEndpoint", "trModel", "trReasoning", "trCuriosityDepth", "trStudyMin",
+        "trMaxTurns", "trCooldown", "trMaxCycles", "trSchedule", "trPlugMode", "trAutoPlug"
+      ].forEach(function (id) {
+        var el = $(id);
+        if (!el) return;
+        el.onchange = function () {
+          if (id === "trTopicSelect" || id === "trCustomTopic" || id === "trQuestion") {
+            manualTopicPick = true;
+          }
+          readDomToForm();
+          if (id === "trTopicSelect" || id === "trCustomTopic" || id === "trQuestion") {
+            if ($("trQuestionRow")) $("trQuestionRow").classList.toggle("hidden", tf.topic !== "__question__");
+            if ($("trCustomTopicRow")) $("trCustomTopicRow").classList.toggle("hidden", tf.topic !== "__custom__");
+            pollTrainerOnce();
+          }
+        };
+      });
+      if ($("trModelSelect")) {
+        $("trModelSelect").onchange = function () {
+          var v = $("trModelSelect").value;
+          if (v && $("trModel")) {
+            $("trModel").value = v;
+            readDomToForm();
+          }
+        };
+      }
+      if ($("btnTrFetchModels")) $("btnTrFetchModels").onclick = function () { fetchTrainerModels(false); };
+
+      if ($("btnTrExpandLog")) {
+        $("btnTrExpandLog").onclick = function () {
+          openLogModal({ type: "trainer", topic: activeTrainerTopic(), title: "Brain Trainer Log · " + activeTrainerTopic() });
+        };
+      }
+      if ($("btnTrPopoutLog")) {
+        $("btnTrPopoutLog").onclick = function () {
+          openLogPopout({ type: "trainer", topic: activeTrainerTopic(), title: "Brain Trainer Log · " + activeTrainerTopic() });
+        };
+      }
+      if ($("btnTrCopyLog")) {
+        $("btnTrCopyLog").onclick = function () {
+          var box = $("trLogBox");
+          if (box && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(box.textContent || "");
+            if (st) st.textContent = "Copied trainer log to clipboard.";
+          }
+        };
+      }
+
+      function parseOptNum(raw) {
+        var s = String(raw == null ? "" : raw).trim();
+        if (!s) return null;
+        var n = parseFloat(s);
+        return isFinite(n) ? n : null;
+      }
+      function parseOptInt(raw) {
+        var s = String(raw == null ? "" : raw).trim();
+        if (!s) return null;
+        var n = parseInt(s, 10);
+        return isFinite(n) ? n : null;
+      }
+
+      bStart.onclick = function () {
+        readDomToForm();
+        manualTopicPick = true;
+        var isQuestionMode = tf.topic === "__question__";
+        var qText = (tf.question || "").trim();
+        if (isQuestionMode && qText.length < 5) {
+          if (st) st.textContent = "Enter a research question (at least 5 characters) first.";
+          if ($("trQuestion")) $("trQuestion").focus();
+          return;
+        }
+        var topic = isQuestionMode ? "__question__" : activeTrainerTopic();
+        if (st) {
+          st.textContent = isQuestionMode
+            ? ("Launching question trainer ('" + activeTrainerTopic() + "')…")
+            : ("Starting '" + topic + "' brain trainer…");
+        }
+        bStart.disabled = true;
+        FG.api.trainerStart(base, {
+          topic: topic,
+          question: isQuestionMode ? qText : "",
+          model: tf.model,
+          endpoint: tf.endpoint,
+          reasoning: tf.reasoning,
+          research_profile: tf.researchProfile || "auto",
+          curiosity_depth: tf.curiosityDepth || "auto",
+          temperature: parseOptNum(tf.temperature),
+          top_p: parseOptNum(tf.topP),
+          top_k: parseOptInt(tf.topK),
+          sleep_temperature: parseOptNum(tf.sleepTemperature),
+          study_minutes: tf.studyMinutes,
+          max_turns: tf.maxTurns,
+          cooldown_secs: tf.cooldownSecs,
+          max_cycles: tf.maxCycles,
+          schedule: tf.schedule,
+          plug_mode: tf.plugMode,
+          auto_plug: !!tf.autoPlug,
+        }).then(function (r) {
+          if (!r || !r.ok) {
+            if (st) st.textContent = "Start failed: " + ((r && r.error) || "unknown error");
+            bStart.disabled = false;
+            return;
+          }
+          if (isQuestionMode && r.slug) {
+            tf.topic = r.slug;
+            syncFormToDom();
+            saveTrainerForm();
+          }
+          if (st) st.textContent = (r.output || ("Started '" + (r.slug || topic) + "' trainer.")).split("\n")[0];
+          pollTrainerOnce();
+        });
+      };
+
+      bStop.onclick = function () {
+        readDomToForm();
+        var topic = activeTrainerTopic();
+        if (st) st.textContent = "Stopping '" + topic + "' brain trainer…";
+        bStop.disabled = true;
+        FG.api.trainerStop(base, topic).then(function (r) {
+          if (!r || !r.ok) {
+            if (st) st.textContent = "Stop failed: " + ((r && r.error) || "unknown error");
+          } else if (st) {
+            st.textContent = r.output || ("Stopped '" + topic + "'.");
+          }
+          pollTrainerOnce();
+        });
+      };
+
+      bViewLive.onclick = function () {
+        readDomToForm();
+        var topic = activeTrainerTopic();
+        var targetBrain = "trainer:" + topic;
+        if (st) st.textContent = "Switching 3D Brain to live trainer '" + topic + "'…";
+        refreshBrainsList().then(function () {
+          var found = (state.brains || []).some(function (b) { return b.id === targetBrain; });
+          if (!found) {
+            if (st) st.textContent = "Trainer brain '" + topic + "' has no workspace items yet (wait for Cycle #1 init).";
+            return;
+          }
+          return switchBrain(targetBrain).then(function () {
+            if (st) st.textContent = "Now viewing standalone trainer '" + topic + "' live in 3D.";
+          });
+        });
+      };
+
+      bPlug.onclick = function () {
+        readDomToForm();
+        var topic = activeTrainerTopic();
+        if (st) st.textContent = "Adding '" + topic + "' pack to Main Brain (" + (tf.plugMode || "sub-brain") + ")…";
+        bPlug.disabled = true;
+        FG.api.trainerPlug(base, {
+          topic: topic,
+          mode: tf.plugMode || "sub-brain",
+          trust_pack: true,
+        }).then(function (r) {
+          bPlug.disabled = false;
+          if (!r || !r.ok) {
+            if (st) st.textContent = "Plug failed: " + ((r && r.error) || "unknown error");
+            return;
+          }
+          if (st) {
+            st.textContent = "Plugged '" + (r.name || r.pack_id || topic) + "': +" +
+              (r.imported || 0) + " new/upgraded, " + (r.skipped || 0) + " skipped, " +
+              (r.reindexed || 0) + " embedded.";
+          }
+          refreshProjectsList().then(function () {
+            if (r.project_uid && r.mode === "sub-brain") {
+              var next = FG.api.getActiveLayers();
+              if (next.indexOf(r.project_uid) === -1) next.push(r.project_uid);
+              applyActiveLayers(next);
+            } else {
+              loadBrain(state.filters.priv);
+            }
+          });
+        });
+      };
+
+      bRefresh.onclick = function () { pollTrainerOnce(); };
+
+      function applyTrainerSnapshot(statusRes, logRes) {
+        if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
+        var sel = $("trTopicSelect");
+        var topicsList = (statusRes && Array.isArray(statusRes.topics)) ? statusRes.topics : [];
+        var trainers = (statusRes && Array.isArray(statusRes.trainers)) ? statusRes.trainers : [];
+
+        // On initial open, if saved topic is idle and another trainer is actively running, focus the live one.
+        if (!manualTopicPick && tf.topic !== "__question__" && tf.topic !== "__custom__") {
+          var savedSlug = activeTrainerTopic().toLowerCase();
+          var savedInfo = trainers.find(function (t) { return (t.slug || "").toLowerCase() === savedSlug; });
+          var firstRunning = trainers.find(function (t) { return t.running; });
+          if (firstRunning && (!savedInfo || !savedInfo.running)) {
+            manualTopicPick = true;
+            tf.topic = firstRunning.slug;
+            syncFormToDom();
+            saveTrainerForm();
+            pollTrainerOnce();
+            return true;
+          }
+          manualTopicPick = true;
+        }
+
+        if (sel && statusRes && Array.isArray(statusRes.topics)) {
+          var prevVal = tf.topic || "food";
+          sel.innerHTML = "";
+          var qOpt = document.createElement("option");
+          qOpt.value = "__question__";
+          qOpt.textContent = "✨ Ask a Research Question (Auto-Curriculum)…";
+          sel.appendChild(qOpt);
+          topicsList.forEach(function (tp) {
+            var opt = document.createElement("option");
+            opt.value = tp.slug;
+            opt.textContent = tp.slug + " — " + (tp.name || tp.slug) + " (" + (tp.module_count || 0) + " modules)";
+            sel.appendChild(opt);
+          });
+          var cust = document.createElement("option");
+          cust.value = "__custom__";
+          cust.textContent = "Custom Topic…";
+          sel.appendChild(cust);
+          if (Array.from(sel.options).some(function (o) { return o.value === prevVal; })) {
+            sel.value = prevVal;
+          }
+        }
+
+        var curSlug = activeTrainerTopic().toLowerCase();
+        var curInfo = trainers.find(function (t) { return (t.slug || "").toLowerCase() === curSlug; }) || null;
+        var curTopicMeta = topicsList.find(function (t) { return (t.slug || "").toLowerCase() === curSlug; }) || null;
+        var running = !!((logRes && logRes.running) || (curInfo && curInfo.running));
+        var pid = (logRes && logRes.pid) || (curInfo && curInfo.pid) || null;
+
+        if ($("trStatusDot")) $("trStatusDot").classList.toggle("hidden", !running);
+        if ($("trTermDot")) $("trTermDot").classList.toggle("hidden", !running);
+        if ($("trStatusLabel")) {
+          $("trStatusLabel").textContent = running
+            ? ("RUNNING · " + curSlug + (pid ? (" (PID " + pid + ")") : ""))
+            : ("STOPPED · " + curSlug);
+        }
+        bStart.disabled = running;
+        bStop.disabled = !running;
+
+        if ($("trChipsWrap")) {
+          var cw = $("trChipsWrap");
+          cw.innerHTML = "";
+          trainers.forEach(function (tr) {
+            var chip = mkEl("button", "btn btn-sm" + ((tr.slug === curSlug) ? " btn-accent" : ""), (tr.running ? "● " : "") + tr.slug + " (c" + (tr.cycle || 0) + ")");
+            chip.onclick = function () {
+              manualTopicPick = true;
+              tf.topic = tr.slug;
+              saveTrainerForm();
+              syncFormToDom();
+              pollTrainerOnce();
+            };
+            cw.appendChild(chip);
+          });
+        }
+
+        if ($("trStatsMeta")) {
+          if (statusRes && statusRes.available === false) {
+            $("trStatsMeta").textContent = "trainer/brain_trainer.py not found in workspace.";
+          } else if (curInfo) {
+            var lst = curInfo.last_stats || {};
+            var kb = curInfo.pack_bytes ? Math.max(1, Math.round(curInfo.pack_bytes / 1024)) + " KB" : "no pack yet";
+            var act = curInfo.active_settings || curTopicMeta || {};
+            var profTxt = act.research_profile ? (" · Style: " + act.research_profile) : "";
+            var sampTxt = (act.temperature != null)
+              ? (" (T=" + act.temperature + ", p=" + (act.top_p != null ? act.top_p : "-") + ", k=" + (act.top_k != null ? act.top_k : "-") + ", sleep=" + (act.sleep_temperature != null ? act.sleep_temperature : "-") + ")")
+              : "";
+            $("trStatsMeta").textContent =
+              "Cycles: " + (curInfo.cycle || 0) +
+              " · Modules: " + (curInfo.covered_modules || 0) +
+              " · Items: " + (lst.items || 0) +
+              " · Links: " + (lst.links || 0) +
+              " · Pack: " + kb + profTxt + sampTxt;
+          } else {
+            var presetTxt = (curTopicMeta && curTopicMeta.research_profile)
+              ? (" · Preset: " + curTopicMeta.research_profile + " (T=" + curTopicMeta.temperature + ")")
+              : "";
+            $("trStatsMeta").textContent = "Not trained yet — click ▶ Start Trainer to initialize '" + curSlug + "'." + presetTxt;
+          }
+        }
+
+        if (st && statusRes && statusRes.ok) {
+          var activeCount = trainers.filter(function (t) { return t.running; }).length;
+          st.textContent = activeCount > 0
+            ? (activeCount + " trainer(s) active · Monitoring '" + curSlug + "'")
+            : ("Brain Trainer ready · '" + curSlug + "' idle");
+        }
+
+        var box = $("trLogBox");
+        if (box && logRes) {
+          var nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+          var txt = logRes.log || (running ? "Trainer starting up… waiting for log output." : "No trainer log yet for '" + curSlug + "'.");
+          var changed = box.textContent !== txt;
+          if (changed) box.textContent = txt;
+          var autoChk = $("trAutoScroll");
+          if (autoChk && autoChk.checked && (changed || nearBottom)) {
+            box.scrollTop = box.scrollHeight;
+          }
+        }
+        return running;
+      }
+
+      function pollTrainerOnce() {
+        if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
+        if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
+        var topic = activeTrainerTopic();
+        Promise.all([
+          FG.api.trainerStatus(base),
+          FG.api.trainerLog(base, topic, 400),
+        ]).then(function (pair) {
+          var isRun = applyTrainerSnapshot(pair[0], pair[1]);
+          if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
+          state.trainerLogTimer = setTimeout(pollTrainerOnce, isRun ? 1500 : 4000);
+        });
+      }
+
+      fetchTrainerModels(true);
+      pollTrainerOnce();
     }
 
     if ($("btnRecordDemo")) {
@@ -3779,14 +4722,24 @@
           if ($("settingsMenu")) $("settingsMenu").classList.add("hidden");
           renderPopup(null);
           renderOpsDrawer();
-        } else if (state.opsPollTimer) {
-          clearTimeout(state.opsPollTimer);
-          state.opsPollTimer = null;
+        } else {
+          if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+          if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
+          if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
         }
+      };
+    }
+    if ($("btnTrainerQuick")) {
+      $("btnTrainerQuick").onclick = function () {
+        setUiMode(true);
+        if ($("controlPanel")) $("controlPanel").classList.remove("hidden");
+        setPanelTab("trainer");
       };
     }
     if ($("btnCloseOps")) $("btnCloseOps").onclick = function () {
       if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
+      if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
+      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
       $("opsDrawer").classList.add("hidden");
     };
     if ($("tabOpsPokes")) $("tabOpsPokes").onclick = function () { setOpsTabActive("pokes"); };
@@ -3794,6 +4747,7 @@
     if ($("tabOpsSelf")) $("tabOpsSelf").onclick = function () { setOpsTabActive("self"); };
     if ($("tabOpsSim")) $("tabOpsSim").onclick = function () { setOpsTabActive("sim"); };
     if ($("tabOpsRsi")) $("tabOpsRsi").onclick = function () { setOpsTabActive("rsi"); };
+    if ($("tabOpsTrainer")) $("tabOpsTrainer").onclick = function () { setOpsTabActive("trainer"); };
     if ($("chkDemoMode")) {
       $("chkDemoMode").onchange = function () {
         FG.demoMode = !!$("chkDemoMode").checked;
@@ -3936,6 +4890,340 @@
         syncNavbarZoom();
       };
     }
+
+    // Unified Apple/DJI Control Panel, Simple/Advanced Modes, Dream Lab & Collision Audit
+    function setUiMode(isAdv) {
+      document.body.classList.toggle("ui-advanced", !!isAdv);
+      if ($("btnModeSimple")) $("btnModeSimple").classList.toggle("active", !isAdv);
+      if ($("btnModeAdvanced")) $("btnModeAdvanced").classList.toggle("active", !!isAdv);
+      try { localStorage.setItem("locira-ui-mode", isAdv ? "advanced" : "simple"); } catch (_) {}
+      if (!isAdv) {
+        var curTab = document.querySelector(".cp-tab.active");
+        var tabName = curTab ? curTab.getAttribute("data-cp-tab") : "explore";
+        if (tabName === "dreamlab" || tabName === "trainer" || tabName === "retrace" || tabName === "brains") {
+          setPanelTab("explore");
+        }
+      }
+    }
+
+    function mountOpsInto(hostId, opsTabName) {
+      var host = $(hostId);
+      var drawer = $("opsDrawer");
+      if (host && drawer && drawer.parentNode !== host) {
+        host.appendChild(drawer);
+      }
+      if (drawer) drawer.classList.remove("hidden");
+      if (opsTabName) setOpsTabActive(opsTabName);
+    }
+
+    function resolveDreamBase() {
+      return (state.data && state.data.baseUrl) ||
+        (window.location && /^https?:/.test(window.location.origin) ? window.location.origin : "");
+    }
+
+    function loadDreamProposals() {
+      var list = $("dreamProposalsList");
+      var st = $("dreamProposalsStatus");
+      var base = resolveDreamBase();
+      if (!list) return;
+      if (!base) {
+        list.innerHTML = '<div class="set-status">Live server required for Dream proposals.</div>';
+        return;
+      }
+      if (st) st.textContent = "Loading pending proposals…";
+      FG.api.dreamProposals(base, "pending").then(function (res) {
+        var props = (res && res.proposals) || [];
+        var badge = $("panelBadge");
+        if (badge) {
+          badge.textContent = String(props.length);
+          badge.classList.toggle("hidden", props.length === 0);
+        }
+        if (st) st.textContent = props.length + " pending proposal(s)";
+        list.innerHTML = "";
+        if (!props.length) {
+          list.innerHTML = '<div class="set-status">No pending Dream proposals.</div>';
+          return;
+        }
+        props.forEach(function (p) {
+          var card = document.createElement("div");
+          card.className = "ops-card";
+          var title = document.createElement("div");
+          title.className = "ops-card-title";
+          title.textContent = "#" + p.id + " · " + p.kind + " (" + p.target_store + ")";
+          card.appendChild(title);
+
+          var reason = document.createElement("div");
+          reason.className = "ops-card-meta";
+          reason.textContent = p.reason || "";
+          card.appendChild(reason);
+
+          if (p.kind === "repo_patch") {
+            var badgeEl = document.createElement("div");
+            badgeEl.style.marginBottom = "6px";
+            badgeEl.innerHTML = (p.test_passed ? '<span class="pass-badge">TEST PASS</span>' : '<span class="fail-badge">TEST FAIL</span>') +
+              (p.test_cmd ? ' <code style="font-size:10.5px;color:#94a3b8;">' + String(p.test_cmd).replace(/</g, "&lt;") + "</code>" : "");
+            card.appendChild(badgeEl);
+            if (p.diff_patch) {
+              var pre = document.createElement("pre");
+              pre.className = "diff-pre";
+              pre.textContent = p.diff_patch;
+              card.appendChild(pre);
+            }
+            if (p.test_output) {
+              var det = document.createElement("details");
+              det.innerHTML = '<summary style="cursor:pointer;font-size:11px;color:#94a3b8;">Test Output</summary>';
+              var outPre = document.createElement("pre");
+              outPre.className = "diff-pre";
+              outPre.textContent = p.test_output;
+              det.appendChild(outPre);
+              card.appendChild(det);
+            }
+          } else {
+            var preview = document.createElement("div");
+            preview.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0;font-size:11px;";
+            var srcBox = document.createElement("div");
+            srcBox.className = "cp-card";
+            srcBox.style.padding = "6px 8px";
+            srcBox.innerHTML = "<b>Sources</b><div>" + ((p.source_ids || []).join(", ") || "—") + "</div>";
+            var propBox = document.createElement("div");
+            propBox.className = "cp-card";
+            propBox.style.padding = "6px 8px";
+            var propTitle = (p.proposed_item && p.proposed_item.title) ? p.proposed_item.title : (p.kind === "demote_playbook" ? "Demote to Probationary" : "Proposed Update");
+            propBox.innerHTML = "<b>Proposed</b><div>" + String(propTitle).replace(/</g, "&lt;") + "</div>";
+            preview.appendChild(srcBox);
+            preview.appendChild(propBox);
+            card.appendChild(preview);
+          }
+
+          var acts = document.createElement("div");
+          acts.className = "ops-card-actions";
+          if (p.kind === "repo_patch") {
+            var btnPatch = document.createElement("button");
+            btnPatch.className = "btn btn-sm btn-accent";
+            btnPatch.textContent = "Apply Patch";
+            btnPatch.onclick = function () {
+              FG.api.dreamApplyPatch(base, p.id).then(function () {
+                loadDreamProposals();
+                loadBrain(state.filters.priv);
+              });
+            };
+            acts.appendChild(btnPatch);
+          } else {
+            var btnApp = document.createElement("button");
+            btnApp.className = "btn btn-sm btn-accent";
+            btnApp.textContent = "Approve";
+            btnApp.onclick = function () {
+              FG.api.dreamApprove(base, p.id).then(function () {
+                loadDreamProposals();
+                loadBrain(state.filters.priv);
+              });
+            };
+            acts.appendChild(btnApp);
+          }
+          var btnRej = document.createElement("button");
+          btnRej.className = "btn btn-sm";
+          btnRej.textContent = "Reject";
+          btnRej.onclick = function () {
+            FG.api.dreamReject(base, p.id).then(loadDreamProposals);
+          };
+          acts.appendChild(btnRej);
+          card.appendChild(acts);
+          list.appendChild(card);
+        });
+      });
+    }
+
+    function loadDreamRuns() {
+      var list = $("dreamRunsList");
+      var base = resolveDreamBase();
+      if (!list) return;
+      if (!base) {
+        list.innerHTML = '<div class="set-status">Live server required for Dream runs.</div>';
+        return;
+      }
+      FG.api.dreamRuns(base).then(function (res) {
+        var runs = (res && res.runs) || [];
+        list.innerHTML = "";
+        if (!runs.length) {
+          list.innerHTML = '<div class="set-status">No Dream runs recorded yet.</div>';
+          return;
+        }
+        runs.forEach(function (r) {
+          var card = document.createElement("div");
+          card.className = "ops-card";
+          var ts = r.started_at ? new Date(r.started_at * 1000).toLocaleString() : "";
+          card.innerHTML = '<div class="ops-card-title">Run #' + r.id + " · " + r.store_target + " (" + r.status + ')</div>' +
+            '<div class="ops-card-meta">' + String(r.model || "").replace(/</g, "&lt;") + " · ops: " + (r.ops_count || 0) + " · " + ts + "</div>";
+          if (r.status !== "rolled_back") {
+            var acts = document.createElement("div");
+            acts.className = "ops-card-actions";
+            var rb = document.createElement("button");
+            rb.className = "btn btn-sm";
+            rb.textContent = "Rollback Run";
+            rb.onclick = function () {
+              FG.api.dreamRollback(base, r.id, r.store_target).then(function () {
+                loadDreamRuns();
+                loadBrain(state.filters.priv);
+              });
+            };
+            acts.appendChild(rb);
+            card.appendChild(acts);
+          }
+          list.appendChild(card);
+        });
+      });
+    }
+
+    function setPanelTab(tabName) {
+      document.querySelectorAll(".cp-tab").forEach(function (t) {
+        t.classList.toggle("active", t.getAttribute("data-cp-tab") === tabName);
+      });
+      document.querySelectorAll(".cp-body > .cp-pane").forEach(function (p) {
+        p.classList.toggle("hidden", p.getAttribute("data-cp-pane") !== tabName);
+      });
+      if (tabName === "review") {
+        loadDreamProposals();
+      } else if (tabName === "settings") {
+        if ($("settingsMenu")) $("settingsMenu").classList.remove("hidden");
+        setSettingsTab(state.settingsTab);
+        populateHermesProfileSelect(state.savedHermesProfile);
+      } else if (tabName === "dreamlab") {
+        loadDreamRuns();
+      } else if (tabName === "trainer") {
+        mountOpsInto("opsHostTrainer", "trainer");
+      } else if (tabName === "retrace") {
+        if ($("retraceDrawer")) $("retraceDrawer").classList.remove("hidden");
+        loadTraces();
+      } else if (tabName === "brains") {
+        if ($("brainsModal")) $("brainsModal").classList.remove("hidden");
+        renderBrainsModal();
+      }
+    }
+
+    document.querySelectorAll(".cp-tab").forEach(function (t) {
+      t.onclick = function () { setPanelTab(t.getAttribute("data-cp-tab")); };
+    });
+
+    if ($("btnModeSimple")) $("btnModeSimple").onclick = function () { setUiMode(false); };
+    if ($("btnModeAdvanced")) $("btnModeAdvanced").onclick = function () { setUiMode(true); };
+    if ($("btnPanelToggle")) {
+      $("btnPanelToggle").onclick = function () {
+        if (!$("controlPanel")) return;
+        var isHidden = $("controlPanel").classList.toggle("hidden");
+        if (!isHidden) {
+          var active = document.querySelector(".cp-tab.active");
+          setPanelTab(active ? active.getAttribute("data-cp-tab") : "explore");
+        }
+      };
+    }
+
+    // Review sub-pills
+    function setReviewSub(mode) {
+      if ($("subRevProposals")) $("subRevProposals").classList.toggle("btn-accent", mode === "proposals");
+      if ($("subRevPokes")) $("subRevPokes").classList.toggle("btn-accent", mode === "pokes");
+      if ($("subRevDiscoveries")) $("subRevDiscoveries").classList.toggle("btn-accent", mode === "discoveries");
+      if ($("revProposalsPane")) $("revProposalsPane").classList.toggle("hidden", mode !== "proposals");
+      if ($("opsHostReview")) $("opsHostReview").classList.toggle("hidden", mode === "proposals");
+      if (mode === "proposals") loadDreamProposals();
+      else mountOpsInto("opsHostReview", mode);
+    }
+    if ($("subRevProposals")) $("subRevProposals").onclick = function () { setReviewSub("proposals"); };
+    if ($("subRevPokes")) $("subRevPokes").onclick = function () { setReviewSub("pokes"); };
+    if ($("subRevDiscoveries")) $("subRevDiscoveries").onclick = function () { setReviewSub("discoveries"); };
+    if ($("btnRefreshDreamProposals")) $("btnRefreshDreamProposals").onclick = loadDreamProposals;
+    if ($("btnRefreshDreamRuns")) $("btnRefreshDreamRuns").onclick = loadDreamRuns;
+
+    // Retrace sub-pills
+    function setRetraceSub(mode) {
+      if ($("subRtCalls")) $("subRtCalls").classList.toggle("btn-accent", mode === "calls");
+      if ($("subRtSelf")) $("subRtSelf").classList.toggle("btn-accent", mode === "self");
+      if ($("subRtSim")) $("subRtSim").classList.toggle("btn-accent", mode === "sim");
+      if ($("subRtRsi")) $("subRtRsi").classList.toggle("btn-accent", mode === "rsi");
+      if ($("rtDrawerHost")) $("rtDrawerHost").classList.toggle("hidden", mode !== "calls");
+      if ($("opsHostRetrace")) $("opsHostRetrace").classList.toggle("hidden", mode === "calls");
+      if (mode === "calls") {
+        if ($("retraceDrawer")) $("retraceDrawer").classList.remove("hidden");
+        loadTraces();
+      } else {
+        mountOpsInto("opsHostRetrace", mode);
+      }
+    }
+    if ($("subRtCalls")) $("subRtCalls").onclick = function () { setRetraceSub("calls"); };
+    if ($("subRtSelf")) $("subRtSelf").onclick = function () { setRetraceSub("self"); };
+    if ($("subRtSim")) $("subRtSim").onclick = function () { setRetraceSub("sim"); };
+    if ($("subRtRsi")) $("subRtRsi").onclick = function () { setRetraceSub("rsi"); };
+
+    // Brains sub-pills
+    function setBrainsSub(mode) {
+      if ($("subBrManage")) $("subBrManage").classList.toggle("btn-accent", mode === "manage");
+      if ($("subBrHelp")) $("subBrHelp").classList.toggle("btn-accent", mode === "help");
+      if ($("brainsHostPane")) $("brainsHostPane").classList.toggle("hidden", mode !== "manage");
+      if ($("helpHostPane")) $("helpHostPane").classList.toggle("hidden", mode !== "help");
+      if (mode === "manage") {
+        if ($("brainsModal")) $("brainsModal").classList.remove("hidden");
+        renderBrainsModal();
+      } else if ($("helpModal")) {
+        $("helpModal").classList.remove("hidden");
+        setHelpTab(state.helpTab);
+      }
+    }
+    if ($("subBrManage")) $("subBrManage").onclick = function () { setBrainsSub("manage"); };
+    if ($("subBrHelp")) $("subBrHelp").onclick = function () { setBrainsSub("help"); };
+
+    // Collisions Only filter
+    if ($("fCollisionsOnly")) {
+      $("fCollisionsOnly").onchange = function (e) {
+        state.filters.collisionsOnly = !!e.target.checked;
+        if (state.brain && state.brain.setCollisionsOnly) {
+          state.brain.setCollisionsOnly(state.filters.collisionsOnly);
+        }
+        applyFilters();
+      };
+    }
+
+    // Run Collision Audit triggers
+    function triggerCollisionAudit(statusElId, btnEl) {
+      var base = resolveDreamBase();
+      var stEl = $(statusElId);
+      if (!base) {
+        if (stEl) stEl.textContent = "Live server required.";
+        return;
+      }
+      if (btnEl) btnEl.disabled = true;
+      if (stEl) stEl.textContent = "Running topic-clustered collision audit…";
+      FG.api.dreamAuditCollisions(base).then(function (r) {
+        if (btnEl) btnEl.disabled = false;
+        if (r && r.error) {
+          if (stEl) stEl.textContent = "Audit error: " + r.error;
+          return;
+        }
+        if (stEl) stEl.textContent = "Done — " + ((r && r.edges_upserted) || 0) + " collision edge(s) upserted.";
+        loadDreamRuns();
+        loadDreamProposals();
+        loadBrain(state.filters.priv);
+      }).catch(function (err) {
+        if (btnEl) btnEl.disabled = false;
+        if (stEl) stEl.textContent = "Audit failed: " + err;
+      });
+    }
+    if ($("btnRunCollisionAudit")) $("btnRunCollisionAudit").onclick = function () { triggerCollisionAudit("collisionAuditStatus", $("btnRunCollisionAudit")); };
+    if ($("btnDreamLabAudit")) $("btnDreamLabAudit").onclick = function () { triggerCollisionAudit("dreamLabStatus", $("btnDreamLabAudit")); };
+
+    // Dream settings persistence
+    if ($("setDreamEnabled")) $("setDreamEnabled").onchange = function (e) { patchStore({ "dream.enabled": !!e.target.checked }); };
+    if ($("setDreamAuditEnabled")) $("setDreamAuditEnabled").onchange = function (e) { patchStore({ "dream.collision_audit_enabled": !!e.target.checked }); };
+    if ($("setDreamWriteMode")) $("setDreamWriteMode").onchange = function (e) { patchStore({ "dream.project_write_mode": e.target.value }); };
+    if ($("setDreamSandboxBackend")) $("setDreamSandboxBackend").onchange = function (e) { patchStore({ "dream.sandbox_backend": e.target.value }); };
+    if ($("setDreamMaxConsolidations")) $("setDreamMaxConsolidations").onchange = function (e) { patchStore({ "dream.max_consolidations_per_run": Number(e.target.value) || 15 }); };
+
+    // Restore persisted Simple/Advanced mode + load badge count
+    try {
+      setUiMode(localStorage.getItem("locira-ui-mode") === "advanced");
+    } catch (_) {
+      setUiMode(false);
+    }
+    state.refreshDreamProposals = loadDreamProposals;
+    loadDreamProposals();
   }
 
   window.addEventListener("DOMContentLoaded", boot);

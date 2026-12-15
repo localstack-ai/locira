@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+static JSONL_TMP_NONCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonlLesson {
@@ -16,6 +19,8 @@ pub struct JsonlLesson {
     pub verification_check: Option<String>,
     pub success_count: i64,
     pub failure_count: i64,
+    #[serde(default)]
+    pub partial_count: i64,
     pub distinct_sessions: i64,
     pub distinct_projects: i64,
 }
@@ -53,6 +58,12 @@ pub struct JsonlRecord {
     pub lesson: Option<JsonlLesson>,
     #[serde(default)]
     pub anchors: Vec<String>,
+    #[serde(default = "default_metadata_json")]
+    pub metadata_json: String,
+}
+
+fn default_metadata_json() -> String {
+    "{}".to_string()
 }
 
 pub fn append_record_atomic(path: &Path, rec: &JsonlRecord) -> Result<()> {
@@ -71,7 +82,11 @@ pub fn write_records_atomic(path: &Path, records: &HashMap<String, JsonlRecord>)
     let mut list: Vec<&JsonlRecord> = records.values().collect();
     list.sort_by(|a, b| a.uid.cmp(&b.uid).then_with(|| a.created_at.cmp(&b.created_at)));
 
-    let tmp = path.with_extension("jsonl.tmp");
+    let tmp = path.with_extension(format!(
+        "jsonl.{}.{}.tmp",
+        std::process::id(),
+        JSONL_TMP_NONCE.fetch_add(1, AtomicOrdering::Relaxed)
+    ));
     {
         let mut f = OpenOptions::new()
             .create(true)
@@ -96,18 +111,25 @@ pub fn read_records_dedup(path: &Path) -> Result<HashMap<String, JsonlRecord>> {
     }
     let f = File::open(path)?;
     let reader = BufReader::new(f);
-    for line in reader.lines() {
+    for (line_idx, line) in reader.lines().enumerate() {
         let line = line?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(rec) = serde_json::from_str::<JsonlRecord>(trimmed) {
-            match map.get(&rec.uid) {
+        match serde_json::from_str::<JsonlRecord>(trimmed) {
+            Ok(rec) => match map.get(&rec.uid) {
                 Some(existing) if existing.updated_at > rec.updated_at => {}
                 _ => {
                     map.insert(rec.uid.clone(), rec);
                 }
+            },
+            Err(err) => {
+                eprintln!(
+                    "Warning: skipping malformed JSONL line {} in {}: {err}",
+                    line_idx + 1,
+                    path.display()
+                );
             }
         }
     }

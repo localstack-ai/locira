@@ -3,6 +3,23 @@ use super::*;
 impl DualBrainStore {
     // ==================== Attention Layer ("Pokes") ====================
 
+    pub(super) fn close_probationary_lesson_poke(
+        &self,
+        target: StoreTarget,
+        item_id: i64,
+        now: i64,
+    ) {
+        let key = format!("probationary_lesson:{}:{item_id}", target.as_str());
+        let _ = self.permanent_db.write(|conn| {
+            conn.execute(
+                "UPDATE attention_items SET status = 'done', updated_at = ?1
+                 WHERE dedupe_key = ?2 AND status IN ('open', 'snoozed', 'in_flight')",
+                params![now, key],
+            )?;
+            Ok(())
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_attention_item(
         &self,
@@ -261,8 +278,7 @@ impl DualBrainStore {
                     "SELECT i.id, i.title, l.trigger_pattern, i.last_accessed, i.created_at, i.project_uid
                      FROM lessons l
                      JOIN items i ON i.id = l.item_id
-                     WHERE i.deleted_at IS NULL AND i.quarantined = 0 AND l.stage = 'probationary'
-                     LIMIT 50",
+                     WHERE i.deleted_at IS NULL AND i.quarantined = 0 AND l.stage = 'probationary'",
                 )?;
                 Ok(stmt
                     .query_map([], |r| {
@@ -271,6 +287,7 @@ impl DualBrainStore {
                     .filter_map(|r| r.ok())
                     .collect())
             })?;
+            let active_prob_ids: HashSet<i64> = prob_rows.iter().map(|r| r.0).collect();
             for (item_id, title, trigger, last_acc, created_at, p_uid) in prob_rows {
                 let rec = attention::recency(last_acc, created_at, now);
                 let score = attention::score_poke(0.55, 0.72, rec);
@@ -291,6 +308,41 @@ impl DualBrainStore {
                 )?;
                 upserted += 1;
             }
+            // Auto-close any open/snoozed probationary_lesson pokes whose lesson is no longer probationary
+            let proj_uid_filter = self.project_uid.clone();
+            let _ = self.permanent_db.write(|conn| {
+                let open_pokes: Vec<(i64, Option<i64>)> = if store_lbl == "permanent" {
+                    let mut stmt = conn.prepare(
+                        "SELECT id, source_item_id FROM attention_items
+                         WHERE kind = 'probationary_lesson' AND source_store = 'permanent'
+                           AND status IN ('open', 'snoozed', 'in_flight')",
+                    )?;
+                    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .filter_map(|r| r.ok())
+                        .collect()
+                } else if let Some(ref puid) = proj_uid_filter {
+                    let mut stmt = conn.prepare(
+                        "SELECT id, source_item_id FROM attention_items
+                         WHERE kind = 'probationary_lesson' AND source_store = 'project'
+                           AND project_uid = ?1 AND status IN ('open', 'snoozed', 'in_flight')",
+                    )?;
+                    stmt.query_map(params![puid], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .filter_map(|r| r.ok())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for (poke_id, src_id_opt) in open_pokes {
+                    let still_prob = src_id_opt.is_some_and(|sid| active_prob_ids.contains(&sid));
+                    if !still_prob {
+                        conn.execute(
+                            "UPDATE attention_items SET status = 'done', updated_at = ?1 WHERE id = ?2",
+                            params![now, poke_id],
+                        )?;
+                    }
+                }
+                Ok(())
+            });
 
             // 3. Stale anchored files
             let stale_rows: Vec<(i64, String, String, Option<String>, i64)> = db.read(|conn| {
@@ -298,7 +350,7 @@ impl DualBrainStore {
                     "SELECT i.id, i.title, a.file_path, i.project_uid, a.last_checked_at
                      FROM file_anchors a
                      JOIN items i ON i.id = a.item_id
-                     WHERE i.deleted_at IS NULL AND a.status = 'stale'
+                     WHERE i.deleted_at IS NULL AND a.status IN ('stale', 'changed', 'missing')
                      LIMIT 50",
                 )?;
                 Ok(stmt
@@ -333,7 +385,9 @@ impl DualBrainStore {
                     "SELECT p.id, p.code, p.root_cause, a.missed_json, p.updated_at
                      FROM sim_problems p
                      JOIN sim_attempts a ON a.problem_id = p.id
-                     WHERE p.status = 'open' AND a.missed_json != '[]' AND a.missed_json != ''
+                     WHERE p.status = 'open'
+                       AND a.id = (SELECT MAX(sa.id) FROM sim_attempts sa WHERE sa.problem_id = p.id)
+                       AND a.missed_json != '[]' AND a.missed_json != ''
                      ORDER BY a.created_at DESC
                      LIMIT 50",
                 )?;

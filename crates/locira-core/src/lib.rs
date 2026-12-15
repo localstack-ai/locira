@@ -3,6 +3,7 @@ pub mod attention;
 pub mod belief;
 pub mod brains;
 pub mod config;
+pub mod dream_sandbox;
 pub mod mastery;
 pub mod region;
 pub mod researcher;

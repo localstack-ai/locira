@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.1-emerald.svg" alt="Version v1.1.1" />
+  <img src="https://img.shields.io/badge/Version-v2.0.0-emerald.svg" alt="Version v2.0.0" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
 </p>
@@ -90,14 +90,46 @@ Projects change. Maybe last month your app used *Config A*, and this week you sw
 ## Watch It Think in 3D (Desktop & Meta Quest 3 VR/MR)
 
 <p align="center">
-  <img src="./docs/assets/locira-brain-viewer-v1.1.png" alt="Locira 3D Living Brain Visualizer" width="100%" />
+  <img src="./docs/assets/locira-brain-viewer-v1.1.png" alt="Locira Apple/DJI Single-Panel 3D Living Brain Visualizer" width="100%" />
 </p>
 
-<p align="center"><em>Run <code>./scripts/open-viewer.sh</code> to open the 3D Brain Viewer and watch signals fire across brain lobes in real time.</em></p>
+<p align="center"><em>Simple Mode: floating top pill + unified collapsible right-hand drawer (<code>./scripts/open-viewer.sh</code>).</em></p>
 
-- **Live Glowing Brain & Replay Mode:** Watch beams light up as the 7 helpers find memories, switch between the anatomical 3D brain and a 7-cluster **Semantic 3D** map, or replay any of the last **50** searches step by step with play/pause and speed controls.
-- **One-Click Backups & 7-Tab Settings:** Tune how Locira behaves, turn individual project brains on/off, or download a single `.tar.gz` backup of your whole brain and settings anytime.
-- **Meta Quest 3 VR & Mixed Reality:** Hit **Enter MR** on a Quest 3 to float a 1-meter holographic brain right in your room, point with controllers or hand pinches, and open memory cards in mid-air (`./scripts/start-vr-https.sh`).
+<p align="center">
+  <img src="./docs/assets/locira-memory-firing.gif" alt="Locira 3D Memory Firing — 2s electric bolt, 2s fade, 5s auto-reset" width="88%" />
+</p>
+
+<p align="center">
+  <em>Non-freezing electric synapse firing (2s bolt → 2s fade → automatic return to calm idle at 5s — <a href="./docs/assets/locira-memory-firing.mp4">watch full MP4</a>).</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/assets/locira-ui-advanced-dreamlab.png" alt="Advanced Mode — Dream Lab & Collision Audit" width="100%" /><br/>
+      <sub><strong>Advanced Mode &amp; Dream Lab:</strong> run history, single-click rollback &amp; collision synapses</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/assets/locira-node-inspector-schema.png" alt="Node Inspector — Model Schema & Cross-Memory Collisions" width="100%" /><br/>
+      <sub><strong>Node Inspector:</strong> structured <code>Model Schema</code> &amp; clickable <code>Cross-Memory Collisions</code></sub>
+    </td>
+  </tr>
+</table>
+
+- **Apple/DJI Single-Panel Interface (`Simple` & `Advanced` Modes):** One floating glass top pill (`Locira` status, live firing pill, instant search/recall, layer toggles, `Simple | Advanced` switch, and `Panel` toggle) plus a single unified right-hand drawer and non-overlapping left Node Inspector (`Explore`, `Actions`, `Review`, `Settings` in Simple mode; unlocking `Dream Lab`, `Trainer`, `Retrace`, and `Brains` in Advanced mode).
+- **Non-Freezing 5-Second Synapse Firing:** Selecting a neuron or triggering a recall sends bright 3D electric bolts along white-matter and collision pathways for `2s`, fades smoothly over `2s`, and **automatically resets 100% back to calm idle after `5s`** with zero manual clearing required.
+- **One-Click Backups & 7-Tab Cognitive Tuner:** Tune all 7 Intern weights, Mastery Gate rules, `[dream]` safety policies, turn individual project brains on/off, or download a single `.tar.gz` backup of your whole brain and settings anytime.
+- **Meta Quest 3 VR & Mixed Reality:** Hit **Mixed Reality** on a Quest 3 to float a 1-meter holographic brain right in your room, point with controllers or hand pinches, and open memory cards in mid-air (`./scripts/start-vr-https.sh`).
+
+---
+
+## What's New in v2.0.0
+
+- **Ephemeral Dream Lab, Bi-Temporal Tidying & Single-Transaction Rollback (`dream_sandbox.rs`, `dream.rs`):** OS-isolated execution wrapper (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) lets dreaming agents run verification checks and test patches safely against read-only live repos. Rust-enforced guardrails keep `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks out of auto-mutations by staging them in `dream_proposals`, while unpinned episodes/facts support single-transaction `locira dream rollback <run_id>`.
+- **Revolving Offline Cross-Chunk Collision Audit & L2 Caveat Co-Packing (`sleep_llm.rs`, `researcher.rs`):** Sleep consolidation automatically runs a revolving-cursor (`meta.collision_audit_cursor`) topic-cluster audit detecting `collides_at_limit`, `incompatible_parameterization`, `caveat_for`, and `contradicts` edges plus structured `model_schema` constraints. `LeadResearcher` co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` directly beneath top-ranked L2 memories without leaking raw `#ID`s.
+- **Overnight Multimodal Brain Trainer & Primary-Source arXiv Verification (`trainer/`, `Brain Trainer` UI tab):** Train isolated sub-brain `.ctxpack` plugins from curated presets or freeform questions with Phase-0 web surveys, configurable research sampling styles (`exact`, `balanced`, `creative`, `frontier`), full arXiv equation/MathML verification (`trainer/arxiv_reader.py`), and `.locira/media_staging/` multimodal ingestion.
+- **Apple/DJI-Style 3D Living Brain Remodel (`crates/locira-server/ui/`):** Clean single-panel `Simple | Advanced` interface with live collision-synapse filtering, Dream Lab proposal/rollback controls, Node Inspector schema/collision cards, and 5-second auto-resetting synapse bolts.
+- **Pi Coding Agent Extension & Hardening (`plugins/pi/locira.ts`, [Spec](./docs/LOCIRA_V2_0_0_SPEC.md)):** Cross-harness TypeScript extension with host binary discovery + `--session --delta`, loopback CORS/`Origin` mutation lockdown, atomic SQLite snapshot staging, bounded gzip pack decoding, ONNX query-truncation fixes, and multi-layer 3D UI routing.
 
 ---
 
@@ -124,6 +156,7 @@ All tests below ran locally with **zero cloud API calls** — see the **[Technic
 | Test | What It Measured | Normal AI Search | **With Locira** |
 | :--- | :--- | :---: | :---: |
 | **Lean 4 Proof Arena (`5` exams)** | Solving 12 formal math proofs in Docker (`Inkling-2-Mini-IQ4R`) | `12/12` (`16.7` turns, `197` tools) | **`58/60` (`96.7%`) · `19.6%` fewer turns & `22.5%` fewer tool calls** |
+| **Stochastic Calculus A/B (`60` cycles)** | Novel Itô–Stratonovich SDEs & limit caveats (`Qwen4-35B-A3B-Unbound`, 10-Q scored A/B) | `68.3%` baseline | **`78.3%` (`+10.0 pp`) · `1,886` collision edges & `660` schemas** |
 | **`LoCoMo` Memory Exam (`1,986` Qs)** | Remembering long multi-week conversations (`Qwen4-35B`) | `60.7%` | **`71.5%`** (`+10.8` points, `36.5 ms` CPU) |
 | **`LongMemEval-S` (`500` Qs)** | Multi-chat memory & timeline reasoning (`Qwen4-35B`) | `66.0%` | **`76.4%`** (`+10.4` points, wins all 6 types) |
 | **3-Era Changing APIs (`36` Python tests)** | Using the right code version after 3 breaking updates | `30.6%` (`11/36`) | **`100.0%` (`36/36`)** — even on a 3B CPU model! |
@@ -160,8 +193,19 @@ locira recall "API format" --json
 **Helpful extras:**
 - **Connect to your AI coding apps:** `./scripts/setup-locira.sh` (connects up to 11 tools like Hermes, Claude Code, Codex, Gemini CLI, OpenCode, Pi, Cursor, and more)
 - **Start automatically on boot:** `./scripts/install-autostart.sh`
-- **Clean up & organize memories:** `locira sleep`
+- **Clean up, consolidate & audit collisions:** `locira sleep`
+- **Inspect & manage Dream Lab runs / proposals:** `locira dream status`, `locira dream proposals`, `locira dream approve <id|--all>`, `locira dream reject <id>`, `locira dream apply-patch <id>`, `locira dream rollback <run_id>`
 - **Open in Meta Quest 3 VR/MR:** `./scripts/start-vr-https.sh`
+
+---
+
+## Ephemeral Dream Lab & Offline Collision Engine
+
+Locira includes an OS-isolated **Ephemeral Dream Lab** (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) and a **Revolving Offline Collision Audit**:
+- **Bi-Temporal Tidying & Guardrails:** Unpinned episodes/facts can be consolidated or superseded with single-transaction rollback (`locira dream rollback <run_id>`), while `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks are automatically staged in `dream_proposals` for human approval (`locira dream approve <id>`).
+- **Revolving Cross-Chunk Collision Audit:** Advances a `collision_audit_cursor` across all active memories (pooling cross-topic singletons) to detect `collides_at_limit`, `incompatible_parameterization`, `caveat_for`, and `contradicts` edges plus structured `model_schema` metadata.
+- **Recall Co-Packing:** `LeadResearcher` co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` directly beneath top-ranked L2 memories without leaking internal `#ID`s.
+- **Apple/DJI Single-Panel Web Viewer:** One floating top pill + one collapsible glassmorphic popout drawer (`Simple` mode: Explore, Actions, Review, Settings; `Advanced` mode: Dream Lab, Trainer, Retrace, Brains) with color-coded 3D collision synapses and non-freezing 2s electric bolt + 2s fade animations on memory recall.
 
 ---
 
@@ -171,8 +215,10 @@ locira recall "API format" --json
 - **[Train Brains, Not Models (Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Why we should train portable brains rather than static model weights
 - **[Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, math equations, schema, and full benchmark tables
 - **[Why Locira?](./docs/WHY_LOCIRA.md)** — Side-by-side comparison and `0.8B–35B` model scaling ladder
+- **[Brain Trainer User Guide](./docs/BRAIN_TRAINER_GUIDE.md)** — Standalone `.ctxpack` training, question-driven curricula, arXiv verification, and plugging sub-brains into `~/.locira`
+- **[v2.0.0 Engineering Spec](./docs/LOCIRA_V2_0_0_SPEC.md)** — Complete `v2.0.0` reliability, security, plugin, Dream Lab, collision, and UI specification
 - **[Operator & Architecture Guide](./docs/GUIDE.md)** — CLI/MCP commands, Mastery Gate rules, and setup guide
 - **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Deep dive into multimodal memory, 7-intern pipeline, and sleep
 - **[Sandboxed Self-Improvement Arena](./lab/README.md)** — Docker evaluation lab ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md))
 - **[All Benchmark Reports](./benchmarks/README.md)** — Raw scorecards (`LoCoMo`, `LongMemEval-S`, `Hard Multi-Model`, `Warm ONNX`, `11-Harness Install`)
-- **Versioning:** Tracked in [`Cargo.toml`](./Cargo.toml) (`1.1.1`) and [`CHANGELOG.md`](./CHANGELOG.md).
+- **Versioning:** Tracked in [`Cargo.toml`](./Cargo.toml) (`2.0.0`) and [`CHANGELOG.md`](./CHANGELOG.md).

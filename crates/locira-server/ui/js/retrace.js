@@ -935,7 +935,7 @@
             interns: internByNode[id] ? internByNode[id].slice() : [],
             color: f.rank === 0 ? "#fde047" : regCol,
             rankBrightness: rankBrightness,
-            score: scores[id] || scores[String(id)] || null,
+            score: scores[id] || scores[String(id)] || scores[id % 1000000000] || scores[String(id % 1000000000)] || null,
           };
         });
 

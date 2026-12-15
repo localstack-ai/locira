@@ -15,6 +15,8 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
+const MAX_BACKUP_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupFileEntry {
     pub path: String,
@@ -205,10 +207,13 @@ fn cstr_slice(field: &[u8]) -> Result<&str> {
 }
 
 fn read_tar_entries(gz_bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
-    let mut dec = GzDecoder::new(gz_bytes);
+    let mut dec = GzDecoder::new(gz_bytes).take(MAX_BACKUP_UNCOMPRESSED_BYTES + 1);
     let mut tar_bytes = Vec::new();
     dec.read_to_end(&mut tar_bytes)
         .context("Failed to decompress .tar.gz backup archive")?;
+    if tar_bytes.len() as u64 > MAX_BACKUP_UNCOMPRESSED_BYTES {
+        bail!("Backup archive exceeds 512 MiB uncompressed limit");
+    }
 
     let mut entries = BTreeMap::new();
     let mut offset = 0usize;

@@ -542,7 +542,7 @@
   }
 
   /* Build 1 merged 3D BufferGeometry of translucent curved axon tubes connecting ALL neurons to each other & brain centers. */
-  function buildMergedAxonTubes(edges, nodes, nodeById, brainScale, useSemantic) {
+  function buildMergedAxonTubes(edges, nodes, nodeById, brainScale, useSemantic, collisionsOnly) {
     var scaleRatio = Math.max(0.85, (brainScale || 6.2) / 6.2);
     var coreAnchor = new THREE.Vector3(0, 0.08 * (brainScale || 6.2), 0);
     function posOf(nd) { return useSemantic ? nd.semPos : nd.brainPos; }
@@ -552,6 +552,7 @@
     var progresses = [];
     var pulseStarts = [];
     var pulseDurs = [];
+    var fadeStarts = [];
     var pulseDirs = [];
     var baseColors = [];
     var pulseColors = [];
@@ -560,7 +561,7 @@
     var adjByNodeId = {};
     var pairSeen = {};
 
-    function addPair(srcId, dstId, baseCol, isReal) {
+    function addPair(srcId, dstId, baseCol, isReal, relName) {
       if (srcId === dstId) return;
       var k = Math.min(srcId, dstId) + ":" + Math.max(srcId, dstId);
       if (pairSeen[k]) return;
@@ -639,6 +640,7 @@
         progresses.push(v.prog);
         pulseStarts.push(-1.0);
         pulseDurs.push(0.70);
+        fadeStarts.push(-1.0);
         pulseDirs.push(1.0);
         baseColors.push(cR, cG, cB);
         pulseColors.push(0.22, 0.74, 0.97);
@@ -657,18 +659,27 @@
 
       var vertCount = positions.length / 3 - startVert;
       var tractIdx = tractEntries.length;
-      tractEntries.push({ src: srcId, dst: dstId, startVert: startVert, vertCount: vertCount });
+      tractEntries.push({ src: srcId, dst: dstId, rel: relName || "", startVert: startVert, vertCount: vertCount });
       if (!adjByNodeId[srcId]) adjByNodeId[srcId] = [];
       if (!adjByNodeId[dstId]) adjByNodeId[dstId] = [];
-      adjByNodeId[srcId].push({ tractIdx: tractIdx, neighborId: dstId, forward: true });
-      adjByNodeId[dstId].push({ tractIdx: tractIdx, neighborId: srcId, forward: false });
+      adjByNodeId[srcId].push({ tractIdx: tractIdx, neighborId: dstId, forward: true, rel: relName || "" });
+      adjByNodeId[dstId].push({ tractIdx: tractIdx, neighborId: srcId, forward: false, rel: relName || "" });
     }
 
     // 1. Add prioritized database edges with per-node degree cap so hubs never fan into a dense mesh
+    var COLLISION_COLORS = {
+      contradicts: new THREE.Color("#f43f5e"),
+      collides_at_limit: new THREE.Color("#f59e0b"),
+      incompatible_parameterization: new THREE.Color("#c084fc"),
+      caveat_for: new THREE.Color("#c084fc")
+    };
     var maxTubes = Math.min(750, Math.max(180, Math.floor(nodes.length * 2.5)));
     var maxDbDeg = useSemantic ? 3 : 4;
     var dbDeg = {};
-    var relPrio = { fixes: 4, supersedes: 4, caused_by: 4, part_of: 3, supports: 3, contradicts: 3, references_project: 3, relates_to: 2, depicts: 2, similar_to: 1 };
+    var relPrio = {
+      contradicts: 5, collides_at_limit: 5, incompatible_parameterization: 5, caveat_for: 5,
+      fixes: 4, supersedes: 4, caused_by: 4, part_of: 3, supports: 3, references_project: 3, relates_to: 2, depicts: 2, similar_to: 1
+    };
     var sortedEdges = (edges || []).slice().sort(function (ea, eb) {
       var pa = relPrio[ea.rel] || 1;
       var pb = relPrio[eb.rel] || 1;
@@ -677,12 +688,14 @@
     });
     for (var ei = 0; ei < sortedEdges.length && tractEntries.length < maxTubes; ei++) {
       var e = sortedEdges[ei];
+      var isColl = !!COLLISION_COLORS[e.rel];
+      if (collisionsOnly && !isColl) continue;
       var a = nodeById[e.src];
       var b = nodeById[e.dst];
       if (!a || !b) continue;
-      if ((dbDeg[e.src] || 0) >= maxDbDeg || (dbDeg[e.dst] || 0) >= maxDbDeg) continue;
+      if (!isColl && ((dbDeg[e.src] || 0) >= maxDbDeg || (dbDeg[e.dst] || 0) >= maxDbDeg)) continue;
       var prevCount = tractEntries.length;
-      addPair(e.src, e.dst, a.baseColor, true);
+      addPair(e.src, e.dst, isColl ? COLLISION_COLORS[e.rel] : a.baseColor, true, e.rel);
       if (tractEntries.length > prevCount) {
         dbDeg[e.src] = (dbDeg[e.src] || 0) + 1;
         dbDeg[e.dst] = (dbDeg[e.dst] || 0) + 1;
@@ -736,6 +749,7 @@
       geo.setAttribute("aProgress", new THREE.Float32BufferAttribute(progresses, 1));
       geo.setAttribute("aPulseStart", new THREE.Float32BufferAttribute(pulseStarts, 1));
       geo.setAttribute("aPulseDur", new THREE.Float32BufferAttribute(pulseDurs, 1));
+      geo.setAttribute("aFadeStart", new THREE.Float32BufferAttribute(fadeStarts, 1));
       geo.setAttribute("aPulseDir", new THREE.Float32BufferAttribute(pulseDirs, 1));
       geo.setAttribute("aBaseColor", new THREE.Float32BufferAttribute(baseColors, 3));
       geo.setAttribute("aPulseColor", new THREE.Float32BufferAttribute(pulseColors, 3));
@@ -746,7 +760,7 @@
   }
 
   /* Create 1 transient curved translucent 3D launch/return beam tube with streak attributes. */
-  function createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, brainScale, radiusMul) {
+  function createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, brainScale, radiusMul, fadeStartTime, baseOpacity) {
     var scaleRatio = Math.max(0.85, (brainScale || 6.2) / 6.2);
     var rMul = radiusMul || 1.0;
     var mid = startPos.clone().lerp(endPos, 0.5);
@@ -759,32 +773,36 @@
     var prog = new Float32Array(count);
     var pStart = new Float32Array(count);
     var pDur = new Float32Array(count);
+    var fStart = new Float32Array(count);
     var pDir = new Float32Array(count);
     var bCol = new Float32Array(count * 3);
     var pCol = new Float32Array(count * 3);
     var lit = new Float32Array(count);
     var col = new THREE.Color(colorHex || "#38bdf8");
+    var fVal = fadeStartTime != null ? fadeStartTime : (startTime + duration);
 
     for (var i = 0; i < count; i++) {
       prog[i] = uv ? uv.getX(i) : 0.5;
       pStart[i] = startTime;
       pDur[i] = duration;
+      fStart[i] = fVal;
       pDir[i] = 1.0;
       bCol[i * 3] = col.r; bCol[i * 3 + 1] = col.g; bCol[i * 3 + 2] = col.b;
       pCol[i * 3] = col.r; pCol[i * 3 + 1] = col.g; pCol[i * 3 + 2] = col.b;
-      lit[i] = 1.0;
+      lit[i] = 0.0;
     }
 
     geo.setAttribute("aProgress", new THREE.BufferAttribute(prog, 1));
     geo.setAttribute("aPulseStart", new THREE.BufferAttribute(pStart, 1));
     geo.setAttribute("aPulseDur", new THREE.BufferAttribute(pDur, 1));
+    geo.setAttribute("aFadeStart", new THREE.BufferAttribute(fStart, 1));
     geo.setAttribute("aPulseDir", new THREE.BufferAttribute(pDir, 1));
     geo.setAttribute("aBaseColor", new THREE.BufferAttribute(bCol, 3));
     geo.setAttribute("aPulseColor", new THREE.BufferAttribute(pCol, 3));
     geo.setAttribute("aLit", new THREE.BufferAttribute(lit, 1));
 
     var mat = FG.synapse.createAxonTubeMaterial();
-    mat.uniforms.uBaseOpacity.value = 0.28;
+    mat.uniforms.uBaseOpacity.value = baseOpacity != null ? baseOpacity : 0.0;
     var mesh = new THREE.Mesh(geo, mat);
     return { mesh: mesh, mat: mat };
   }
@@ -986,7 +1004,7 @@
 
       var beamGroup = new THREE.Group();
       worldGroup.add(beamGroup);
-      var beamMaterials = [];
+      var activeBeams = [];
 
       var teamConduitGroup = new THREE.Group();
       worldGroup.add(teamConduitGroup);
@@ -1016,6 +1034,9 @@
       var tractEntries = [];
       var adjByNodeId = {};
       var activeFilter = function () { return true; };
+      var collisionsOnly = false;
+      var boltSeqStart = 0;
+      var autoResetAt = 0.0;
 
       var fireMap = {};
       var litNodeMap = {};
@@ -1209,40 +1230,107 @@
           if (ch.geometry) ch.geometry.dispose();
           if (ch.material) ch.material.dispose();
         }
-        beamMaterials = [];
+        activeBeams = [];
       }
 
-      function addBeam(startPos, endPos, colorHex, startTime, duration) {
-        var b = createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, currentScale, 1.15);
+      function addBeam(startPos, endPos, colorHex, startTime, duration, fadeStart) {
+        var fEnd = fadeStart != null ? fadeStart : (startTime + duration);
+        var b = createStreakTubeMesh(startPos, endPos, colorHex, startTime, duration, currentScale, 1.15, fEnd, 0.0);
         beamGroup.add(b.mesh);
-        beamMaterials.push(b.mat);
+        activeBeams.push({ mesh: b.mesh, mat: b.mat, expiresAt: fEnd + 2.05 });
       }
 
-      function pulseTract(tractIdx, forward, colorHex, startTime, duration) {
+      function scheduleAutoReset(atTime) {
+        autoResetAt = Math.max(autoResetAt, atTime);
+      }
+
+      function resetAllFiringVisuals() {
+        autoResetAt = 0.0;
+        boltSeqStart = 0;
+        clearBeams();
+        searchFocusActive = false;
+        litNodeMap = {};
+        fireMap = {};
+        cortexDimTarget = 1.0;
+        tractMat.uniforms.uSearchFocus.value = 0.0;
+        neuronMat.uniforms.uSearchFocus.value = 0.0;
+
+        if (tractLines) {
+          var g = tractLines.geometry;
+          var aLit = g.attributes.aLit;
+          var aStart = g.attributes.aPulseStart;
+          var aFade = g.attributes.aFadeStart;
+          for (var i = 0; i < aLit.count; i++) {
+            aLit.setX(i, 0.0);
+            if (aStart) aStart.setX(i, -1.0);
+            if (aFade) aFade.setX(i, -1.0);
+          }
+          aLit.needsUpdate = true;
+          if (aStart) aStart.needsUpdate = true;
+          if (aFade) aFade.needsUpdate = true;
+        }
+
+        if (instMesh && instAttrFrozen && instAttrFire) {
+          var rd = new THREE.Object3D();
+          for (var j = 0; j < nodes.length; j++) {
+            var nd = nodes[j];
+            instAttrFrozen.setX(j, 0.0);
+            instAttrFire.setX(j, 0.0);
+            var sc = nd.visible ? nd.radius : 0.0001;
+            rd.position.copy(nd.pos);
+            rd.quaternion.copy(nd.quat);
+            rd.scale.setScalar(sc);
+            rd.updateMatrix();
+            instMesh.setMatrixAt(j, rd.matrix);
+            if (haloMesh) {
+              rd.scale.setScalar(nd.visible ? sc * 0.95 : 0.0001);
+              rd.updateMatrix();
+              haloMesh.setMatrixAt(j, rd.matrix);
+              haloMesh.setColorAt(j, nd.baseColor);
+            }
+          }
+          instAttrFrozen.needsUpdate = true;
+          instAttrFire.needsUpdate = true;
+          instMesh.instanceMatrix.needsUpdate = true;
+          if (haloMesh) {
+            haloMesh.instanceMatrix.needsUpdate = true;
+            if (haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true;
+          }
+        }
+
+        Object.keys(teamRig.members).forEach(function (k) {
+          teamRig.members[k].activeUntil = 0.0;
+        });
+
+        if (callbacks.onFiringIdle) callbacks.onFiringIdle();
+      }
+
+      function pulseTract(tractIdx, forward, colorHex, startTime, duration, fadeStart) {
         if (!tractLines) return;
         var tr = tractEntries[tractIdx];
         if (!tr) return;
         var g = tractLines.geometry;
         var aStart = g.attributes.aPulseStart;
         var aDur = g.attributes.aPulseDur;
+        var aFade = g.attributes.aFadeStart;
         var aDir = g.attributes.aPulseDir;
         var aCol = g.attributes.aPulseColor;
-        var aLit = g.attributes.aLit;
         var c = new THREE.Color(colorHex || "#38bdf8");
         var dirVal = forward ? 1.0 : -1.0;
+        var fVal = fadeStart != null ? fadeStart : (startTime + duration);
 
         for (var v = tr.startVert; v < tr.startVert + tr.vertCount; v++) {
           aStart.setX(v, startTime);
           aDur.setX(v, duration);
+          if (aFade) aFade.setX(v, fVal);
           aDir.setX(v, dirVal);
           aCol.setXYZ(v, c.r, c.g, c.b);
-          aLit.setX(v, 1.0);
         }
         aStart.needsUpdate = true;
         aDur.needsUpdate = true;
+        if (aFade) aFade.needsUpdate = true;
         aDir.needsUpdate = true;
         aCol.needsUpdate = true;
-        aLit.needsUpdate = true;
       }
 
       function clearTeamConduits() {
@@ -1289,7 +1377,7 @@
           adjByNodeId = {};
           return null;
         }
-        var tubeNet = buildMergedAxonTubes(lastEdges, nodes, nodeById, currentScale, mode === "semantic");
+        var tubeNet = buildMergedAxonTubes(lastEdges, nodes, nodeById, currentScale, mode === "semantic", collisionsOnly);
         tractEntries = tubeNet.entries;
         adjByNodeId = tubeNet.adj;
         if (tubeNet.geometry) {
@@ -1319,6 +1407,8 @@
           }
         }
         clearBeams();
+        autoResetAt = 0.0;
+        boltSeqStart = 0;
         clearTeamConduits();
         layoutTransitioning = false;
         if (instMesh) { neuronGroup.remove(instMesh); instMesh.geometry.dispose(); instMesh = null; }
@@ -1480,8 +1570,19 @@
         var elapsed = clock.elapsedTime;
         tractMat.uniforms.uTime.value = elapsed;
         neuronMat.uniforms.uTime.value = elapsed;
-        for (var bm = 0; bm < beamMaterials.length; bm++) {
-          beamMaterials[bm].uniforms.uTime.value = elapsed;
+        for (var bm = activeBeams.length - 1; bm >= 0; bm--) {
+          var ab = activeBeams[bm];
+          if (elapsed >= ab.expiresAt) {
+            beamGroup.remove(ab.mesh);
+            if (ab.mesh.geometry) ab.mesh.geometry.dispose();
+            if (ab.mat) ab.mat.dispose();
+            activeBeams.splice(bm, 1);
+          } else {
+            ab.mat.uniforms.uTime.value = elapsed;
+          }
+        }
+        if (autoResetAt > 0.0 && elapsed >= autoResetAt && !hasRetraceGlows) {
+          resetAllFiringVisuals();
         }
 
         // Smoothly lerp cortex shell opacity dim during search focus or retrace ride
@@ -1568,12 +1669,19 @@
                 dirtyHalo = true;
               }
             } else if (fire) {
-              var age = elapsed - fire.t;
-              if (age < 0.0) {
-                // Pending arrival from intern beam
+              var stT = fire.startT != null ? fire.startT : fire.t;
+              var holdT = fire.holdUntil != null ? fire.holdUntil : stT;
+              var fadeDur = fire.fadeDur != null ? fire.fadeDur : 2.0;
+              if (elapsed < stT) {
                 boost = 0.0;
-              } else if (age < 2.2) {
-                boost = Math.max(0.0, 1.0 - age / 2.2);
+              } else if (elapsed <= holdT) {
+                boost = 1.0;
+                fireScale = 1.0;
+                dirtyMatrix = true;
+                dirtyFire = true;
+                dirtyHalo = true;
+              } else if (elapsed <= holdT + fadeDur) {
+                boost = Math.pow(Math.max(0.0, 1.0 - (elapsed - holdT) / fadeDur), 1.4);
                 fireScale = boost;
                 dirtyMatrix = true;
                 dirtyFire = true;
@@ -1653,15 +1761,16 @@
         renderer.render(scene, camera);
       }
 
-      function lightNodeNowOrLater(id, colorHex, delaySec, scoresMap) {
+      function lightNodeNowOrLater(id, colorHex, delaySec, scoresMap, holdUntilTime, fadeDur) {
         var resolved = resolveNodesForId(id);
         if (!resolved.length) return;
         var fireTime = clock.elapsedTime + (delaySec || 0.0);
+        var holdUntil = holdUntilTime != null ? holdUntilTime : fireTime;
         var c = new THREE.Color(colorHex || "#38bdf8");
         resolved.forEach(function (n) {
           var nid = n.item.id;
           litNodeMap[nid] = true;
-          fireMap[nid] = { t: fireTime, color: c };
+          fireMap[nid] = { startT: fireTime, holdUntil: holdUntil, fadeDur: fadeDur != null ? fadeDur : 2.0, color: c };
           if (instAttrFireColor) instAttrFireColor.setXYZ(n.idx, c.r, c.g, c.b);
           if (scoresMap) {
             if (scoresMap[id]) n.scoreBreakdown = scoresMap[id];
@@ -1669,6 +1778,80 @@
           }
         });
         if (instAttrFireColor) instAttrFireColor.needsUpdate = true;
+      }
+
+      function firePathBoltImpl(orderedIds, colorHex) {
+        var resolvedPath = [];
+        var seen = {};
+        (orderedIds || []).forEach(function (id) {
+          var nd = resolveNodesForId(id)[0];
+          if (nd && !seen[nd.item.id]) {
+            seen[nd.item.id] = true;
+            resolvedPath.push(nd);
+          }
+        });
+        if (!resolvedPath.length) return;
+        var nowT = clock.elapsedTime;
+        var travelDur = 2.0;
+        var boltEnd = nowT + travelDur;
+        var col = colorHex || "#38bdf8";
+        scheduleAutoReset(nowT + 5.0);
+        if (resolvedPath.length === 1) {
+          lightNodeNowOrLater(resolvedPath[0].item.id, col, 0.0, null, boltEnd, 2.0);
+          return;
+        }
+        var hops = resolvedPath.length - 1;
+        var segDur = travelDur / hops;
+        for (var i = 0; i < resolvedPath.length; i++) {
+          var arriveDelay = (i / hops) * travelDur;
+          lightNodeNowOrLater(resolvedPath[i].item.id, col, arriveDelay, null, boltEnd, 2.0);
+          if (i < hops) {
+            var a = resolvedPath[i];
+            var b = resolvedPath[i + 1];
+            var segStart = nowT + arriveDelay;
+            var foundTract = null;
+            var links = adjByNodeId[a.item.id] || [];
+            for (var li = 0; li < links.length; li++) {
+              if (links[li].neighborId === b.item.id) {
+                foundTract = links[li];
+                break;
+              }
+            }
+            if (foundTract) {
+              pulseTract(foundTract.tractIdx, foundTract.forward, col, segStart, segDur, boltEnd);
+            } else {
+              addBeam(a.pos, b.pos, col, segStart, segDur, boltEnd);
+            }
+          }
+        }
+      }
+
+      function fireMemoryBoltImpl(startNodeId, colorHex) {
+        var startNd = resolveNodesForId(startNodeId)[0];
+        if (!startNd) return;
+        var path = [startNd.item.id];
+        var visited = {};
+        visited[startNd.item.id] = true;
+        var curId = startNd.item.id;
+        for (var step = 0; step < 4; step++) {
+          var links = (adjByNodeId[curId] || []).slice().sort(function (la, lb) {
+            var ca = (la.rel === "contradicts" || la.rel === "collides_at_limit" || la.rel === "incompatible_parameterization" || la.rel === "caveat_for") ? 1 : 0;
+            var cb = (lb.rel === "contradicts" || lb.rel === "collides_at_limit" || lb.rel === "incompatible_parameterization" || lb.rel === "caveat_for") ? 1 : 0;
+            return cb - ca;
+          });
+          var nextLk = null;
+          for (var j = 0; j < links.length; j++) {
+            if (!visited[links[j].neighborId]) {
+              nextLk = links[j];
+              break;
+            }
+          }
+          if (!nextLk) break;
+          visited[nextLk.neighborId] = true;
+          path.push(nextLk.neighborId);
+          curId = nextLk.neighborId;
+        }
+        firePathBoltImpl(path, colorHex || "#38bdf8");
       }
 
       return {
@@ -1721,12 +1904,13 @@
 
         beginSearchFocus: function () {
           clearBeams();
-          searchFocusActive = true;
+          searchFocusActive = false;
           litNodeMap = {};
-          fireMap = {};
-          cortexDimTarget = 0.40;
-          tractMat.uniforms.uSearchFocus.value = 1.0;
-          neuronMat.uniforms.uSearchFocus.value = 1.0;
+          cortexDimTarget = 1.0;
+          boltSeqStart = clock.elapsedTime;
+          scheduleAutoReset(clock.elapsedTime + 5.0);
+          tractMat.uniforms.uSearchFocus.value = 0.0;
+          neuronMat.uniforms.uSearchFocus.value = 0.0;
 
           if (tractLines) {
             var g = tractLines.geometry;
@@ -1739,50 +1923,30 @@
             aLit.needsUpdate = true;
             aStart.needsUpdate = true;
           }
-          if (instAttrFrozen && instAttrFire) {
+          if (instAttrFrozen) {
             for (var j = 0; j < nodes.length; j++) {
-              instAttrFrozen.setX(j, 1.0);
-              instAttrFire.setX(j, 0.0);
+              instAttrFrozen.setX(j, 0.0);
             }
             instAttrFrozen.needsUpdate = true;
-            instAttrFire.needsUpdate = true;
           }
           if (teamRig.members.researcher) {
-            teamRig.members.researcher.activeUntil = clock.elapsedTime + 1.8;
+            teamRig.members.researcher.activeUntil = clock.elapsedTime + 2.0;
           }
         },
 
         clearSearchFocus: function () {
-          clearBeams();
-          searchFocusActive = false;
-          litNodeMap = {};
-          fireMap = {};
           retraceGlowMap = {};
           hasRetraceGlows = false;
           retraceDimOverride = null;
-          cortexDimTarget = 1.0;
-          tractMat.uniforms.uSearchFocus.value = 0.0;
-          neuronMat.uniforms.uSearchFocus.value = 0.0;
-          if (tractLines) {
-            var g = tractLines.geometry;
-            var aLit = g.attributes.aLit;
-            for (var i = 0; i < aLit.count; i++) aLit.setX(i, 0.0);
-            aLit.needsUpdate = true;
-          }
-          if (instAttrFrozen && instAttrFire) {
-            for (var j = 0; j < nodes.length; j++) {
-              instAttrFrozen.setX(j, 0.0);
-              instAttrFire.setX(j, 0.0);
-            }
-            instAttrFrozen.needsUpdate = true;
-            instAttrFire.needsUpdate = true;
-          }
+          resetAllFiringVisuals();
         },
 
         fireFromIntern: function (internKey, nodeIds, colorHex) {
           var nowT = clock.elapsedTime;
+          var seqEnd = (boltSeqStart > 0 && nowT - boltSeqStart < 2.0) ? (boltSeqStart + 2.0) : (nowT + 2.0);
+          scheduleAutoReset(Math.min(nowT + 5.0, seqEnd + 3.0));
           var m = teamRig.members[internKey] || teamRig.members.researcher;
-          if (m) m.activeUntil = nowT + 2.4;
+          if (m) m.activeUntil = seqEnd;
 
           var validNodes = [];
           var seenValid = {};
@@ -1797,21 +1961,18 @@
           if (!validNodes.length) return;
           var validIds = validNodes.map(function (n) { return n.item.id; });
 
-          // Launch colored translucent tubes from intern person into top 3 entry neurons
           var entryNodes = validNodes.slice(0, 3);
           entryNodes.forEach(function (en, idx) {
             if (m && layoutMode === "brain") {
-              addBeam(m.worldAnchor, en.pos, colorHex, nowT + idx * 0.05, 0.55);
+              addBeam(m.worldAnchor, en.pos, colorHex, nowT + idx * 0.05, 0.55, seqEnd);
             }
           });
 
-          // Light entry nodes after beam arrives, then trace outward across connected axon tubes
           var delayArrive = (m && layoutMode === "brain") ? 0.42 : 0.0;
           validIds.forEach(function (id) {
-            lightNodeNowOrLater(id, colorHex, delayArrive);
+            lightNodeNowOrLater(id, colorHex, delayArrive, null, seqEnd, 2.0);
           });
 
-          // Walk 1st-hop & 2nd-hop connected tubes from entry nodes through adjByNodeId
           var hitSet = {};
           validIds.forEach(function (id) { hitSet[id] = true; });
           var tracedTracts = {};
@@ -1823,15 +1984,15 @@
               if (hitSet[lk.neighborId] || idx1 < 2) {
                 if (!tracedTracts[lk.tractIdx]) {
                   tracedTracts[lk.tractIdx] = true;
-                  pulseTract(lk.tractIdx, lk.forward, colorHex, nowT + delayArrive + 0.04, 0.65);
+                  pulseTract(lk.tractIdx, lk.forward, colorHex, nowT + delayArrive + 0.04, 0.65, seqEnd);
                 }
-                lightNodeNowOrLater(lk.neighborId, colorHex, delayArrive + 0.36);
+                lightNodeNowOrLater(lk.neighborId, colorHex, delayArrive + 0.36, null, seqEnd, 2.0);
 
                 var links2 = adjByNodeId[lk.neighborId] || [];
                 links2.slice(0, 2).forEach(function (lk2) {
                   if (hitSet[lk2.neighborId] && !tracedTracts[lk2.tractIdx]) {
                     tracedTracts[lk2.tractIdx] = true;
-                    pulseTract(lk2.tractIdx, lk2.forward, colorHex, nowT + delayArrive + 0.52, 0.65);
+                    pulseTract(lk2.tractIdx, lk2.forward, colorHex, nowT + delayArrive + 0.52, 0.65, seqEnd);
                   }
                 });
               }
@@ -1841,8 +2002,10 @@
 
         reportToResearcher: function (selectedIds, colorHex, scoresMap) {
           var nowT = clock.elapsedTime;
+          var seqEnd = (boltSeqStart > 0 && nowT - boltSeqStart < 2.0) ? (boltSeqStart + 2.0) : (nowT + 2.0);
+          scheduleAutoReset(Math.min(nowT + 5.0, seqEnd + 3.0));
           var resMember = teamRig.members.researcher;
-          if (resMember) resMember.activeUntil = nowT + 3.0;
+          if (resMember) resMember.activeUntil = seqEnd;
           var validNodes = [];
           var seenSel = {};
           (selectedIds || []).forEach(function (id) {
@@ -1850,38 +2013,74 @@
               if (!seenSel[n.item.id]) {
                 seenSel[n.item.id] = true;
                 validNodes.push(n);
-                lightNodeNowOrLater(n.item.id, "#facc15", 0.0, scoresMap ? { [n.item.id]: scoresMap[id] || scoresMap[n.item.id] } : null);
+                lightNodeNowOrLater(n.item.id, "#facc15", 0.0, scoresMap ? { [n.item.id]: scoresMap[id] || scoresMap[n.item.id] } : null, seqEnd, 2.0);
               }
             });
           });
           validNodes.slice(0, 4).forEach(function (n, idx) {
             if (resMember && layoutMode === "brain") {
-              addBeam(n.pos, resMember.worldAnchor, colorHex || "#ffffff", nowT + idx * 0.06, 0.65);
+              addBeam(n.pos, resMember.worldAnchor, colorHex || "#ffffff", nowT + idx * 0.06, 0.65, seqEnd);
             }
           });
         },
 
+        firePathBolt: firePathBoltImpl,
+        fireMemoryBolt: fireMemoryBoltImpl,
+        setCollisionsOnly: function (enabled) {
+          var want = !!enabled;
+          if (collisionsOnly === want) return;
+          collisionsOnly = want;
+          if (nodes.length) rebuildTractsForMode(layoutMode);
+        },
+        getEdges: function () { return lastEdges; },
+        getCollisionEdgesForNode: function (nodeId) {
+          var raw = Math.abs(Number(nodeId)) % 1000000000;
+          var rels = { contradicts: 1, collides_at_limit: 1, incompatible_parameterization: 1, caveat_for: 1 };
+          var out = [];
+          (lastEdges || []).forEach(function (e) {
+            if (!rels[e.rel]) return;
+            var sRaw = Math.abs(Number(e.src)) % 1000000000;
+            var dRaw = Math.abs(Number(e.dst)) % 1000000000;
+            if (e.src === nodeId || sRaw === raw) {
+              var peer = resolveNodesForId(e.dst)[0] || null;
+              out.push({ rel: e.rel, reason: e.reason || "", peerId: e.dst, peerNode: peer });
+            } else if (e.dst === nodeId || dRaw === raw) {
+              var peer2 = resolveNodesForId(e.src)[0] || null;
+              out.push({ rel: e.rel, reason: e.reason || "", peerId: e.src, peerNode: peer2 });
+            }
+          });
+          return out;
+        },
+
         fireNodes: function (ids, colorHex, scoresMap) {
+          var nowT = clock.elapsedTime;
+          var seqEnd = (boltSeqStart > 0 && nowT - boltSeqStart < 2.0) ? (boltSeqStart + 2.0) : (nowT + 2.0);
+          scheduleAutoReset(Math.min(nowT + 5.0, seqEnd + 3.0));
           (ids || []).forEach(function (id) {
-            lightNodeNowOrLater(id, colorHex || "#38bdf8", 0.0, scoresMap);
+            lightNodeNowOrLater(id, colorHex || "#38bdf8", 0.0, scoresMap, seqEnd, 2.0);
           });
         },
 
         lockInNode: function (id, accepted) {
+          var nowT = clock.elapsedTime;
+          var boltEnd = nowT + 2.0;
+          scheduleAutoReset(nowT + 5.0);
           if (accepted) {
-            lightNodeNowOrLater(id, "#facc15", 0.0);
-            lightNodeNowOrLater(id, "#ffffff", 0.25);
+            lightNodeNowOrLater(id, "#facc15", 0.0, null, boltEnd, 2.0);
+            lightNodeNowOrLater(id, "#ffffff", 0.25, null, boltEnd, 2.0);
           } else {
-            lightNodeNowOrLater(id, "#f43f5e", 0.0);
+            lightNodeNowOrLater(id, "#f43f5e", 0.0, null, boltEnd, 2.0);
           }
         },
 
         fireCuriosityWave: function (sourceItemId, relatedIds, discoveryId) {
           var nowT = clock.elapsedTime;
+          var boltEnd = nowT + 2.0;
+          scheduleAutoReset(nowT + 5.0);
           var neoMember = teamRig.members.permanent;
           var pfcMember = teamRig.members.researcher;
-          if (neoMember) neoMember.activeUntil = nowT + 3.2;
-          if (pfcMember) pfcMember.activeUntil = nowT + 3.2;
+          if (neoMember) neoMember.activeUntil = boltEnd;
+          if (pfcMember) pfcMember.activeUntil = boltEnd;
 
           var targets = [];
           var seen = {};
@@ -1911,34 +2110,36 @@
             if (!nd) return;
             var col = idx % 2 === 0 ? "#38bdf8" : "#a855f7";
             if (neoMember && layoutMode === "brain") {
-              addBeam(neoMember.worldAnchor, nd.pos, col, nowT + idx * 0.07, 0.72);
+              addBeam(neoMember.worldAnchor, nd.pos, col, nowT + idx * 0.07, 0.72, boltEnd);
             }
-            lightNodeNowOrLater(tid, col, layoutMode === "brain" ? 0.35 + idx * 0.05 : 0.0);
+            lightNodeNowOrLater(tid, col, layoutMode === "brain" ? 0.35 + idx * 0.05 : 0.0, null, boltEnd, 2.0);
           });
 
           if (srcNode && adjByNodeId[srcNode.item.id]) {
             adjByNodeId[srcNode.item.id].slice(0, 3).forEach(function (lk, idx) {
-              pulseTract(lk.tractIdx, lk.forward, "#38bdf8", nowT + 0.35 + idx * 0.06, 0.80);
-              lightNodeNowOrLater(lk.neighborId, "#a855f7", 0.55);
+              pulseTract(lk.tractIdx, lk.forward, "#38bdf8", nowT + 0.35 + idx * 0.06, 0.80, boltEnd);
+              lightNodeNowOrLater(lk.neighborId, "#a855f7", 0.55, null, boltEnd, 2.0);
             });
           }
 
           var discNode = resolveNodesForId(discoveryId)[0] || null;
           if (discNode) {
             if (srcNode) {
-              addBeam(srcNode.pos, discNode.pos, "#2dd4bf", nowT + 0.35, 0.70);
+              addBeam(srcNode.pos, discNode.pos, "#2dd4bf", nowT + 0.35, 0.70, boltEnd);
             }
             if (pfcMember && layoutMode === "brain") {
-              addBeam(discNode.pos, pfcMember.worldAnchor, "#facc15", nowT + 0.65, 0.75);
+              addBeam(discNode.pos, pfcMember.worldAnchor, "#facc15", nowT + 0.65, 0.75, boltEnd);
             }
-            lightNodeNowOrLater(discNode.item.id, "#38bdf8", 0.25);
-            lightNodeNowOrLater(discNode.item.id, "#facc15", 0.65);
+            lightNodeNowOrLater(discNode.item.id, "#38bdf8", 0.25, null, boltEnd, 2.0);
+            lightNodeNowOrLater(discNode.item.id, "#facc15", 0.65, null, boltEnd, 2.0);
           }
         },
 
         fireEdges: function (edgePairs, colorHex) {
           if (!tractLines || !edgePairs || !edgePairs.length) return;
           var nowT = clock.elapsedTime;
+          var seqEnd = (boltSeqStart > 0 && nowT - boltSeqStart < 2.0) ? (boltSeqStart + 2.0) : (nowT + 2.0);
+          scheduleAutoReset(Math.min(nowT + 5.0, seqEnd + 3.0));
           var dirMap = {};
           edgePairs.forEach(function (p) {
             var aList = resolveNodesForId(p[0]);
@@ -1949,13 +2150,13 @@
                 dirMap[nb.item.id + ":" + na.item.id] = false;
               });
             });
-            lightNodeNowOrLater(p[0], colorHex, 0.05);
-            lightNodeNowOrLater(p[1], colorHex, 0.25);
+            lightNodeNowOrLater(p[0], colorHex, 0.05, null, seqEnd, 2.0);
+            lightNodeNowOrLater(p[1], colorHex, 0.25, null, seqEnd, 2.0);
           });
           tractEntries.forEach(function (tr, idx) {
             var key = tr.src + ":" + tr.dst;
             if (Object.prototype.hasOwnProperty.call(dirMap, key)) {
-              pulseTract(idx, dirMap[key], colorHex || "#34d399", nowT, 0.72);
+              pulseTract(idx, dirMap[key], colorHex || "#34d399", nowT, 0.72, seqEnd);
             }
           });
         },
@@ -2042,6 +2243,15 @@
               camState.yaw = Math.atan2(off.x, off.z);
               updateCamera();
             },
+          };
+        },
+        getFiringDebugState: function () {
+          return {
+            activeBeams: beamGroup.children.length,
+            fireCount: Object.keys(fireMap).length,
+            litCount: Object.keys(litNodeMap).length,
+            autoResetPending: autoResetAt > 0.0,
+            searchFocusActive: searchFocusActive,
           };
         },
         start: function () { renderer.setAnimationLoop(renderLoop); },

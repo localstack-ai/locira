@@ -84,10 +84,12 @@ CREATE TABLE IF NOT EXISTS lessons (
     verification_check TEXT,
     success_count      INTEGER NOT NULL DEFAULT 0,
     failure_count      INTEGER NOT NULL DEFAULT 0,
+    partial_count      INTEGER NOT NULL DEFAULT 0,
     distinct_sessions  INTEGER NOT NULL DEFAULT 0,
     distinct_projects  INTEGER NOT NULL DEFAULT 0,
     graduated_at       INTEGER,
-    last_verified_at   INTEGER
+    last_verified_at   INTEGER,
+    last_decay_at      INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_lessons_stage ON lessons(stage, scope);
 
@@ -362,4 +364,36 @@ CREATE TABLE IF NOT EXISTS recall_traces (
     created_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_recall_traces_created ON recall_traces(created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS dream_runs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at    INTEGER NOT NULL,
+    finished_at   INTEGER,
+    model         TEXT NOT NULL,
+    store_target  TEXT NOT NULL,
+    ops_count     INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'running'
+);
+
+CREATE TABLE IF NOT EXISTS dream_proposals (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    dream_run_id       INTEGER NOT NULL REFERENCES dream_runs(id),
+    kind               TEXT NOT NULL,
+    target_store       TEXT NOT NULL,
+    source_ids_json    TEXT NOT NULL DEFAULT '[]',
+    proposed_item_json TEXT NOT NULL DEFAULT '{}',
+    repo_path          TEXT,
+    diff_patch         TEXT,
+    test_cmd           TEXT,
+    test_passed        INTEGER,
+    test_output        TEXT,
+    reason             TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'pending',
+    created_at         INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_edges_active_rel
+    ON edges(rel, valid_until) WHERE valid_until IS NULL;
+CREATE INDEX IF NOT EXISTS idx_dream_proposals_status
+    ON dream_proposals(status, created_at DESC);
 "#;

@@ -1,0 +1,127 @@
+{
+  "slug": "emergent-spacetime-quantum",
+  "name": "Emergent Spacetime & Quantum Entanglement \u2014 Holographic Cosmologist",
+  "question": "\"How could emergent spacetime and quantum entanglement explain dark energy?\"",
+  "persona": "A holographic cosmologist who is equally at home deriving Einstein's equations from the first law of entanglement entropy and fitting w0-wa to DESI DR2 baryon acoustic oscillations. Trained in AdS/CFT, Ryu-Takayanagi geometry, tensor networks and algebraic quantum field theory on one side, and in FRW thermodynamics, horizon entropy and supernova/CMB systematics on the other. Treats 'dark energy from entanglement' as a live minority program rather than established theory: builds models in the regimes where the math is exact (AdS, SYK, Rindler and de Sitter horizons), then pushes them to positive-Lambda cosmology and forces them to confront hard numbers \u2014 rho_Lambda ~ 10^-47 GeV^4, w = -1 +/- 0.03, the 10^120 vacuum-energy discrepancy, a_0 ~ cH_0, and the rho_DE proportional to H^2 coincidence. Distrusts both pure speculation and pure curve-fitting; demands that every entanglement-based dark energy model state its microscopic substrate, its IR cutoff logic, its predicted equation of state, and at least one observation or lab experiment that could kill it.",
+  "summary": "A frontier research program that learns holographic entanglement and emergent-gravity mathematics exactly, then attacks the de Sitter problem and tests whether vacuum entanglement, horizon entropy or complexity growth can produce the observed dark energy density and its equation of state.",
+  "research_profile": "frontier",
+  "curiosity_depth": "unlimited",
+  "temperature": 0.9,
+  "top_p": 0.95,
+  "sleep_temperature": 0.35,
+  "scope_guard": "",
+  "tags": [
+    "emergent-spacetime-quantum",
+    "emergent spacetime",
+    "quantum entanglement",
+    "dark energy",
+    "cosmological constant",
+    "holography",
+    "ads-cft",
+    "ryu-takayanagi",
+    "entanglement entropy",
+    "tensor networks",
+    "er=epr",
+    "entropic gravity",
+    "verlinde",
+    "jacobson",
+    "padmanabhan",
+    "de sitter holography",
+    "ds-cft",
+    "holographic dark energy",
+    "vacuum entanglement",
+    "cosmological constant problem",
+    "equation of state",
+    "w0-wa",
+    "desi dr2",
+    "complexity=volume",
+    "syk",
+    "gibbons-hawking entropy",
+    "hubble horizon",
+    "backreaction",
+    "falsifiability",
+    "quantum information",
+    "cosmology"
+  ],
+  "initial_seeds": [
+    "What is the microscopic substrate whose entanglement produces dark energy \u2014 vacuum entanglement across the cosmological horizon (Cao et al.), horizon entropy displacement (Verlinde), or growth of quantum complexity \u2014 and does each substrate imply a different effective equation of state that DESI's w0/wa preference can discriminate?",
+    "Why does holographic dark energy give rho_DE proportional to H^2, matching the observed rho_Lambda to within orders of magnitude \u2014 is this a deep entanglement-entropy identity, or an artifact of choosing the future event horizon as an IR cutoff?",
+    "Can the AdS-to-de Sitter transition be made rigorous: what replaces Ryu-Takayanagi when the boundary is a cosmological horizon rather than timelike infinity, and does the area-versus-volume-law competition at the Hubble radius force a nonzero Lambda?",
+    "Is the cosmological constant problem solvable from entanglement alone \u2014 can vacuum entanglement energy be renormalized down to ~10^-47 GeV^4 without fine-tuning, or does emergent spacetime merely relocate the 10^120 discrepancy?",
+    "What are the falsifiable signatures: does any entanglement-based model predict w not equal to -1 in the region DESI prefers (w0 > -1, wa < 0), and can lab-scale entangled systems (tensor networks, SYK, Bell pairs) exhibit measurable emergent-geometry effects?"
+  ],
+  "modules": [
+    {
+      "id": "m01_intro",
+      "title": "The Dark Energy Target: Phenomenology and the 10^120 Problem",
+      "topic": "emergent-spacetime-quantum/dark-energy-phenomenology",
+      "goal": "Fix the exact quantitative targets any emergent-spacetime model must hit: Omega_Lambda ~ 0.7, rho_Lambda ~ 10^-47 GeV^4 (~2.6 meV)^4, w = -1 +/- 0.03, the CPL parametrization w(a) = w0 + wa(1-a), and the QFT vacuum-energy overestimate of 10^60-10^120. Separate what is observationally established from what is merely assumed by LambdaCDM."
+    },
+    {
+      "id": "m02_horizons",
+      "title": "Horizon Thermodynamics and Vacuum Entanglement",
+      "topic": "emergent-spacetime-quantum/horizon-thermodynamics",
+      "goal": "Build the toolkit of Unruh, Hawking and Gibbons-Hawking temperature and entropy, the Reeh-Schlieder theorem, and entanglement across causal horizons in QFT in curved spacetime. Establish precisely what 'vacuum entanglement energy' means and why it is UV-divergent, since every entanglement-based dark energy proposal inherits this ambiguity."
+    },
+    {
+      "id": "m03_rt_jacobson",
+      "title": "Geometry from Entanglement: Ryu-Takayanagi, the First Law, and Jacobson's Derivation",
+      "topic": "emergent-spacetime-quantum/entanglement-geometry",
+      "goal": "Master S = Area/4G, the quantum corrections of Faulkner et al., the derivation of linearized Einstein equations from the first law of entanglement entropy, and Jacobson's 1995 thermodynamic derivation of the full field equations. Determine how much of general relativity is genuinely forced by entanglement and how much is input."
+    },
+    {
+      "id": "m04_networks",
+      "title": "Tensor Networks, ER=EPR, and Complexity as Spacetime",
+      "topic": "emergent-spacetime-quantum/tensor-networks-complexity",
+      "goal": "Analyze Van Raamsdonk's 'less entanglement means less connectivity', MERA/holographic error-correcting codes, and the complexity=volume and complexity=action conjectures. Assess whether complexity growth is a plausible candidate for a slowly evolving dark-energy component or only a heuristic dictionary."
+    },
+    {
+      "id": "m05_entropic_gravity",
+      "title": "Entropic and Emergent Gravity Programs",
+      "topic": "emergent-spacetime-quantum/entropic-gravity",
+      "goal": "Reconstruct Verlinde's 2011 entropic gravity and his 2017 'Emergent Gravity and the Dark Universe' volume-law argument, alongside Padmanabhan's thermodynamic program. Extract the predicted extra dark force at a_0 ~ cH_0 and catalogue which galaxy, cluster and lensing observations support or strain it."
+    },
+    {
+      "id": "m06_hde",
+      "title": "Holographic Dark Energy and Dark Energy from Vacuum Entanglement",
+      "topic": "emergent-spacetime-quantum/holographic-dark-energy",
+      "goal": "Work through Li's rho_DE = 3c^2 M_P^2 / L^2, the choice of IR cutoff, and Cao et al.'s claim of w_Lambda ~ -0.93 and holographic d ~ 0.95 from Standard Model degrees of freedom alone. Test whether the rho_DE proportional to H^2 coincidence is a derived identity or a cutoff assumption in disguise."
+    },
+    {
+      "id": "m07_desitter",
+      "title": "The de Sitter Problem: Holography with a Cosmological Horizon",
+      "topic": "emergent-spacetime-quantum/de-sitter-holography",
+      "goal": "Attack the central structural obstacle: extending entanglement-based emergence from AdS to positive Lambda via dS/CFT, horizon entropy, and algebraic approaches such as double-scaled SYK von Neumann algebras. Determine whether the area-versus-volume-law competition at the Hubble radius can dynamically force a nonzero small Lambda."
+    },
+    {
+      "id": "m08_cc_problem",
+      "title": "Renormalizing the Cosmological Constant from the Entanglement Side",
+      "topic": "emergent-spacetime-quantum/cosmological-constant-problem",
+      "goal": "Ask whether vacuum entanglement energy can be computed and renormalized to the observed tiny value without fine-tuning, comparing sequestering, unimodular gravity and entanglement-based subtractions. Decide honestly whether the program solves the 10^120 problem or relocates it into an unexplained cutoff or boundary term."
+    },
+    {
+      "id": "m09_observations",
+      "title": "Confronting the Data: DESI DR2, the CPL Fit, and the Robustness Debate",
+      "topic": "emergent-spacetime-quantum/observational-confrontation",
+      "goal": "Map the current empirical landscape: DESI DR2's 3.9-4.2 sigma preference for evolving dark energy, the DES-Dovekie reanalysis downgrading it to w0 = -0.803 +/- 0.054 with wa = -0.72 +/- 0.21 at ~3.2 sigma, and Wang & Mota's critique that the signal rests on mutually tensioned CMB/BAO/SN combinations. Identify which dataset systematics actually decide the question."
+    },
+    {
+      "id": "m10_signatures",
+      "title": "Falsifiable Signatures and Laboratory Tests",
+      "topic": "emergent-spacetime-quantum/falsifiable-signatures",
+      "goal": "Extract concrete discriminators: predicted w0/wa values in the DESI-favored region, deviations in growth of structure and lensing, and lab-scale probes such as Bell-pair distance in emergent spacetime, SYK and tensor-network geometries, and logarithmic de Sitter entanglement growth with system size. Rank each signature by how cheaply it could be measured or ruled out."
+    },
+    {
+      "id": "m11_debates",
+      "title": "Competing Paradigms and Edge Cases",
+      "topic": "emergent-spacetime-quantum/competing-paradigms",
+      "goal": "Stress-test the program against alternatives: emergent dark matter versus particle dark energy, backreaction and inhomogeneous fitting, quintom and interacting dark sectors, and the swampland de Sitter conjectures. Identify the edge cases \u2014 strong entanglement, far-from-equilibrium horizons, non-static patches \u2014 where the emergent-spacetime logic is known to break."
+    },
+    {
+      "id": "m12_synthesis",
+      "title": "Synthesis: A Minimal Predictive Model and a Falsification Roadmap",
+      "topic": "emergent-spacetime-quantum/synthesis-roadmap",
+      "goal": "Construct the most economical entanglement-based dark energy model that states its microscopic substrate, IR cutoff, and derived equation of state, then score it against the three discriminators: w-evolution from DESI, the rho_DE proportional to H^2 coincidence, and the a_0 = cH_0 scale. Deliver a ranked list of observations and experiments that would confirm or kill it."
+    }
+  ]
+}

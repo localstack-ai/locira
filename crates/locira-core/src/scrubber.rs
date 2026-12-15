@@ -14,7 +14,7 @@ static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ),
         (
             "API_TOKEN",
-            Regex::new(r"\b(?:sk|rk|pk)-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b").unwrap(),
+            Regex::new(r"\b(?:(?:sk|rk|pk)[-_](?:proj[-_]|live[-_]|test[-_])?[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{24,})\b").unwrap(),
         ),
         (
             "JWT",
@@ -73,7 +73,11 @@ pub fn scrub_secrets(input: &str) -> String {
         .replace_all(&snapshot, |caps: &regex::Captures<'_>| {
             let tok = &caps[0];
             if tok.starts_with("REDACTED_SECRET")
-                || tok.contains('/')
+                || tok.starts_with('/')
+                || tok.starts_with("./")
+                || tok.starts_with("../")
+                || tok.starts_with("~/")
+                || tok.contains("://")
                 || tok.chars().all(|c| c.is_ascii_lowercase() || c == '_')
             {
                 return tok.to_string();

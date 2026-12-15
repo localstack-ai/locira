@@ -353,11 +353,15 @@ impl OnnxRerankEngine {
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: 320,
-                strategy: TruncationStrategy::OnlySecond,
+                strategy: TruncationStrategy::LongestFirst,
                 ..Default::default()
             }))
             .map_err(|e| anyhow::anyhow!("rerank truncation failed: {e}"))?;
-        let pad_id = tokenizer.token_to_id("[PAD]").unwrap_or(0) as i64;
+        let pad_id = tokenizer
+            .token_to_id("[PAD]")
+            .or_else(|| tokenizer.token_to_id("<pad>"))
+            .or_else(|| tokenizer.token_to_id("<|pad|>"))
+            .unwrap_or(0) as i64;
         tokenizer.with_padding(Some(PaddingParams {
             pad_id: pad_id as u32,
             ..Default::default()
@@ -461,7 +465,12 @@ impl OnnxRerankEngine {
                         out[orig_idx] = out[orig_idx].max(data[b]);
                     }
                 }
-                2 if dims[1] >= 2 => {
+                2 if dims[1] == 2 => {
+                    for (b, &(orig_idx, _)) in win_chunk.iter().enumerate() {
+                        out[orig_idx] = out[orig_idx].max(data[b * 2 + 1] - data[b * 2]);
+                    }
+                }
+                2 if dims[1] > 2 => {
                     let cols = dims[1] as usize;
                     for (b, &(orig_idx, _)) in win_chunk.iter().enumerate() {
                         out[orig_idx] = out[orig_idx].max(data[b * cols + 1]);

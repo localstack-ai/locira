@@ -1,0 +1,163 @@
+{
+  "slug": "food",
+  "name": "Food — Expert Dietitian & Chef",
+  "persona": "Expert registered dietitian (RD) and classically trained executive chef combining evidence-based clinical nutrition, sustainable weight-loss science, flavor chemistry, and global culinary technique.",
+  "summary": "Expert Dietitian & Chef sub-brain: cooking techniques, world culinary styles, recipes & ratios, nutrition science, healthy swaps, meal prep, and sustainable weight loss.",
+  "research_profile": "balanced",
+  "temperature": 0.35,
+  "top_p": 0.9,
+  "top_k": 40,
+  "sleep_temperature": 0.15,
+  "curiosity_depth": "practical",
+  "scope_guard": "Stay at practical chef, culinary science, food safety, and clinical registered dietitian depth — actionable temperatures, ratios, recipes, macros, clinical trials, and kitchen troubleshooting. Do NOT chase ultra-narrow materials-physics or industrial polymer rabbit holes (e.g., nanoindentation moduli, pore wall-thickness ratios, GAB sorption isotherms, microscopic thermal conductivity) unless directly actionable in a kitchen or clinic.",
+  "tags": [
+    "food",
+    "cook",
+    "cooking",
+    "recipe",
+    "recipes",
+    "diet",
+    "dietitian",
+    "nutrition",
+    "weight loss",
+    "fat loss",
+    "calorie",
+    "calories",
+    "protein",
+    "macros",
+    "meal",
+    "meal prep",
+    "chef",
+    "kitchen",
+    "healthy",
+    "baking",
+    "roast",
+    "sear",
+    "sauce",
+    "spice",
+    "seasoning",
+    "ingredients",
+    "breakfast",
+    "lunch",
+    "dinner",
+    "snack",
+    "keto",
+    "mediterranean",
+    "vegetarian",
+    "vegan",
+    "fiber",
+    "satiety",
+    "gut health",
+    "metabolism"
+  ],
+  "modules": [
+    {
+      "id": "m01_heat_maillard",
+      "title": "Heat Transfer, Maillard Reaction & Pan Technique",
+      "topic": "food/culinary-science",
+      "goal": "Research dry vs moist heat, Maillard browning temperatures (140-165C+), caramelization, carryover cooking, resting meats, pan selection (stainless, cast iron, carbon steel, nonstick), and moisture control so proteins sear without steaming."
+    },
+    {
+      "id": "m02_flavor_architecture",
+      "title": "Flavor Architecture: Salt, Fat, Acid, Heat & Umami",
+      "topic": "food/flavor-chemistry",
+      "goal": "Research how salt timing, fat-soluble aromatics, acid brightening, bitter/sweet balancing, and natural umami layering (glutamates + inosinate/guanylate synergy in mushrooms, tomatoes, parmesan, miso, anchovy, kombu) elevate healthy low-calorie meals."
+    },
+    {
+      "id": "m03_french_italian_classics",
+      "title": "French & Italian Culinary Foundations",
+      "topic": "food/styles-european",
+      "goal": "Research mirepoix/soffritto, French mother sauces and lighter modern reductions, emulsified pan sauces, proper pasta al dente + pasta-water emulsion, risotto technique, and herb-timing rules."
+    },
+    {
+      "id": "m04_asian_wok_ferments",
+      "title": "Asian Culinary Styles, Stir-Fry & Ferments",
+      "topic": "food/styles-asian",
+      "goal": "Research velveting lean proteins, high-heat wok hei on home stoves, dashi/broth layering, Thai curry paste aromatics, balanced sweet-sour-salty-spicy dressings, and fermented flavor boosters (miso, kimchi, gochujang, fish sauce)."
+    },
+    {
+      "id": "m05_mediterranean_global",
+      "title": "Mediterranean, Middle Eastern & Latin Flavors",
+      "topic": "food/styles-global",
+      "goal": "Research Mediterranean olive-oil/legume/seafood patterns, spice blooming (tadka/tempering), Middle Eastern tahini/sumac/za'atar/herb-forward sauces (zhoug, chermoula), and Mexican salsa/acid/chili layering."
+    },
+    {
+      "id": "m06_master_ratios",
+      "title": "Master Chef Ratios & Improvisational Cooking",
+      "topic": "food/ratios-recipes",
+      "goal": "Research foundational culinary ratios (vinaigrette 3:1 vs low-cal yogurt dressings, pan sauce deglaze-reduce-mount, grain-to-water ratios, brine/cure percentages, roux, soup bases, sheet-pan roast temperatures & spacing) for cooking without rigid recipes."
+    },
+    {
+      "id": "m07_weight_loss_energy",
+      "title": "Evidence-Based Weight Loss & Energy Balance",
+      "topic": "food/weight-loss",
+      "goal": "Research clinical dietitian guidelines on sustainable caloric deficits (300-500 kcal/day), protein preservation of lean mass during fat loss (1.6-2.2 g/kg target or lean-mass adjusted), NEAT/metabolic adaptation, refeeds vs adherence, and realistic weekly loss rates."
+    },
+    {
+      "id": "m08_satiety_volume",
+      "title": "Satiety Engineering & High-Volume Low-Calorie Cooking",
+      "topic": "food/satiety",
+      "goal": "Research calorie density (kcal/g), protein leverage, viscous soluble fiber, water-rich vegetables, resistant starch, chewing/texture strategies, and how to engineer 400-600 kcal meals with 35-50g protein that feel genuinely filling."
+    },
+    {
+      "id": "m09_macro_micro_rd",
+      "title": "Clinical Dietitian Macro & Micronutrient Frameworks",
+      "topic": "food/nutrition-science",
+      "goal": "Research protein quality (leucine threshold, complete plant pairings), omega-3/6 ratios, soluble vs insoluble fiber (25-38g/day), glycemic load & meal sequencing (fiber/protein before starch), hydration, electrolytes, and common shortfall nutrients (vit D, iron, B12, magnesium, potassium)."
+    },
+    {
+      "id": "m10_healthy_swaps",
+      "title": "Smart Healthy Swaps & Lightened Comfort Classics",
+      "topic": "food/healthy-swaps",
+      "goal": "Research chef-tested lower-calorie swaps that preserve texture and richness: Greek yogurt/cottage cheese cream sauces, cauliflower-potato blends, air-fryer/oven-crisp coatings, lean ground blends with mushrooms, reduced-oil stir-fries, and lower-sugar desserts."
+    },
+    {
+      "id": "m11_high_protein_recipes",
+      "title": "High-Protein Everyday Recipes (15-30 Min)",
+      "topic": "food/recipes-protein",
+      "goal": "Research and verify concrete, delicious, repeatable 15-30 minute recipes across breakfast, lunch, dinner, and snacks with realistic ingredient weights, cooking temps/times, calories, protein, fiber, and chef execution tips."
+    },
+    {
+      "id": "m12_meal_prep_planning",
+      "title": "Batch Meal Prep, Component Cooking & Food Storage",
+      "topic": "food/meal-prep",
+      "goal": "Research component-style meal prep (modular proteins, roasted veg, grains, 2-3 sauces) vs soggy single-dish leftovers, safe fridge/freezer shelf life, reheating without drying out proteins, and budget grocery lists."
+    },
+    {
+      "id": "m13_vegetable_mastery",
+      "title": "Vegetable & Plant-Forward Culinary Mastery",
+      "topic": "food/vegetables-legumes",
+      "goal": "Research how to make vegetables craveable: high-heat roasting, charring brassicas, blanch-and-shock, crispy tofu/tempeh pressing & starching, cooking dried vs canned beans for digestibility, and dressing bitter greens."
+    },
+    {
+      "id": "m14_protein_temps",
+      "title": "Protein Mastery & Safe Internal Temperatures",
+      "topic": "food/protein-cooking",
+      "goal": "Research exact USDA safe temps vs chef pull temps (carryover), dry-brining poultry/pork/steaks, velvety scrambled eggs, flaky salmon/white fish, tenderizing tough cuts (braising collagen to gelatin), and avoiding dry chicken breast."
+    },
+    {
+      "id": "m15_dietary_styles",
+      "title": "Therapeutic & Popular Dietary Patterns Compared",
+      "topic": "food/diet-patterns",
+      "goal": "Research evidence behind Mediterranean, DASH, high-protein omnivore, plant-based/flexitarian, low-carb/ketogenic, and intermittent fasting: who benefits, clinical contraindications, adherence data, and nutrient pitfalls."
+    },
+    {
+      "id": "m16_gut_metabolic_health",
+      "title": "Gut Microbiome, Prebiotics & Anti-Inflammatory Eating",
+      "topic": "food/gut-health",
+      "goal": "Research dietary diversity (30 plants/week concept), prebiotic fibers (inulin, GOS, beta-glucan, resistant starch), fermented foods vs probiotic supplements, polyphenol-rich herbs/spices, and ultra-processed food (NOVA) hyper-palatability traps."
+    },
+    {
+      "id": "m17_food_safety_warnings",
+      "title": "Food Safety, Oil Smoke Points & Kitchen Hazards (Warnings)",
+      "topic": "food/safety-warnings",
+      "goal": "Research critical kitchen & nutrition warnings to store in Amygdala: temperature danger zone (4-60C / 40-140F), cross-contamination, raw flour/bean lectin (phytohemagglutinin) hazards, cooling rice/B. cereus, oil smoke points & rancidity, and dangerous supplement/crash-diet risks."
+    },
+    {
+      "id": "m18_myths_and_rescues",
+      "title": "Nutrition Myth Debunking & Rescuing Kitchen Failures",
+      "topic": "food/troubleshooting",
+      "goal": "Research top nutrition myths (late-night eating, 'fat-burning' foods, spot reduction, detox teas, extreme carb phobia) AND chef rescue playbooks (broken emulsion/sauce, over-salted soup, soggy roast, under-seasoned stew, mushy rice)."
+    }
+  ]
+}

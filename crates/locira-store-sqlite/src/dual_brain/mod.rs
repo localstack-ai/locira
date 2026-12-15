@@ -1,5 +1,6 @@
 mod attention_store;
 mod curiosity_self;
+pub mod dream;
 
 use crate::jsonl::{
     append_record_atomic, file_sha256, read_records_dedup, str_sha256, write_records_atomic,
@@ -13,14 +14,19 @@ use chrono::Utc;
 use locira_core::attention;
 use locira_core::belief::{extract_belief_triples, values_conflict};
 use locira_core::config::LociraConfig;
-use locira_core::mastery::{compute_salience, evaluate_mastery_stage, update_trust};
+use locira_core::mastery::{
+    apply_idle_trust_decay, compute_salience, evaluate_mastery_stage_with_partials, update_trust,
+};
 use locira_core::region::{assign_brain_region, classify_content_kind_and_region};
 use locira_core::rsi::{
-    default_template_for_tier, evaluate_promotion_gate, optimize_intern_weights_cpu,
-    InternFeedbackSignal,
+    default_template_for_tier, evaluate_promotion_gate, evaluate_verification_check,
+    normalize_verification_check, optimize_intern_weights_cpu, InternFeedbackSignal,
 };
 use locira_core::scrubber::scrub_secrets;
-use locira_core::sleep_llm::{consolidate_batch_with_options, SleepItemInput};
+use locira_core::sleep_llm::{
+    consolidate_batch_with_options, consolidate_duplicate_pairs, SleepDuplicatePairInput,
+    SleepItemInput,
+};
 use locira_core::traits::{InferenceProvider, StorageBackend};
 use locira_core::types::{
     AttentionDispatchResult, AttentionItem, AttentionKind, AttentionStatus, AutonomyLevel,
@@ -107,6 +113,10 @@ pub struct ViewerItemDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     pub media: Option<ViewerMediaDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_schema: Option<locira_core::types::ModelSchema>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dream_run_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,6 +134,12 @@ pub struct ViewerEdgeDto {
     pub strength: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rel: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dream_run_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +267,16 @@ impl DualBrainStore {
         name: &str,
         summary: Option<&str>,
     ) -> Result<Self> {
+        Self::init_project_with_tags(locira_home, project_root, name, summary, Vec::new())
+    }
+
+    pub fn init_project_with_tags(
+        locira_home: &Path,
+        project_root: &Path,
+        name: &str,
+        summary: Option<&str>,
+        tags: Vec<String>,
+    ) -> Result<Self> {
         let dot = project_root.join(".locira");
         std::fs::create_dir_all(dot.join("thumbs"))?;
         std::fs::create_dir_all(dot.join("assets"))?;
@@ -293,7 +319,7 @@ impl DualBrainStore {
                 .display()
                 .to_string(),
             summary: summary.map(|s| s.to_string()),
-            tags: vec![],
+            tags,
             created_at: now,
             last_active: now,
         };
@@ -335,6 +361,7 @@ impl DualBrainStore {
 
     pub fn register_project(&self, project: &ProjectEntry) -> Result<()> {
         let tags_json = serde_json::to_string(&project.tags)?;
+        let preserve_existing_tags = project.tags.is_empty();
         self.permanent_db.write(|conn| {
             conn.execute(
                 "INSERT INTO projects(uid, name, root_path, summary, tags_json, created_at, last_active)
@@ -342,7 +369,7 @@ impl DualBrainStore {
                  ON CONFLICT(root_path) DO UPDATE SET
                     name = excluded.name,
                     summary = COALESCE(excluded.summary, projects.summary),
-                    tags_json = excluded.tags_json,
+                    tags_json = CASE WHEN ?8 != 0 THEN projects.tags_json ELSE excluded.tags_json END,
                     last_active = excluded.last_active",
                 params![
                     project.uid,
@@ -352,9 +379,23 @@ impl DualBrainStore {
                     tags_json,
                     project.created_at,
                     project.last_active,
+                    preserve_existing_tags as i64,
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    pub fn update_project_tags(&self, uid_or_name: &str, tags: &[String]) -> Result<bool> {
+        let tags_json = serde_json::to_string(tags)?;
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE projects SET tags_json = ?1, last_active = ?2
+                 WHERE uid = ?3 OR LOWER(name) = LOWER(?3)",
+                params![tags_json, now, uid_or_name],
+            )?;
+            Ok(changed > 0)
         })
     }
 
@@ -494,6 +535,84 @@ impl DualBrainStore {
             .metadata_json
             .clone()
             .unwrap_or_else(|| "{}".to_string());
+
+        let allow_exact_dedup = !matches!(req.kind, ItemKind::Document | ItemKind::Episode)
+            && !(req.kind == ItemKind::Comet && req.event_time.is_some());
+
+        if allow_exact_dedup {
+            let existing: Option<(i64, String, BrainRegion)> = db.write(|conn| {
+                let tx = conn.transaction()?;
+                let found: Option<(i64, String, String)> = tx
+                    .query_row(
+                        "SELECT id, uid, brain_region
+                         FROM items
+                         WHERE content_hash = ?1
+                           AND kind = ?2
+                           AND sensitivity = ?3
+                           AND deleted_at IS NULL
+                           AND quarantined = 0
+                           AND valid_until IS NULL
+                           AND freshness != 'superseded'
+                           AND tier != 'archived'
+                         ORDER BY pinned DESC, trust_score DESC, id ASC
+                         LIMIT 1",
+                        params![content_hash, req.kind.as_str(), req.sensitivity.as_str()],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((eid, euid, reg_s)) = found {
+                    if req.pinned {
+                        tx.execute(
+                            "UPDATE items
+                             SET access_count = access_count + 1,
+                                 pinned = 1,
+                                 tier = 'core',
+                                 updated_at = ?1,
+                                 last_accessed = ?1
+                             WHERE id = ?2",
+                            params![now, eid],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE items
+                             SET access_count = access_count + 1,
+                                 updated_at = ?1,
+                                 last_accessed = ?1
+                             WHERE id = ?2",
+                            params![now, eid],
+                        )?;
+                    }
+                    if let Some(vt) = vec_text {
+                        let has_vec: bool = tx
+                            .query_row(
+                                "SELECT 1 FROM vec_text WHERE item_id = ?1",
+                                params![eid],
+                                |_| Ok(true),
+                            )
+                            .optional()?
+                            .unwrap_or(false);
+                        if !has_vec {
+                            tx.execute(
+                                "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                                params![eid, i8_slice_to_bytes(&vt.0)],
+                            )?;
+                            tx.execute(
+                                "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                                params![eid, quantize_i8_to_bits(&vt.0)],
+                            )?;
+                        }
+                    }
+                    tx.commit()?;
+                    let reg = BrainRegion::from_str(&reg_s).unwrap_or(region);
+                    Ok(Some((eid, euid, reg)))
+                } else {
+                    Ok(None)
+                }
+            })?;
+            if let Some((eid, euid, ereg)) = existing {
+                return Ok((target, eid, euid, ereg));
+            }
+        }
 
         let (item_id, superseded_uids) = db.write(|conn| {
             let tx = conn.transaction()?;
@@ -675,6 +794,7 @@ impl DualBrainStore {
             updated_at: now,
             lesson: None,
             anchors: req.file_anchors.clone(),
+            metadata_json: req.metadata_json.clone().unwrap_or_else(|| "{}".to_string()),
         };
         let jpath = self.jsonl_path(target)?;
         if superseded_uids.is_empty() {
@@ -900,6 +1020,7 @@ impl DualBrainStore {
             verification_check: None,
             success_count: if st == LessonStage::Graduated { 3 } else { 1 },
             failure_count: 0,
+            partial_count: 0,
             distinct_sessions: if st == LessonStage::Graduated { 2 } else { 1 },
             distinct_projects: 1,
         });
@@ -934,6 +1055,7 @@ impl DualBrainStore {
             updated_at: now,
             lesson: lesson_rec,
             anchors: vec![],
+            metadata_json: req.metadata_json.clone().unwrap_or_else(|| "{}".to_string()),
         };
         let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
 
@@ -945,6 +1067,15 @@ impl DualBrainStore {
         req: &RecordLessonRequest,
         vec_text: Option<&QuantizedVec384>,
     ) -> Result<(StoreTarget, i64, String, LessonStage)> {
+        let (target, id, uid, stage, _) = self.record_lesson_with_status(req, vec_text)?;
+        Ok((target, id, uid, stage))
+    }
+
+    fn record_lesson_with_status(
+        &self,
+        req: &RecordLessonRequest,
+        vec_text: Option<&QuantizedVec384>,
+    ) -> Result<(StoreTarget, i64, String, LessonStage, bool)> {
         // AI-learned lessons NEVER enter Permanent Memory immediately; they start local & prove themselves.
         let target = if self.project_db.is_some() {
             StoreTarget::Project
@@ -959,7 +1090,11 @@ impl DualBrainStore {
         let trigger = scrub_secrets(&req.trigger_pattern);
         let proc_text = scrub_secrets(&req.procedure_text);
         let anti = req.anti_pattern.as_deref().map(scrub_secrets);
-        let check = req.verification_check.as_deref().map(scrub_secrets);
+        let check = req
+            .verification_check
+            .as_deref()
+            .map(scrub_secrets)
+            .and_then(|s| normalize_verification_check(&s));
 
         let full_content = format!(
             "Trigger: {trigger}\nProcedure: {proc_text}{}{}",
@@ -974,9 +1109,67 @@ impl DualBrainStore {
         let l0 = make_summary_l0(&title, &proc_text);
         let l1 = make_summary_l1(&full_content);
         let content_hash = str_sha256(&full_content);
+
+        // Write-time deduplication: reuse existing active playbook/lesson matching content_hash or title.
+        let existing_lesson: Option<(i64, String, LessonStage)> = db.write(|conn| {
+            let tx = conn.transaction()?;
+            let found: Option<(i64, String, String)> = tx
+                .query_row(
+                    "SELECT i.id, i.uid, COALESCE(l.stage, 'candidate')
+                     FROM items i
+                     LEFT JOIN lessons l ON l.item_id = i.id
+                     WHERE i.kind IN ('playbook', 'lesson')
+                       AND i.deleted_at IS NULL
+                       AND i.quarantined = 0
+                       AND i.valid_until IS NULL
+                       AND i.freshness != 'superseded'
+                       AND i.tier != 'archived'
+                       AND (i.content_hash = ?1 OR LOWER(TRIM(i.title)) = LOWER(TRIM(?2)))
+                     ORDER BY i.pinned DESC, i.trust_score DESC, i.id ASC
+                     LIMIT 1",
+                    params![content_hash, title],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((eid, euid, stage_s)) = found {
+                tx.execute(
+                    "UPDATE items SET updated_at = ?1, last_accessed = ?1 WHERE id = ?2",
+                    params![now, eid],
+                )?;
+                if let Some(vt) = vec_text {
+                    let has_vec: bool = tx
+                        .query_row(
+                            "SELECT 1 FROM vec_text WHERE item_id = ?1",
+                            params![eid],
+                            |_| Ok(true),
+                        )
+                        .optional()?
+                        .unwrap_or(false);
+                    if !has_vec {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                            params![eid, i8_slice_to_bytes(&vt.0)],
+                        )?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                            params![eid, quantize_i8_to_bits(&vt.0)],
+                        )?;
+                    }
+                }
+                tx.commit()?;
+                let st = LessonStage::from_str(&stage_s).unwrap_or(LessonStage::Candidate);
+                Ok(Some((eid, euid, st)))
+            } else {
+                Ok(None)
+            }
+        })?;
+        if let Some((eid, euid, estage)) = existing_lesson {
+            return Ok((target, eid, euid, estage, false));
+        }
         let initial_trust = update_trust(0.65, req.initial_outcome);
         let succ = if req.initial_outcome == Outcome::Success { 1 } else { 0 };
         let fail = if req.initial_outcome == Outcome::Failure { 1 } else { 0 };
+        let part = if req.initial_outcome == Outcome::Partial { 1 } else { 0 };
         let stage = if fail > 0 && initial_trust < self.config.read().mastery.quarantine_threshold {
             LessonStage::Demoted
         } else {
@@ -1039,8 +1232,8 @@ impl DualBrainStore {
             tx.execute(
                 "INSERT INTO lessons(
                     item_id, scope, stage, trigger_pattern, procedure_text, anti_pattern, verification_check,
-                    success_count, failure_count, distinct_sessions, distinct_projects, last_verified_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, 1, ?10)",
+                    success_count, failure_count, partial_count, distinct_sessions, distinct_projects, last_verified_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11)",
                 params![
                     id,
                     req.scope.as_str(),
@@ -1051,6 +1244,7 @@ impl DualBrainStore {
                     check,
                     succ,
                     fail,
+                    part,
                     now,
                 ],
             )?;
@@ -1119,14 +1313,16 @@ impl DualBrainStore {
                 verification_check: check,
                 success_count: succ,
                 failure_count: fail,
+                partial_count: part,
                 distinct_sessions: 1,
                 distinct_projects: 1,
             }),
             anchors: vec![],
+            metadata_json: "{}".to_string(),
         };
         let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
 
-        Ok((target, item_id, uid, stage))
+        Ok((target, item_id, uid, stage, true))
     }
 
     pub fn link_items(
@@ -1340,6 +1536,204 @@ impl DualBrainStore {
         Ok(out)
     }
 
+    fn kinds_merge_compatible(a: &str, b: &str) -> bool {
+        let non_mergeable = |k: &str| {
+            matches!(
+                k,
+                "document" | "episode" | "comet" | "image" | "video" | "audio" | "keyframe"
+            )
+        };
+        if non_mergeable(a) || non_mergeable(b) {
+            return false;
+        }
+        a == b || (matches!(a, "playbook" | "lesson") && matches!(b, "playbook" | "lesson"))
+    }
+
+    fn merge_duplicate_item_tx(
+        tx: &rusqlite::Transaction<'_>,
+        winner_id: i64,
+        loser_id: i64,
+        origin: &str,
+        now: i64,
+    ) -> Result<bool> {
+        if winner_id == loser_id {
+            return Ok(false);
+        }
+        let winner_ok: bool = tx
+            .query_row(
+                "SELECT 1 FROM items WHERE id = ?1 AND deleted_at IS NULL AND freshness != 'superseded'",
+                params![winner_id],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !winner_ok {
+            return Ok(false);
+        }
+        let loser_acc: Option<i64> = tx
+            .query_row(
+                "SELECT access_count FROM items
+                 WHERE id = ?1 AND pinned = 0 AND deleted_at IS NULL AND freshness != 'superseded'",
+                params![loser_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(loser_access) = loser_acc else {
+            return Ok(false);
+        };
+
+        let changed = tx.execute(
+            "UPDATE items
+             SET freshness = 'superseded',
+                 superseded_by = ?1,
+                 valid_until = COALESCE(valid_until, ?2),
+                 tier = 'archived',
+                 decay_score = MAX(decay_score, 0.85),
+                 updated_at = ?2
+             WHERE id = ?3 AND pinned = 0 AND deleted_at IS NULL AND freshness != 'superseded'",
+            params![winner_id, now, loser_id],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+
+        tx.execute(
+            "UPDATE items
+             SET access_count = access_count + ?1,
+                 updated_at = ?2
+             WHERE id = ?3",
+            params![loser_access.max(0), now, winner_id],
+        )?;
+
+        tx.execute(
+            "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+             VALUES (?1, ?2, 'supersedes', 1.0, ?3, ?4)",
+            params![winner_id, loser_id, origin, now],
+        )?;
+
+        // Re-point valid non-similarity, non-supersedes edges touching loser onto winner.
+        let outgoing: Vec<(i64, String, f64, String, i64)> = {
+            let mut stmt = tx.prepare(
+                "SELECT dst_id, rel, weight, origin, created_at
+                 FROM edges
+                 WHERE src_id = ?1
+                   AND valid_until IS NULL
+                   AND rel NOT IN ('similar_to', 'supersedes')
+                   AND dst_id != ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![loser_id, winner_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .filter_map(|r| r.ok())
+                .collect();
+            rows
+        };
+        for (dst_id, rel, weight, edge_origin, created_at) in outgoing {
+            tx.execute(
+                "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![winner_id, dst_id, rel, weight, edge_origin, created_at],
+            )?;
+        }
+
+        let incoming: Vec<(i64, String, f64, String, i64)> = {
+            let mut stmt = tx.prepare(
+                "SELECT src_id, rel, weight, origin, created_at
+                 FROM edges
+                 WHERE dst_id = ?1
+                   AND valid_until IS NULL
+                   AND rel NOT IN ('similar_to', 'supersedes')
+                   AND src_id != ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![loser_id, winner_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .filter_map(|r| r.ok())
+                .collect();
+            rows
+        };
+        for (src_id, rel, weight, edge_origin, created_at) in incoming {
+            tx.execute(
+                "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![src_id, winner_id, rel, weight, edge_origin, created_at],
+            )?;
+        }
+
+        tx.execute(
+            "DELETE FROM edges WHERE rel = 'similar_to' AND (src_id = ?1 OR dst_id = ?1)",
+            params![loser_id],
+        )?;
+
+        tx.execute(
+            "UPDATE belief_triples
+             SET valid_until = COALESCE(valid_until, ?1),
+                 superseded_by_item_id = ?2
+             WHERE item_id = ?3 AND valid_until IS NULL",
+            params![now, winner_id, loser_id],
+        )?;
+
+        let both_lessons = tx
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM lessons WHERE item_id = ?1)
+                      + (SELECT COUNT(*) FROM lessons WHERE item_id = ?2)",
+                params![winner_id, loser_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            == 2;
+        if both_lessons {
+            tx.execute(
+                "INSERT INTO evidence_log(lesson_id, project_uid, session_id, outcome, note, created_at)
+                 SELECT ?1, e.project_uid, e.session_id, e.outcome, e.note, e.created_at
+                 FROM evidence_log e
+                 WHERE e.lesson_id = ?2
+                   AND e.session_id NOT LIKE 'sleep_%'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM evidence_log w
+                       WHERE w.lesson_id = ?1
+                         AND w.session_id = e.session_id
+                         AND w.outcome = e.outcome
+                   )",
+                params![winner_id, loser_id],
+            )?;
+            let (succ, fail, part, sess, proj): (i64, i64, i64, i64, i64) = tx.query_row(
+                "SELECT
+                    SUM(CASE WHEN outcome = 'success' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN outcome = 'failure' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN outcome = 'partial' THEN 1 ELSE 0 END),
+                    COUNT(DISTINCT session_id),
+                    MAX(1, COUNT(DISTINCT COALESCE(project_uid, '')))
+                 FROM evidence_log
+                 WHERE lesson_id = ?1",
+                params![winner_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<i64>>(0)?.unwrap_or(0),
+                        r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                        r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )?;
+            tx.execute(
+                "UPDATE lessons
+                 SET success_count = MAX(success_count, ?1),
+                     failure_count = MAX(failure_count, ?2),
+                     partial_count = MAX(partial_count, ?3),
+                     distinct_sessions = MAX(distinct_sessions, ?4),
+                     distinct_projects = MAX(distinct_projects, ?5)
+                 WHERE item_id = ?6",
+                params![succ, fail, part, sess, proj, winner_id],
+            )?;
+        }
+
+        Ok(true)
+    }
+
     fn sync_similarity_edges_in_db(
         db: &SqliteDb,
         link_threshold: f64,
@@ -1352,13 +1746,15 @@ impl DualBrainStore {
         let mut top_nodes = Vec::new();
         let mut sample_edges = Vec::new();
 
-        // 1. Re-evaluate ALL existing similarity edges: prune deleted/quarantined/below-threshold, refresh live weights.
+        // 1. Re-evaluate ALL existing similarity edges: prune deleted/quarantined/superseded/archived/below-threshold, refresh live weights.
         let existing_rows: Vec<(i64, f64, Option<Vec<u8>>, Option<Vec<u8>>, i64)> = db.read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT e.id, e.weight, v1.embedding, v2.embedding,
                         CASE
                           WHEN i1.id IS NULL OR i1.deleted_at IS NOT NULL OR i1.quarantined != 0
+                            OR i1.freshness = 'superseded' OR i1.valid_until IS NOT NULL OR i1.tier = 'archived'
                             OR i2.id IS NULL OR i2.deleted_at IS NOT NULL OR i2.quarantined != 0
+                            OR i2.freshness = 'superseded' OR i2.valid_until IS NOT NULL OR i2.tier = 'archived'
                           THEN 1 ELSE 0
                         END AS invalid_pair
                  FROM edges e
@@ -1399,49 +1795,266 @@ impl DualBrainStore {
             }
         }
 
-        // 2. Scan active embedded vectors to discover new similarity links (& near-duplicates during Sleep).
-        let vecs: Vec<(i64, Vec<i8>, f64, i64)> = db.read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT v.item_id, v.embedding, i.trust_score, i.created_at
-                 FROM vec_text v
-                 JOIN items i ON i.id = v.item_id
-                 WHERE i.deleted_at IS NULL AND i.quarantined = 0
-                 ORDER BY i.pinned DESC, i.last_accessed DESC
-                 LIMIT 500",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                let id: i64 = r.get(0)?;
-                let blob: Vec<u8> = r.get(1)?;
-                let trust: f64 = r.get(2)?;
-                let created: i64 = r.get(3)?;
-                Ok((id, bytes_to_i8_vec(&blob), trust, created))
+        // 1b. Exact content_hash deduplication pass during Sleep (when near_dup is enabled).
+        let mut hash_merge_pairs: Vec<(i64, i64)> = Vec::new();
+        if near_dup.is_some() {
+            let dup_groups: Vec<(String, String)> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT kind, content_hash
+                     FROM items
+                     WHERE deleted_at IS NULL
+                       AND quarantined = 0
+                       AND valid_until IS NULL
+                       AND freshness != 'superseded'
+                       AND tier != 'archived'
+                       AND content_hash != ''
+                       AND kind NOT IN ('document', 'episode', 'comet', 'image', 'video', 'audio', 'keyframe')
+                     GROUP BY kind, content_hash
+                     HAVING COUNT(*) > 1",
+                )?;
+                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
             })?;
-            Ok(rows.filter_map(|r| r.ok()).collect())
-        })?;
 
-        for &(id, _, _, _) in vecs.iter().take(40) {
-            top_nodes.push(id);
-        }
-
-        let mut new_edges = Vec::new();
-        let mut dup_losers: HashSet<i64> = HashSet::new();
-        for i in 0..vecs.len() {
-            for j in (i + 1)..vecs.len() {
-                let sim = cosine_i8(&vecs[i].1, &vecs[j].1) as f64;
-                if near_dup.is_some_and(|nd| sim >= nd) {
-                    let loser = if vecs[i].2 >= vecs[j].2 { vecs[j].0 } else { vecs[i].0 };
-                    dup_losers.insert(loser);
-                }
-                if sim >= link_threshold {
-                    new_edges.push((vecs[i].0, vecs[j].0, sim));
+            for (kind, chash) in dup_groups {
+                let candidates: Vec<(i64, bool)> = db.read(|conn| {
+                    let mut stmt = conn.prepare(
+                        "SELECT i.id, i.pinned
+                         FROM items i
+                         LEFT JOIN lessons l ON l.item_id = i.id
+                         WHERE i.kind = ?1
+                           AND i.content_hash = ?2
+                           AND i.deleted_at IS NULL
+                           AND i.quarantined = 0
+                           AND i.valid_until IS NULL
+                           AND i.freshness != 'superseded'
+                           AND i.tier != 'archived'
+                         ORDER BY i.pinned DESC,
+                                  CASE l.stage
+                                    WHEN 'graduated' THEN 3
+                                    WHEN 'probationary' THEN 2
+                                    WHEN 'candidate' THEN 1
+                                    ELSE 0
+                                  END DESC,
+                                  i.trust_score DESC,
+                                  i.access_count DESC,
+                                  LENGTH(COALESCE(i.content, '')) DESC,
+                                  i.id ASC",
+                    )?;
+                    let rows = stmt.query_map(params![kind, chash], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? != 0))
+                    })?;
+                    Ok(rows.filter_map(|r| r.ok()).collect())
+                })?;
+                if let Some(&(winner_id, _)) = candidates.first() {
+                    for &(loser_id, loser_pinned) in candidates.iter().skip(1) {
+                        if !loser_pinned {
+                            hash_merge_pairs.push((winner_id, loser_id));
+                        }
+                    }
                 }
             }
         }
 
+        let hash_losers: HashSet<i64> = hash_merge_pairs.iter().map(|&(_, l)| l).collect();
+
+        // 2. Scan active embedded vectors (full brain up to 10,000) to discover new similarity links (& near-duplicates during Sleep).
+        struct VecEntry {
+            id: i64,
+            vec: Vec<i8>,
+            bits: Vec<u8>,
+            trust: f64,
+            pinned: bool,
+            kind: String,
+            content_len: usize,
+            stage_rank: u8,
+        }
+
+        let vecs: Vec<VecEntry> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT v.item_id, v.embedding, b.embedding, i.trust_score, i.pinned, i.kind,
+                        LENGTH(COALESCE(i.content, '')), l.stage
+                 FROM vec_text v
+                 JOIN items i ON i.id = v.item_id
+                 LEFT JOIN vec_text_bin b ON b.item_id = v.item_id
+                 LEFT JOIN lessons l ON l.item_id = i.id
+                 WHERE i.deleted_at IS NULL
+                   AND i.quarantined = 0
+                   AND i.valid_until IS NULL
+                   AND i.freshness != 'superseded'
+                   AND i.tier != 'archived'
+                 ORDER BY i.pinned DESC, i.last_accessed DESC
+                 LIMIT 10000",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                let blob: Vec<u8> = r.get(1)?;
+                let bits_opt: Option<Vec<u8>> = r.get(2)?;
+                let trust: f64 = r.get(3)?;
+                let pinned: bool = r.get::<_, i64>(4)? != 0;
+                let kind: String = r.get(5)?;
+                let content_len: usize = r.get::<_, i64>(6)?.max(0) as usize;
+                let stage_opt: Option<String> = r.get(7)?;
+                let vec = bytes_to_i8_vec(&blob);
+                let bits = bits_opt.unwrap_or_else(|| quantize_i8_to_bits(&vec));
+                let stage_rank = stage_opt.as_deref().map(lesson_stage_rank).unwrap_or(0);
+                Ok(VecEntry {
+                    id,
+                    vec,
+                    bits,
+                    trust,
+                    pinned,
+                    kind,
+                    content_len,
+                    stage_rank,
+                })
+            })?;
+            Ok(rows
+                .filter_map(|r| r.ok())
+                .filter(|e| !hash_losers.contains(&e.id))
+                .collect())
+        })?;
+
+        for entry in vecs.iter().take(40) {
+            top_nodes.push(entry.id);
+        }
+
+        // Preload active belief triples so contradicting claims are never merged as near-duplicates.
+        let triples_by_item: HashMap<i64, Vec<(String, String)>> = if near_dup.is_some() {
+            db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT item_id, normalized_key, object_val
+                     FROM belief_triples
+                     WHERE valid_until IS NULL",
+                )?;
+                let mut map: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?;
+                for (iid, k, v) in rows.flatten() {
+                    map.entry(iid).or_default().push((k, v));
+                }
+                Ok(map)
+            })?
+        } else {
+            HashMap::new()
+        };
+
+        let items_conflict = |a_id: i64, b_id: i64| -> bool {
+            let (Some(ta), Some(tb)) = (triples_by_item.get(&a_id), triples_by_item.get(&b_id))
+            else {
+                return false;
+            };
+            ta.iter().any(|(ka, va)| {
+                tb.iter()
+                    .any(|(kb, vb)| ka == kb && values_conflict(va, vb))
+            })
+        };
+
+        let is_a_better = |a: &VecEntry, b: &VecEntry| -> bool {
+            if a.pinned != b.pinned {
+                return a.pinned;
+            }
+            if a.stage_rank != b.stage_rank {
+                return a.stage_rank > b.stage_rank;
+            }
+            if (a.trust - b.trust).abs() > 1e-6 {
+                return a.trust > b.trust;
+            }
+            if a.content_len != b.content_len {
+                return a.content_len > b.content_len;
+            }
+            a.id < b.id
+        };
+
+        let min_thr = near_dup
+            .map(|nd| link_threshold.min(nd))
+            .unwrap_or(link_threshold);
+        let use_hamming_prefilter = vecs.len() > 400;
+        let hamming_floor = ((min_thr - 0.18).max(0.45)) as f32;
+
+        let mut new_edges = Vec::new();
+        let mut raw_near_dup_pairs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..vecs.len() {
+            for j in (i + 1)..vecs.len() {
+                if use_hamming_prefilter
+                    && hamming_similarity_bits(&vecs[i].bits, &vecs[j].bits) < hamming_floor
+                {
+                    continue;
+                }
+                let sim = cosine_i8(&vecs[i].vec, &vecs[j].vec) as f64;
+                if near_dup.is_some_and(|nd| sim >= nd)
+                    && Self::kinds_merge_compatible(&vecs[i].kind, &vecs[j].kind)
+                    && !items_conflict(vecs[i].id, vecs[j].id)
+                {
+                    if vecs[i].pinned && vecs[j].pinned {
+                        // Never supersede a pinned core item.
+                    } else if is_a_better(&vecs[i], &vecs[j]) {
+                        raw_near_dup_pairs.push((i, j));
+                    } else {
+                        raw_near_dup_pairs.push((j, i));
+                    }
+                }
+                if sim >= link_threshold {
+                    new_edges.push((vecs[i].id, vecs[j].id, sim));
+                }
+            }
+        }
+
+        // Resolve transitive merge chains so A>B and B>C both merge directly into A.
+        let mut parent_idx: HashMap<usize, usize> = HashMap::new();
+        let resolve_root = |mut cur: usize, map: &HashMap<usize, usize>| -> usize {
+            let mut steps = 0usize;
+            while let Some(&p) = map.get(&cur) {
+                if p == cur || steps >= 64 {
+                    break;
+                }
+                cur = p;
+                steps += 1;
+            }
+            cur
+        };
+        for (w_idx, l_idx) in raw_near_dup_pairs {
+            if vecs[l_idx].pinned {
+                continue;
+            }
+            let rw = resolve_root(w_idx, &parent_idx);
+            let rl = resolve_root(l_idx, &parent_idx);
+            if rw == rl {
+                continue;
+            }
+            if is_a_better(&vecs[rw], &vecs[rl]) {
+                if !vecs[rl].pinned {
+                    parent_idx.insert(rl, rw);
+                }
+            } else if !vecs[rw].pinned {
+                parent_idx.insert(rw, rl);
+            }
+        }
+
+        let mut vec_merge_pairs: Vec<(i64, i64)> = Vec::new();
+        let mut all_losers: HashSet<i64> = hash_losers;
+        for &l_idx in parent_idx.keys() {
+            let root_idx = resolve_root(l_idx, &parent_idx);
+            if root_idx != l_idx {
+                let w_id = vecs[root_idx].id;
+                let l_id = vecs[l_idx].id;
+                all_losers.insert(l_id);
+                vec_merge_pairs.push((w_id, l_id));
+            }
+        }
+
+        new_edges.retain(|(a, b, _)| !all_losers.contains(a) && !all_losers.contains(b));
+
         if !delete_edge_ids.is_empty()
             || !update_weights.is_empty()
             || !new_edges.is_empty()
-            || !dup_losers.is_empty()
+            || !hash_merge_pairs.is_empty()
+            || !vec_merge_pairs.is_empty()
         {
             db.write(|conn| {
                 let tx = conn.transaction()?;
@@ -1454,6 +2067,16 @@ impl DualBrainStore {
                         params![w, eid],
                     )?;
                 }
+                for &(winner_id, loser_id) in &hash_merge_pairs {
+                    if Self::merge_duplicate_item_tx(&tx, winner_id, loser_id, "dedup_hash", now)? {
+                        duplicates_merged += 1;
+                    }
+                }
+                for &(winner_id, loser_id) in &vec_merge_pairs {
+                    if Self::merge_duplicate_item_tx(&tx, winner_id, loser_id, "dedup_merge", now)? {
+                        duplicates_merged += 1;
+                    }
+                }
                 for (a, b, sim) in &new_edges {
                     let inserted = tx.execute(
                         "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
@@ -1464,14 +2087,6 @@ impl DualBrainStore {
                     if sample_edges.len() < 48 {
                         sample_edges.push((*a, *b));
                     }
-                }
-                for loser_id in &dup_losers {
-                    let changed = tx.execute(
-                        "UPDATE items SET decay_score = MAX(decay_score, 0.55), tier = 'decaying', updated_at = ?1
-                         WHERE id = ?2 AND pinned = 0 AND tier != 'decaying'",
-                        params![now, loser_id],
-                    )?;
-                    duplicates_merged += changed;
                 }
                 tx.commit()?;
                 Ok(())
@@ -1541,6 +2156,9 @@ impl DualBrainStore {
             sleep_provider: cfg.sleep.provider.clone(),
             sleep_model: cfg.sleep.model.clone(),
             sleep_warning: None,
+            topic_coverage_entropy: 1.0,
+            max_topic_share: 0.0,
+            top_topic_path: None,
         };
         let mut replay_nodes: Vec<i64> = Vec::new();
         let mut replay_edges: Vec<(i64, i64)> = Vec::new();
@@ -1657,7 +2275,13 @@ impl DualBrainStore {
                 )?;
                 let stale_decay = conn.execute(
                     "UPDATE items SET decay_score = MIN(1.0, decay_score + 0.15), tier = 'decaying'
-                     WHERE pinned = 0 AND last_accessed < ?1 AND salience_score < ?2 AND decay_score < 1.0",
+                     WHERE pinned = 0
+                       AND last_accessed < ?1
+                       AND salience_score < ?2
+                       AND decay_score < 1.0
+                       AND tier != 'archived'
+                       AND freshness != 'superseded'
+                       AND valid_until IS NULL",
                     params![raw_cutoff, cfg.value.min_score],
                 )?;
                 report.items_pruned += expired + stale_decay;
@@ -1684,7 +2308,10 @@ impl DualBrainStore {
                             COALESCE(i.content, ''), l.stage
                      FROM items i
                      LEFT JOIN lessons l ON l.item_id = i.id
-                     WHERE i.deleted_at IS NULL",
+                     WHERE i.deleted_at IS NULL
+                       AND i.valid_until IS NULL
+                       AND i.freshness != 'superseded'
+                       AND i.tier != 'archived'",
                 )?;
                 let rows = stmt.query_map([], |r| {
                     Ok((
@@ -1750,21 +2377,69 @@ impl DualBrainStore {
             }
         }
 
+        // 3c. Time-based exponential idle trust decay on unused lessons (idempotent via last_decay_at)
+        for &t in &targets {
+            if let Ok(db) = self.target_db(t) {
+                let rows: Vec<(i64, f64, i64)> = db.read(|conn| {
+                    let mut stmt = conn.prepare(
+                        "SELECT i.id, i.trust_score,
+                                MAX(COALESCE(l.last_verified_at, 0), COALESCE(l.last_decay_at, 0), i.created_at)
+                         FROM lessons l
+                         JOIN items i ON i.id = l.item_id
+                         WHERE i.deleted_at IS NULL AND i.quarantined = 0 AND l.stage != 'demoted'",
+                    )?;
+                    Ok(stmt
+                        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                        .filter_map(|r| r.ok())
+                        .collect())
+                })?;
+                let mut cooled: Vec<(i64, f64)> = Vec::new();
+                for (id, trust, anchor_ts) in rows {
+                    if now - anchor_ts < 86_400 {
+                        continue;
+                    }
+                    let decayed = apply_idle_trust_decay(trust, anchor_ts, now, &cfg.mastery);
+                    if (trust - decayed) >= 0.002 {
+                        cooled.push((id, decayed));
+                    }
+                }
+                if !cooled.is_empty() {
+                    let _ = db.write(|conn| {
+                        let tx = conn.transaction()?;
+                        for (id, decayed) in cooled {
+                            tx.execute(
+                                "UPDATE items SET trust_score = ?1, updated_at = ?2 WHERE id = ?3",
+                                params![decayed, now, id],
+                            )?;
+                            tx.execute(
+                                "UPDATE lessons SET last_decay_at = ?1 WHERE item_id = ?2",
+                                params![now, id],
+                            )?;
+                        }
+                        tx.commit()?;
+                        Ok(())
+                    });
+                }
+            }
+        }
+
         // 4. Mastery Gate graduation sweep on active project
         if self.project_db.is_some() && targets.contains(&StoreTarget::Project) {
             let candidates = self.list_lessons(StoreTarget::Project)?;
             for (it, l) in candidates {
                 if l.stage != LessonStage::Graduated && l.stage != LessonStage::Demoted {
-                    let (next_stage, quar) = evaluate_mastery_stage(
+                    let (next_stage, quar) = evaluate_mastery_stage_with_partials(
                         l.stage,
                         l.success_count,
                         l.failure_count,
+                        l.partial_count,
                         l.distinct_sessions,
                         it.trust_score,
                         &cfg.mastery,
                     );
                     if next_stage == LessonStage::Graduated && !quar {
                         self.promote_project_lesson_to_permanent(it.id)?;
+                        self.close_probationary_lesson_poke(StoreTarget::Project, it.id, now);
                         report.lessons_graduated += 1;
                     }
                 }
@@ -1776,12 +2451,28 @@ impl DualBrainStore {
             let _ = self.auto_validate_discoveries(t);
         }
         let _ = self.cap_unresolved_curiosity_seeds(24);
+        if targets.contains(&StoreTarget::Permanent) {
+            if let Ok(retired_curious) = self.retire_and_prune_curious_about_traits(16, 21) {
+                report.items_pruned += retired_curious;
+            }
+        }
         let _ = self.scan_attention_pokes();
 
         if report.proposed_weights.is_none() && cfg.rsi.enabled && cfg.rsi.auto_tune_recall_in_sleep {
             if let Ok((_run, proposed_map)) = self.tune_recall_weights_cpu(cfg.rsi.auto_apply_cpu_weights) {
                 report.proposed_weights = Some(proposed_map);
             }
+        }
+
+        let primary_target = if targets.contains(&StoreTarget::Project) {
+            StoreTarget::Project
+        } else {
+            StoreTarget::Permanent
+        };
+        if let Ok((entropy, max_share, top_topic)) = self.compute_topic_coverage(primary_target) {
+            report.topic_coverage_entropy = entropy;
+            report.max_topic_share = max_share;
+            report.top_topic_path = top_topic;
         }
 
         Ok((report, replay_nodes, replay_edges))
@@ -1820,6 +2511,71 @@ impl DualBrainStore {
                 targets.push(*t);
             }
         }
+
+        // Backfill missing vec_text embeddings before CPU sleep so similarity/dedup sees all active items.
+        if let Some(inf) = infer.filter(|i| i.model_ready()) {
+            for &t in &targets {
+                if let Ok(db) = self.target_db(t) {
+                    let missing: Vec<(i64, String, String)> = db
+                        .read(|conn| {
+                            let mut stmt = conn.prepare(
+                                "SELECT i.id, i.title, COALESCE(i.content, '')
+                                 FROM items i
+                                 LEFT JOIN vec_text v ON v.item_id = i.id
+                                 WHERE v.item_id IS NULL
+                                   AND i.deleted_at IS NULL
+                                   AND i.quarantined = 0
+                                   AND i.valid_until IS NULL
+                                   AND i.freshness != 'superseded'
+                                   AND i.tier != 'archived'
+                                 ORDER BY i.id ASC
+                                 LIMIT 2048",
+                            )?;
+                            let rows = stmt
+                                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                                .filter_map(|r| r.ok())
+                                .collect();
+                            Ok(rows)
+                        })
+                        .unwrap_or_default();
+
+                    for chunk in missing.chunks(64) {
+                        let texts: Vec<String> = chunk
+                            .iter()
+                            .map(|(_, title, content)| format!("{title}\n{content}"))
+                            .collect();
+                        let refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
+                        if let Ok(vecs) = inf.embed_text_batch(&refs).await {
+                            if vecs.len() == chunk.len() {
+                                let pairs: Vec<(i64, Vec<u8>, Vec<u8>)> = chunk
+                                    .iter()
+                                    .zip(vecs)
+                                    .map(|((id, _, _), v)| {
+                                        (*id, i8_slice_to_bytes(&v.0), quantize_i8_to_bits(&v.0))
+                                    })
+                                    .collect();
+                                let _ = db.write(|conn| {
+                                    let tx = conn.transaction()?;
+                                    for (id, b_i8, b_bin) in pairs {
+                                        tx.execute(
+                                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                                            params![id, b_i8],
+                                        )?;
+                                        tx.execute(
+                                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                                            params![id, b_bin],
+                                        )?;
+                                    }
+                                    tx.commit()?;
+                                    Ok(())
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let (mut report, mut replay_nodes, mut replay_edges) =
             self.run_sleep_consolidation_with_trace_targets(&targets)?;
         let cfg = self.config.read().clone();
@@ -1856,14 +2612,44 @@ impl DualBrainStore {
             }
             let db = self.target_db(*target)?;
             let model_name = cfg.sleep.model.clone();
-            let (mut rows_for_target, lesson_titles) = db.read(|conn| {
+            let (rows_for_target, lesson_titles, existing_fact_keys) = db.read(|conn| {
                 let mut l_stmt = conn.prepare(
-                    "SELECT LOWER(i.title) FROM lessons l JOIN items i ON i.id = l.item_id WHERE i.deleted_at IS NULL",
+                    "SELECT LOWER(TRIM(i.title))
+                     FROM lessons l
+                     JOIN items i ON i.id = l.item_id
+                     WHERE i.deleted_at IS NULL
+                       AND i.valid_until IS NULL
+                       AND i.freshness != 'superseded'
+                       AND i.tier != 'archived'",
                 )?;
                 let l_titles: Vec<String> = l_stmt
                     .query_map([], |r| r.get::<_, String>(0))?
                     .filter_map(|r| r.ok())
                     .collect();
+
+                let mut f_stmt = conn.prepare(
+                    "SELECT LOWER(TRIM(title)), LOWER(TRIM(COALESCE(content, ''))), content_hash
+                     FROM items
+                     WHERE deleted_at IS NULL
+                       AND valid_until IS NULL
+                       AND freshness != 'superseded'
+                       AND tier != 'archived'
+                     LIMIT 5000",
+                )?;
+                let mut f_keys: Vec<String> = Vec::new();
+                let f_rows = f_stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?;
+                for (t, c, ch) in f_rows.flatten() {
+                    f_keys.push(format!("{t}\n{c}"));
+                    if !ch.is_empty() {
+                        f_keys.push(ch);
+                    }
+                }
 
                 let mut stmt = conn.prepare(
                     "SELECT i.id, i.kind, i.modality, i.brain_region, i.title, i.content,
@@ -1872,6 +2658,9 @@ impl DualBrainStore {
                      LEFT JOIN lessons l ON l.item_id = i.id
                      LEFT JOIN topics t ON t.id = i.topic_id
                      WHERE i.deleted_at IS NULL
+                       AND i.valid_until IS NULL
+                       AND i.freshness != 'superseded'
+                       AND i.tier NOT IN ('archived', 'decaying')
                        AND i.sensitivity != 'secret'
                        AND COALESCE(t.path, '') NOT LIKE 'self/%'
                        AND COALESCE(i.agent_id, '') != 'locira_self'
@@ -1895,508 +2684,807 @@ impl DualBrainStore {
                     })?
                     .filter_map(|r| r.ok())
                     .collect();
-                Ok((all_rows, l_titles))
+                Ok((all_rows, l_titles, f_keys))
             })?;
             known_lesson_titles.extend(lesson_titles);
+            known_fact_keys.extend(existing_fact_keys);
 
-            // Prioritize memories not yet consolidated by the currently configured sleep model.
+            // Prioritize memories not yet consolidated by the currently configured sleep model,
+            // never feeding Sleep-extracted lessons/facts back into the extractor.
             let mut chosen: Vec<CandidateRow> = rows_for_target
-                .iter()
+                .into_iter()
                 .filter(|row| {
                     let meta: Value =
                         serde_json::from_str(&row.metadata_json).unwrap_or_else(|_| Value::Null);
-                    meta.get("sleep_llm_model").and_then(|v| v.as_str()) != Some(model_name.as_str())
+                    let is_self_extracted = meta
+                        .get("sleep_extracted_lesson")
+                        .and_then(|v| v.as_bool())
+                        == Some(true)
+                        || meta.get("sleep_extracted_fact").and_then(|v| v.as_bool())
+                            == Some(true);
+                    !is_self_extracted
+                        && meta.get("sleep_llm_model").and_then(|v| v.as_str())
+                            != Some(model_name.as_str())
                 })
-                .cloned()
                 .collect();
 
-            if chosen.is_empty() {
-                rows_for_target.truncate(8.min(remaining_budget));
-                chosen = rows_for_target;
-            } else {
-                chosen.truncate(remaining_budget);
-            }
+            chosen.truncate(remaining_budget);
             remaining_budget = remaining_budget.saturating_sub(chosen.len());
             for chunk in chosen.chunks(4) {
                 target_batches.push(chunk.to_vec());
             }
         }
 
-        if target_batches.is_empty() {
-            return Ok((report, replay_nodes, replay_edges));
-        }
-
         let now = Utc::now().timestamp();
-        let batch_inputs: Vec<Vec<SleepItemInput>> = target_batches
-            .iter()
-            .map(|chunk| {
-                chunk
-                    .iter()
-                    .map(|r| SleepItemInput {
-                        id: r.id,
-                        store: match r.target {
-                            StoreTarget::Permanent => "permanent".into(),
-                            StoreTarget::Project => "project".into(),
-                        },
-                        kind: r.kind.clone(),
-                        brain_region: r.region.clone(),
-                        title: r.title.clone(),
-                        content: r.content.chars().take(1200).collect(),
-                    })
-                    .collect()
-            })
-            .collect();
+        if !target_batches.is_empty() {
+            let batch_inputs: Vec<Vec<SleepItemInput>> = target_batches
+                .iter()
+                .map(|chunk| {
+                    chunk
+                        .iter()
+                        .map(|r| SleepItemInput {
+                            id: r.id,
+                            store: match r.target {
+                                StoreTarget::Permanent => "permanent".into(),
+                                StoreTarget::Project => "project".into(),
+                            },
+                            kind: r.kind.clone(),
+                            brain_region: r.region.clone(),
+                            title: r.title.clone(),
+                            content: r.content.chars().take(1200).collect(),
+                        })
+                        .collect()
+                })
+                .collect();
 
-        let dream_curiosity = cfg.curiosity.enabled && cfg.curiosity.dream_in_sleep;
-        let reflect_self = cfg.curiosity.self_model_enabled;
-        let mut batch_results: Vec<Option<locira_core::sleep_llm::SleepLlmBatchOutput>> =
-            vec![None; target_batches.len()];
-        match consolidate_batch_with_options(
-            &cfg.sleep,
-            &batch_inputs[0],
-            dream_curiosity,
-            reflect_self,
-        )
-        .await
-        {
-            Ok(out) => {
-                batch_results[0] = Some(out);
-                if batch_inputs.len() > 1 {
-                    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
-                    let mut join_set = tokio::task::JoinSet::new();
-                    for (idx, inputs) in batch_inputs.into_iter().enumerate().skip(1) {
-                        let permit_sem = std::sync::Arc::clone(&sem);
-                        let sleep_cfg = cfg.sleep.clone();
-                        join_set.spawn(async move {
-                            let _permit = permit_sem.acquire_owned().await;
-                            (
-                                idx,
-                                consolidate_batch_with_options(
-                                    &sleep_cfg,
-                                    &inputs,
-                                    dream_curiosity,
-                                    reflect_self,
+            let dream_curiosity = cfg.curiosity.enabled && cfg.curiosity.dream_in_sleep;
+            let reflect_self = cfg.curiosity.self_model_enabled;
+            let mut batch_results: Vec<Option<locira_core::sleep_llm::SleepLlmBatchOutput>> =
+                vec![None; target_batches.len()];
+            match consolidate_batch_with_options(
+                &cfg.sleep,
+                &batch_inputs[0],
+                dream_curiosity,
+                reflect_self,
+            )
+            .await
+            {
+                Ok(out) => {
+                    batch_results[0] = Some(out);
+                    if batch_inputs.len() > 1 {
+                        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+                        let mut join_set = tokio::task::JoinSet::new();
+                        for (idx, inputs) in batch_inputs.into_iter().enumerate().skip(1) {
+                            let permit_sem = std::sync::Arc::clone(&sem);
+                            let sleep_cfg = cfg.sleep.clone();
+                            join_set.spawn(async move {
+                                let _permit = permit_sem.acquire_owned().await;
+                                (
+                                    idx,
+                                    consolidate_batch_with_options(
+                                        &sleep_cfg,
+                                        &inputs,
+                                        dream_curiosity,
+                                        reflect_self,
+                                    )
+                                    .await,
                                 )
-                                .await,
-                            )
-                        });
-                    }
-                    while let Some(res) = join_set.join_next().await {
-                        match res {
-                            Ok((idx, Ok(out))) => {
-                                batch_results[idx] = Some(out);
-                            }
-                            Ok((_idx, Err(e))) => {
-                                if report.sleep_warning.is_none() {
-                                    report.sleep_warning = Some(format!(
-                                        "Sleep LLM ({}/{}) fallback to CPU: {e}",
-                                        cfg.sleep.provider, cfg.sleep.model
-                                    ));
+                            });
+                        }
+                        while let Some(res) = join_set.join_next().await {
+                            match res {
+                                Ok((idx, Ok(out))) => {
+                                    batch_results[idx] = Some(out);
                                 }
-                            }
-                            Err(join_err) => {
-                                if report.sleep_warning.is_none() {
-                                    report.sleep_warning = Some(format!(
-                                        "Sleep LLM ({}/{}) task error: {join_err}",
-                                        cfg.sleep.provider, cfg.sleep.model
-                                    ));
+                                Ok((_idx, Err(e))) => {
+                                    if report.sleep_warning.is_none() {
+                                        report.sleep_warning = Some(format!(
+                                            "Sleep LLM ({}/{}) fallback to CPU: {e}",
+                                            cfg.sleep.provider, cfg.sleep.model
+                                        ));
+                                    }
+                                }
+                                Err(join_err) => {
+                                    if report.sleep_warning.is_none() {
+                                        report.sleep_warning = Some(format!(
+                                            "Sleep LLM ({}/{}) task error: {join_err}",
+                                            cfg.sleep.provider, cfg.sleep.model
+                                        ));
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            Err(e) => {
-                report.sleep_warning = Some(format!(
-                    "Sleep LLM ({}/{}) fallback to CPU: {e}",
-                    cfg.sleep.provider, cfg.sleep.model
-                ));
-            }
-        }
-
-        for (chunk, batch_opt) in target_batches.iter().zip(batch_results.into_iter()) {
-            let Some(batch_out) = batch_opt else {
-                continue;
-            };
-
-            let mut by_id: HashMap<i64, &CandidateRow> = HashMap::new();
-            for row in chunk {
-                by_id.insert(row.id, row);
+                Err(e) => {
+                    report.sleep_warning = Some(format!(
+                        "Sleep LLM ({}/{}) fallback to CPU: {e}",
+                        cfg.sleep.provider, cfg.sleep.model
+                    ));
+                }
             }
 
-            report.llm_items_processed += chunk.len();
-
-            // Apply per-item refinements
-            for dec in &batch_out.items {
-                let Some(orig) = by_id.get(&dec.id).copied() else {
+            for (chunk, batch_opt) in target_batches.iter().zip(batch_results.into_iter()) {
+                let Some(batch_out) = batch_opt else {
                     continue;
                 };
-                let db = self.target_db(orig.target)?;
-                let modality = Modality::from_str(&orig.modality).unwrap_or(Modality::Text);
-                let orig_kind = ItemKind::from_str(&orig.kind).unwrap_or(ItemKind::Fact);
-                let next_kind = dec
-                    .kind
-                    .as_deref()
-                    .and_then(ItemKind::from_str)
-                    .unwrap_or(orig_kind);
 
-                let stage = orig
-                    .lesson_stage
-                    .as_deref()
-                    .and_then(LessonStage::from_str);
-                let mut next_region = dec
-                    .brain_region
-                    .as_deref()
-                    .and_then(BrainRegion::from_str)
-                    .unwrap_or_else(|| {
-                        BrainRegion::from_str(&orig.region).unwrap_or(BrainRegion::Hippocampus)
-                    });
-
-                // Preserve neuroanatomical invariants
-                if orig.quarantined {
-                    next_region = BrainRegion::Amygdala;
-                } else if matches!(modality, Modality::Image | Modality::Video) {
-                    next_region = BrainRegion::Occipital;
-                } else if stage == Some(LessonStage::Graduated) {
-                    next_region = BrainRegion::BasalGanglia;
+                let mut by_id: HashMap<i64, &CandidateRow> = HashMap::new();
+                for row in chunk {
+                    by_id.insert(row.id, row);
                 }
 
-                let changed_region_or_kind =
-                    next_region.as_str() != orig.region || next_kind != orig_kind;
+                report.llm_items_processed += chunk.len();
 
-                let mut meta_val: Value = serde_json::from_str(&orig.metadata_json)
-                    .unwrap_or_else(|_| serde_json::json!({}));
-                if let Some(obj) = meta_val.as_object_mut() {
-                    obj.insert("sleep_llm_model".into(), serde_json::json!(cfg.sleep.model));
-                    obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
-                }
-                let next_meta = meta_val.to_string();
-
-                let clean_l0 = dec
-                    .summary_l0
-                    .as_deref()
-                    .map(|s| scrub_secrets(s.trim()))
-                    .filter(|s| !s.is_empty());
-                let clean_l1 = dec
-                    .summary_l1
-                    .as_deref()
-                    .map(|s| scrub_secrets(s.trim()))
-                    .filter(|s| !s.is_empty());
-                let clean_topic = dec
-                    .topic_path
-                    .as_deref()
-                    .map(|s| s.trim().trim_matches('/').to_string())
-                    .filter(|s| !s.is_empty());
-
-                db.write(|conn| {
-                    let tx = conn.transaction()?;
-                    let topic_id = if let Some(ref tp) = clean_topic {
-                        Some(ensure_topic_tx(&tx, tp, "sleep_llm", now)?)
-                    } else {
-                        None
+                // Apply per-item refinements
+                for dec in &batch_out.items {
+                    let Some(orig) = by_id.get(&dec.id).copied() else {
+                        continue;
                     };
-                    tx.execute(
-                        "UPDATE items
-                         SET kind = ?1,
-                             brain_region = ?2,
-                             summary_l0 = COALESCE(?3, summary_l0),
-                             summary_l1 = COALESCE(?4, summary_l1),
-                             topic_id = COALESCE(?5, topic_id),
-                             metadata_json = ?6,
-                             updated_at = ?7
-                         WHERE id = ?8",
-                        params![
-                            next_kind.as_str(),
-                            next_region.as_str(),
-                            clean_l0,
-                            clean_l1,
-                            topic_id,
-                            next_meta,
-                            now,
-                            orig.id
-                        ],
-                    )?;
-                    if let Some(ref l1) = clean_l1 {
-                        tx.execute(
-                            "UPDATE items_fts SET summary_l1 = ?1 WHERE rowid = ?2",
-                            params![l1, orig.id],
-                        )?;
+                    let db = self.target_db(orig.target)?;
+                    let modality = Modality::from_str(&orig.modality).unwrap_or(Modality::Text);
+                    let orig_kind = ItemKind::from_str(&orig.kind).unwrap_or(ItemKind::Fact);
+                    let next_kind = dec
+                        .kind
+                        .as_deref()
+                        .and_then(ItemKind::from_str)
+                        .unwrap_or(orig_kind);
+
+                    let stage = orig
+                        .lesson_stage
+                        .as_deref()
+                        .and_then(LessonStage::from_str);
+                    let mut next_region = dec
+                        .brain_region
+                        .as_deref()
+                        .and_then(BrainRegion::from_str)
+                        .unwrap_or_else(|| {
+                            BrainRegion::from_str(&orig.region).unwrap_or(BrainRegion::Hippocampus)
+                        });
+
+                    // Preserve neuroanatomical invariants
+                    if orig.quarantined {
+                        next_region = BrainRegion::Amygdala;
+                    } else if matches!(modality, Modality::Image | Modality::Video) {
+                        next_region = BrainRegion::Occipital;
+                    } else if stage == Some(LessonStage::Graduated) {
+                        next_region = BrainRegion::BasalGanglia;
                     }
-                    tx.commit()?;
-                    Ok(())
-                })?;
 
-                if changed_region_or_kind {
-                    report.items_reclassified += 1;
-                }
-                if replay_nodes.len() < 80 && !replay_nodes.contains(&orig.id) {
-                    replay_nodes.push(orig.id);
-                }
-            }
+                    let changed_region_or_kind =
+                        next_region.as_str() != orig.region || next_kind != orig_kind;
 
-            // Stamp metadata on items in the chunk even if the model returned partial item list
-            for row in chunk {
-                if !batch_out.items.iter().any(|d| d.id == row.id) {
-                    let db = self.target_db(row.target)?;
-                    let mut meta_val: Value = serde_json::from_str(&row.metadata_json)
+                    let mut meta_val: Value = serde_json::from_str(&orig.metadata_json)
                         .unwrap_or_else(|_| serde_json::json!({}));
                     if let Some(obj) = meta_val.as_object_mut() {
                         obj.insert("sleep_llm_model".into(), serde_json::json!(cfg.sleep.model));
                         obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
                     }
                     let next_meta = meta_val.to_string();
-                    db.write(|conn| {
-                        conn.execute(
-                            "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
-                            params![next_meta, row.id],
-                        )?;
-                        Ok(())
-                    })?;
-                }
-            }
 
-            // Apply intra-batch associative edges (within same store)
-            for edge in &batch_out.edges {
-                if edge.src_id == edge.dst_id {
-                    continue;
-                }
-                let (Some(src_row), Some(dst_row)) =
-                    (by_id.get(&edge.src_id), by_id.get(&edge.dst_id))
-                else {
-                    continue;
-                };
-                if src_row.target != dst_row.target {
-                    continue;
-                }
-                let Some(rel) = EdgeRel::from_str(&edge.rel) else {
-                    continue;
-                };
-                let db = self.target_db(src_row.target)?;
-                let w = edge.weight.unwrap_or(0.8).clamp(0.1, 1.0);
-                let inserted = db.write(|conn| {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
-                         VALUES (?1, ?2, ?3, ?4, 'sleep_llm', ?5)",
-                        params![edge.src_id, edge.dst_id, rel.as_str(), w, now],
-                    )
-                    .map_err(Into::into)
-                })?;
-                report.links_created += inserted;
-                if inserted > 0 && replay_edges.len() < 48 {
-                    replay_edges.push((edge.src_id, edge.dst_id));
-                }
-            }
-
-            // Extract candidate lessons strictly through the Mastery Gate (1/3 candidate)
-            for lesson in &batch_out.lessons {
-                let title = lesson.title.trim();
-                let trigger = lesson.trigger_pattern.trim();
-                let proc_text = lesson.procedure_text.trim();
-                if title.is_empty() || trigger.is_empty() || proc_text.is_empty() {
-                    continue;
-                }
-                let key = title.to_ascii_lowercase();
-                if !known_lesson_titles.insert(key) {
-                    continue;
-                }
-                let scope = match lesson.scope.as_deref() {
-                    Some("project") => LessonScope::Project,
-                    _ => LessonScope::Universal,
-                };
-                if let Ok((_, new_id, _, _)) = self.record_lesson(
-                    &RecordLessonRequest {
-                        title: title.to_string(),
-                        trigger_pattern: trigger.to_string(),
-                        procedure_text: proc_text.to_string(),
-                        anti_pattern: lesson
-                            .anti_pattern
-                            .as_deref()
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty()),
-                        verification_check: None,
-                        scope,
-                        topic_path: lesson
-                            .topic_path
-                            .as_deref()
-                            .map(|s| s.trim().trim_matches('/').to_string())
-                            .filter(|s| !s.is_empty()),
-                        session_id: format!("sleep_{}", cfg.sleep.model),
-                        initial_outcome: Outcome::Success,
-                    },
-                    None,
-                ) {
-                    report.llm_lessons_extracted += 1;
-                    if replay_nodes.len() < 80 {
-                        replay_nodes.push(new_id);
-                    }
-                }
-            }
-
-            // Extract concise atomic facts from raw dialogues/episodes and embed them for sharp recall
-            if !batch_out.facts.is_empty() {
-                let mut pending_facts: Vec<(String, String, Option<String>, Option<i64>, StoreTarget)> =
-                    Vec::new();
-                for f in &batch_out.facts {
-                    let clean_title = scrub_secrets(f.title.trim());
-                    let clean_content = scrub_secrets(f.content.trim());
-                    if clean_title.is_empty() || clean_content.is_empty() {
-                        continue;
-                    }
-                    let dedup_key = format!(
-                        "{}\n{}",
-                        clean_title.to_ascii_lowercase(),
-                        clean_content.to_ascii_lowercase()
-                    );
-                    if !known_fact_keys.insert(dedup_key) {
-                        continue;
-                    }
-                    let full_body = match f.event_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                        Some(dt) if !clean_content.contains(dt) => format!("[{dt}] {clean_content}"),
-                        _ => clean_content,
-                    };
-                    let src_row = f
-                        .source_item_id
-                        .and_then(|sid| by_id.get(&sid).copied())
-                        .or_else(|| chunk.first());
-                    let (src_target, src_id_opt) = match src_row {
-                        Some(sr) => (sr.target, Some(sr.id)),
-                        None => (
-                            targets.first().copied().unwrap_or(StoreTarget::Permanent),
-                            None,
-                        ),
-                    };
-                    let topic = f
+                    let clean_l0 = dec
+                        .summary_l0
+                        .as_deref()
+                        .map(|s| scrub_secrets(s.trim()))
+                        .filter(|s| !s.is_empty());
+                    let clean_l1 = dec
+                        .summary_l1
+                        .as_deref()
+                        .map(|s| scrub_secrets(s.trim()))
+                        .filter(|s| !s.is_empty());
+                    let clean_topic = dec
                         .topic_path
                         .as_deref()
                         .map(|s| s.trim().trim_matches('/').to_string())
                         .filter(|s| !s.is_empty());
-                    pending_facts.push((clean_title, full_body, topic, src_id_opt, src_target));
+
+                    db.write(|conn| {
+                        let tx = conn.transaction()?;
+                        let topic_id = if let Some(ref tp) = clean_topic {
+                            Some(ensure_topic_tx(&tx, tp, "sleep_llm", now)?)
+                        } else {
+                            None
+                        };
+                        tx.execute(
+                            "UPDATE items
+                             SET kind = ?1,
+                                 brain_region = ?2,
+                                 summary_l0 = COALESCE(?3, summary_l0),
+                                 summary_l1 = COALESCE(?4, summary_l1),
+                                 topic_id = COALESCE(?5, topic_id),
+                                 metadata_json = ?6,
+                                 updated_at = ?7
+                             WHERE id = ?8",
+                            params![
+                                next_kind.as_str(),
+                                next_region.as_str(),
+                                clean_l0,
+                                clean_l1,
+                                topic_id,
+                                next_meta,
+                                now,
+                                orig.id
+                            ],
+                        )?;
+                        if let Some(ref l1) = clean_l1 {
+                            tx.execute(
+                                "UPDATE items_fts SET summary_l1 = ?1 WHERE rowid = ?2",
+                                params![l1, orig.id],
+                            )?;
+                        }
+                        tx.commit()?;
+                        Ok(())
+                    })?;
+
+                    if changed_region_or_kind {
+                        report.items_reclassified += 1;
+                    }
+                    if replay_nodes.len() < 80 && !replay_nodes.contains(&orig.id) {
+                        replay_nodes.push(orig.id);
+                    }
                 }
 
-                if !pending_facts.is_empty() {
-                    let embed_inputs: Vec<String> = pending_facts
-                        .iter()
-                        .map(|(t, c, _, _, _)| format!("{t} {c}"))
-                        .collect();
-                    let vecs = if let Some(inf) = infer {
-                        let refs: Vec<&str> = embed_inputs.iter().map(|s| s.as_str()).collect();
-                        inf.embed_text_batch(&refs).await.ok()
-                    } else {
-                        None
+                // Stamp metadata on items in the chunk even if the model returned partial item list
+                for row in chunk {
+                    if !batch_out.items.iter().any(|d| d.id == row.id) {
+                        let db = self.target_db(row.target)?;
+                        let mut meta_val: Value = serde_json::from_str(&row.metadata_json)
+                            .unwrap_or_else(|_| serde_json::json!({}));
+                        if let Some(obj) = meta_val.as_object_mut() {
+                            obj.insert("sleep_llm_model".into(), serde_json::json!(cfg.sleep.model));
+                            obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
+                        }
+                        let next_meta = meta_val.to_string();
+                        db.write(|conn| {
+                            conn.execute(
+                                "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
+                                params![next_meta, row.id],
+                            )?;
+                            Ok(())
+                        })?;
+                    }
+                }
+
+                // Apply intra-batch associative edges (within same store) and honor `supersedes`
+                for edge in &batch_out.edges {
+                    if edge.src_id == edge.dst_id {
+                        continue;
+                    }
+                    let (Some(src_row), Some(dst_row)) =
+                        (by_id.get(&edge.src_id), by_id.get(&edge.dst_id))
+                    else {
+                        continue;
                     };
-                    for (idx, (ftitle, fcontent, topic, src_id_opt, src_target)) in
-                        pending_facts.into_iter().enumerate()
-                    {
-                        let vt = vecs.as_ref().and_then(|v| v.get(idx));
-                        if let Ok((actual_target, new_id, _, _)) = self.remember(
-                            &RememberRequest {
-                                kind: ItemKind::Fact,
-                                modality: Modality::Text,
-                                origin: Origin::Consolidation,
-                                title: ftitle,
-                                content: fcontent,
-                                permanent: matches!(src_target, StoreTarget::Permanent),
-                                topic_path: topic,
-                                project_uid: None,
-                                agent_id: Some(format!("sleep:{}", cfg.sleep.model)),
-                                branch: None,
-                                pinned: false,
-                                ephemeral: false,
-                                event_time: Some(now),
-                                expires_at: None,
-                                sensitivity: Sensitivity::Normal,
-                                file_anchors: vec![],
-                                region_override: Some(BrainRegion::Neocortex),
-                                metadata_json: Some(
-                                    serde_json::json!({
-                                        "sleep_llm_model": cfg.sleep.model,
-                                        "sleep_extracted_fact": true,
-                                    })
-                                    .to_string(),
-                                ),
-                            },
-                            vt,
-                            None,
-                        ) {
-                            report.llm_facts_extracted += 1;
-                            if replay_nodes.len() < 80 {
-                                replay_nodes.push(new_id);
+                    if src_row.target != dst_row.target {
+                        continue;
+                    }
+                    let Some(rel) = EdgeRel::from_str(&edge.rel) else {
+                        continue;
+                    };
+                    let db = self.target_db(src_row.target)?;
+                    let w = edge.weight.unwrap_or(0.8).clamp(0.1, 1.0);
+                    let (inserted, merged) = db.write(|conn| {
+                        let tx = conn.transaction()?;
+                        let mut merged = false;
+                        let ins = if rel == EdgeRel::Supersedes {
+                            merged = Self::merge_duplicate_item_tx(
+                                &tx,
+                                edge.src_id,
+                                edge.dst_id,
+                                "sleep_llm",
+                                now,
+                            )?;
+                            if merged {
+                                1
+                            } else {
+                                tx.execute(
+                                    "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                     VALUES (?1, ?2, ?3, ?4, 'sleep_llm', ?5)",
+                                    params![edge.src_id, edge.dst_id, rel.as_str(), w, now],
+                                )?
                             }
-                            if let Some(sid) = src_id_opt {
-                                if let Ok(db) = self.target_db(actual_target) {
+                        } else {
+                            tx.execute(
+                                "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                 VALUES (?1, ?2, ?3, ?4, 'sleep_llm', ?5)",
+                                params![edge.src_id, edge.dst_id, rel.as_str(), w, now],
+                            )?
+                        };
+                        tx.commit()?;
+                        Ok((ins, merged))
+                    })?;
+                    report.links_created += inserted;
+                    if merged {
+                        report.duplicates_merged += 1;
+                    }
+                    if inserted > 0 && replay_edges.len() < 48 {
+                        replay_edges.push((edge.src_id, edge.dst_id));
+                    }
+                }
+
+                // Extract candidate lessons strictly through the Mastery Gate (1/3 candidate),
+                // batch-embedding them and stamping sleep_llm_model so they never re-feed Sleep LLM.
+                if !batch_out.lessons.is_empty() {
+                    let mut pending_lessons: Vec<RecordLessonRequest> = Vec::new();
+                    for lesson in &batch_out.lessons {
+                        let title = lesson.title.trim();
+                        let trigger = lesson.trigger_pattern.trim();
+                        let proc_text = lesson.procedure_text.trim();
+                        if title.is_empty() || trigger.is_empty() || proc_text.is_empty() {
+                            continue;
+                        }
+                        let key = title.to_ascii_lowercase();
+                        if !known_lesson_titles.insert(key) {
+                            continue;
+                        }
+                        let scope = match lesson.scope.as_deref() {
+                            Some("project") => LessonScope::Project,
+                            _ => LessonScope::Universal,
+                        };
+                        pending_lessons.push(RecordLessonRequest {
+                            title: title.to_string(),
+                            trigger_pattern: trigger.to_string(),
+                            procedure_text: proc_text.to_string(),
+                            anti_pattern: lesson
+                                .anti_pattern
+                                .as_deref()
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty()),
+                            verification_check: None,
+                            scope,
+                            topic_path: lesson
+                                .topic_path
+                                .as_deref()
+                                .map(|s| s.trim().trim_matches('/').to_string())
+                                .filter(|s| !s.is_empty()),
+                            session_id: format!("sleep_{}", cfg.sleep.model),
+                            initial_outcome: Outcome::Success,
+                        });
+                    }
+                    if !pending_lessons.is_empty() {
+                        let lesson_embed_inputs: Vec<String> = pending_lessons
+                            .iter()
+                            .map(|l| format!("{} {} {}", l.title, l.trigger_pattern, l.procedure_text))
+                            .collect();
+                        let lesson_vecs = if let Some(inf) = infer.filter(|i| i.model_ready()) {
+                            let refs: Vec<&str> =
+                                lesson_embed_inputs.iter().map(|s| s.as_str()).collect();
+                            inf.embed_text_batch(&refs).await.ok()
+                        } else {
+                            None
+                        };
+                        for (idx, lreq) in pending_lessons.into_iter().enumerate() {
+                            let vt = lesson_vecs.as_ref().and_then(|v| v.get(idx));
+                            if let Ok((ltarget, new_id, _, _, created)) =
+                                self.record_lesson_with_status(&lreq, vt)
+                            {
+                                if let Ok(db) = self.target_db(ltarget) {
+                                    let sleep_model = cfg.sleep.model.clone();
+                                    let _ = db.write(|conn| {
+                                        let cur_meta: String = conn
+                                            .query_row(
+                                                "SELECT COALESCE(metadata_json, '{}') FROM items WHERE id = ?1",
+                                                params![new_id],
+                                                |r| r.get(0),
+                                            )
+                                            .unwrap_or_else(|_| "{}".into());
+                                        let mut mv: Value = serde_json::from_str(&cur_meta)
+                                            .unwrap_or_else(|_| serde_json::json!({}));
+                                        if let Some(obj) = mv.as_object_mut() {
+                                            obj.insert(
+                                                "sleep_llm_model".into(),
+                                                serde_json::json!(sleep_model),
+                                            );
+                                            obj.insert("sleep_llm_ts".into(), serde_json::json!(now));
+                                            obj.insert(
+                                                "sleep_extracted_lesson".into(),
+                                                serde_json::json!(true),
+                                            );
+                                        }
+                                        conn.execute(
+                                            "UPDATE items SET metadata_json = ?1 WHERE id = ?2",
+                                            params![mv.to_string(), new_id],
+                                        )?;
+                                        Ok(())
+                                    });
+                                }
+                                if created {
+                                    report.llm_lessons_extracted += 1;
+                                    if replay_nodes.len() < 80 {
+                                        replay_nodes.push(new_id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Extract concise atomic facts from raw dialogues/episodes and embed them for sharp recall
+                if !batch_out.facts.is_empty() {
+                    let mut pending_facts: Vec<(String, String, Option<String>, Option<i64>, StoreTarget)> =
+                        Vec::new();
+                    for f in &batch_out.facts {
+                        let clean_title = scrub_secrets(f.title.trim());
+                        let clean_content = scrub_secrets(f.content.trim());
+                        if clean_title.is_empty() || clean_content.is_empty() {
+                            continue;
+                        }
+                        let full_body = match f.event_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                            Some(dt) if !clean_content.contains(dt) => format!("[{dt}] {clean_content}"),
+                            _ => clean_content,
+                        };
+                        let dedup_key = format!(
+                            "{}\n{}",
+                            clean_title.to_ascii_lowercase(),
+                            full_body.to_ascii_lowercase()
+                        );
+                        let chash = str_sha256(&format!("{clean_title}\n{full_body}"));
+                        if !known_fact_keys.insert(dedup_key) || !known_fact_keys.insert(chash) {
+                            continue;
+                        }
+                        let src_row = f
+                            .source_item_id
+                            .and_then(|sid| by_id.get(&sid).copied())
+                            .or_else(|| chunk.first());
+                        let (src_target, src_id_opt) = match src_row {
+                            Some(sr) => (sr.target, Some(sr.id)),
+                            None => (
+                                targets.first().copied().unwrap_or(StoreTarget::Permanent),
+                                None,
+                            ),
+                        };
+                        let topic = f
+                            .topic_path
+                            .as_deref()
+                            .map(|s| s.trim().trim_matches('/').to_string())
+                            .filter(|s| !s.is_empty());
+                        pending_facts.push((clean_title, full_body, topic, src_id_opt, src_target));
+                    }
+
+                    if !pending_facts.is_empty() {
+                        let embed_inputs: Vec<String> = pending_facts
+                            .iter()
+                            .map(|(t, c, _, _, _)| format!("{t} {c}"))
+                            .collect();
+                        let vecs = if let Some(inf) = infer {
+                            let refs: Vec<&str> = embed_inputs.iter().map(|s| s.as_str()).collect();
+                            inf.embed_text_batch(&refs).await.ok()
+                        } else {
+                            None
+                        };
+                        for (idx, (ftitle, fcontent, topic, src_id_opt, src_target)) in
+                            pending_facts.into_iter().enumerate()
+                        {
+                            let vt = vecs.as_ref().and_then(|v| v.get(idx));
+                            if let Ok((actual_target, new_id, _, _)) = self.remember(
+                                &RememberRequest {
+                                    kind: ItemKind::Fact,
+                                    modality: Modality::Text,
+                                    origin: Origin::Consolidation,
+                                    title: ftitle,
+                                    content: fcontent,
+                                    permanent: matches!(src_target, StoreTarget::Permanent),
+                                    topic_path: topic,
+                                    project_uid: None,
+                                    agent_id: Some(format!("sleep:{}", cfg.sleep.model)),
+                                    branch: None,
+                                    pinned: false,
+                                    ephemeral: false,
+                                    event_time: Some(now),
+                                    expires_at: None,
+                                    sensitivity: Sensitivity::Normal,
+                                    file_anchors: vec![],
+                                    region_override: Some(BrainRegion::Neocortex),
+                                    metadata_json: Some(
+                                        serde_json::json!({
+                                            "sleep_llm_model": cfg.sleep.model,
+                                            "sleep_extracted_fact": true,
+                                        })
+                                        .to_string(),
+                                    ),
+                                },
+                                vt,
+                                None,
+                            ) {
+                                report.llm_facts_extracted += 1;
+                                if replay_nodes.len() < 80 {
+                                    replay_nodes.push(new_id);
+                                }
+                                if let Some(sid) = src_id_opt {
+                                    if let Ok(db) = self.target_db(actual_target) {
+                                        let _ = db.write(|conn| {
+                                            conn.execute(
+                                                "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                                 VALUES (?1, ?2, 'part_of', 0.9, 'sleep_llm', ?3)",
+                                                params![new_id, sid, now],
+                                            )
+                                            .map_err(Into::into)
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if dream_curiosity {
+                    for seed in batch_out.curiosity_questions.iter().take(2) {
+                        let q = scrub_secrets(seed.question.trim());
+                        if q.is_empty() {
+                            continue;
+                        }
+                        let parent_id = seed.source_item_ids.first().copied();
+                        let topic = seed
+                            .topic_path
+                            .as_deref()
+                            .map(|s| s.trim().trim_matches('/'))
+                            .filter(|s| !s.is_empty());
+                        let seed_permanent = !targets.contains(&StoreTarget::Project);
+                        if let Ok((seed_target, seed_id, _)) =
+                            self.add_curiosity_seed(&q, topic, 0, parent_id, seed_permanent)
+                        {
+                            report.llm_curiosity_seeds += 1;
+                            if let Ok(db) = self.target_db(seed_target) {
+                                let _ = db.write(|conn| {
+                                    for sid in &seed.source_item_ids {
+                                        let _ = conn.execute(
+                                            "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
+                                             VALUES (?1, ?2, 'part_of', 0.85, 'sleep_dream', ?3)",
+                                            params![seed_id, sid, now],
+                                        );
+                                    }
+                                    Ok(())
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if reflect_self {
+                    for refl in batch_out.self_reflections.iter().take(2) {
+                        let pred = refl.predicate.trim().to_ascii_lowercase();
+                        let obj = scrub_secrets(refl.object_val.trim());
+                        if obj.is_empty()
+                            || !matches!(pred.as_str(), "likes" | "dislikes" | "curious_about")
+                        {
+                            continue;
+                        }
+                        let rat = scrub_secrets(refl.rationale.trim());
+                        if self
+                            .record_self_trait(
+                                &pred,
+                                &obj,
+                                refl.valence.clamp(-1.0, 1.0),
+                                if rat.is_empty() {
+                                    "Reflected during sleep consolidation."
+                                } else {
+                                    &rat
+                                },
+                                &refl.evidence_item_ids,
+                            )
+                            .is_ok()
+                        {
+                            report.llm_self_reflections += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if cfg.sleep.is_llm_enabled() && cfg.dream.collision_audit_enabled {
+            for &t in &targets {
+                let _ = self.run_collision_audit(t).await;
+            }
+        }
+
+        // Semantic duplicate merge pass for paraphrased pairs just below media.near_dup ([0.85, near_dup))
+        let semantic_merge_floor = 0.85_f64;
+        if cfg.sleep.is_llm_enabled() && cfg.media.near_dup > semantic_merge_floor {
+            for &t in &targets {
+                let Ok(db) = self.target_db(t) else {
+                    continue;
+                };
+                let candidates: Vec<(i64, SleepDuplicatePairInput)> = db
+                    .read(|conn| {
+                        let mut stmt = conn.prepare(
+                            "SELECT e.id, e.weight,
+                                    i1.id, i1.kind, i1.title, COALESCE(i1.content, ''),
+                                    i2.id, i2.kind, i2.title, COALESCE(i2.content, '')
+                             FROM edges e
+                             JOIN items i1 ON i1.id = e.src_id
+                             JOIN items i2 ON i2.id = e.dst_id
+                             WHERE e.rel = 'similar_to'
+                               AND e.origin != 'similarity_checked'
+                               AND e.valid_until IS NULL
+                               AND e.weight >= ?1
+                               AND e.weight < ?2
+                               AND i1.deleted_at IS NULL AND i1.quarantined = 0 AND i1.valid_until IS NULL
+                               AND i1.freshness != 'superseded' AND i1.tier != 'archived'
+                               AND i2.deleted_at IS NULL AND i2.quarantined = 0 AND i2.valid_until IS NULL
+                               AND i2.freshness != 'superseded' AND i2.tier != 'archived'
+                               AND NOT (i1.pinned != 0 AND i2.pinned != 0)
+                             ORDER BY e.weight DESC
+                             LIMIT 24",
+                        )?;
+                        let rows = stmt
+                            .query_map(params![semantic_merge_floor, cfg.media.near_dup], |r| {
+                                Ok((
+                                    r.get::<_, i64>(0)?,
+                                    SleepDuplicatePairInput {
+                                        similarity: r.get(1)?,
+                                        a_id: r.get(2)?,
+                                        a_kind: r.get(3)?,
+                                        a_title: r.get(4)?,
+                                        a_content: r.get(5)?,
+                                        b_id: r.get(6)?,
+                                        b_kind: r.get(7)?,
+                                        b_title: r.get(8)?,
+                                        b_content: r.get(9)?,
+                                    },
+                                ))
+                            })?
+                            .filter_map(|r| r.ok())
+                            .filter(|(_, p)| Self::kinds_merge_compatible(&p.a_kind, &p.b_kind))
+                            .take(12)
+                            .collect();
+                        Ok(rows)
+                    })
+                    .unwrap_or_default();
+
+                if candidates.is_empty() {
+                    continue;
+                }
+
+                // Filter out pairs with conflicting active belief_triples
+                let triples_map: HashMap<i64, Vec<(String, String)>> = db
+                    .read(|conn| {
+                        let mut stmt = conn.prepare(
+                            "SELECT item_id, normalized_key, object_val FROM belief_triples WHERE valid_until IS NULL",
+                        )?;
+                        let mut m: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+                        for (iid, k, v) in stmt
+                            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                            .flatten()
+                        {
+                            m.entry(iid).or_default().push((k, v));
+                        }
+                        Ok(m)
+                    })
+                    .unwrap_or_default();
+
+                let edge_ids: Vec<i64> = candidates.iter().map(|(eid, _)| *eid).collect();
+                let pair_inputs: Vec<SleepDuplicatePairInput> = candidates
+                    .into_iter()
+                    .map(|(_, p)| p)
+                    .filter(|p| {
+                        let (Some(ta), Some(tb)) =
+                            (triples_map.get(&p.a_id), triples_map.get(&p.b_id))
+                        else {
+                            return true;
+                        };
+                        !ta.iter().any(|(ka, va)| {
+                            tb.iter().any(|(kb, vb)| ka == kb && values_conflict(va, vb))
+                        })
+                    })
+                    .collect();
+
+                if pair_inputs.is_empty() {
+                    let _ = db.write(|conn| {
+                        let tx = conn.transaction()?;
+                        for eid in &edge_ids {
+                            tx.execute(
+                                "UPDATE edges SET origin = 'similarity_checked' WHERE id = ?1",
+                                params![eid],
+                            )?;
+                        }
+                        tx.commit()?;
+                        Ok(())
+                    });
+                    continue;
+                }
+
+                if let Ok(decisions) = consolidate_duplicate_pairs(&cfg.sleep, &pair_inputs).await {
+                    let _ = db.write(|conn| {
+                        let tx = conn.transaction()?;
+                        for eid in &edge_ids {
+                            tx.execute(
+                                "UPDATE edges SET origin = 'similarity_checked' WHERE id = ?1",
+                                params![eid],
+                            )?;
+                        }
+                        tx.commit()?;
+                        Ok(())
+                    });
+
+                    for dec in decisions {
+                        let updated_text: Option<(String, String)> = db
+                            .write(|conn| {
+                                let tx = conn.transaction()?;
+                                let cur: Option<(String, String)> = tx
+                                    .query_row(
+                                        "SELECT title, COALESCE(content, '')
+                                         FROM items
+                                         WHERE id = ?1 AND deleted_at IS NULL AND freshness != 'superseded'",
+                                        params![dec.keep_id],
+                                        |r| Ok((r.get(0)?, r.get(1)?)),
+                                    )
+                                    .optional()?;
+                                let Some((cur_title, cur_content)) = cur else {
+                                    return Ok(None);
+                                };
+                                let mut reembed_payload = None;
+                                if dec.merged_title.is_some() || dec.merged_content.is_some() {
+                                    let new_title = dec
+                                        .merged_title
+                                        .as_deref()
+                                        .map(scrub_secrets)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or(cur_title);
+                                    let new_content = dec
+                                        .merged_content
+                                        .as_deref()
+                                        .map(scrub_secrets)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or(cur_content);
+                                    let l0 = make_summary_l0(&new_title, &new_content);
+                                    let l1 = make_summary_l1(&new_content);
+                                    let chash = str_sha256(&format!("{new_title}\n{new_content}"));
+                                    tx.execute(
+                                        "UPDATE items
+                                         SET title = ?1, content = ?2, summary_l0 = ?3, summary_l1 = ?4,
+                                             content_hash = ?5, updated_at = ?6
+                                         WHERE id = ?7",
+                                        params![
+                                            new_title,
+                                            new_content,
+                                            l0,
+                                            l1,
+                                            chash,
+                                            now,
+                                            dec.keep_id
+                                        ],
+                                    )?;
+                                    tx.execute(
+                                        "UPDATE items_fts SET title = ?1, content = ?2, summary_l1 = ?3 WHERE rowid = ?4",
+                                        params![new_title, new_content, l1, dec.keep_id],
+                                    )?;
+                                    reembed_payload = Some((new_title, new_content));
+                                }
+                                let merged = Self::merge_duplicate_item_tx(
+                                    &tx,
+                                    dec.keep_id,
+                                    dec.drop_id,
+                                    "sleep_llm_merge",
+                                    now,
+                                )?;
+                                tx.commit()?;
+                                if merged {
+                                    report.duplicates_merged += 1;
+                                }
+                                Ok(if merged { reembed_payload } else { None })
+                            })
+                            .unwrap_or(None);
+
+                        if let (Some((nt, nc)), Some(inf)) =
+                            (updated_text, infer.filter(|i| i.model_ready()))
+                        {
+                            let txt = format!("{nt}\n{nc}");
+                            if let Ok(mut vecs) = inf.embed_text_batch(&[txt.as_str()]).await {
+                                if let Some(v) = vecs.pop() {
                                     let _ = db.write(|conn| {
                                         conn.execute(
-                                            "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
-                                             VALUES (?1, ?2, 'part_of', 0.9, 'sleep_llm', ?3)",
-                                            params![new_id, sid, now],
-                                        )
-                                        .map_err(Into::into)
+                                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
+                                            params![dec.keep_id, i8_slice_to_bytes(&v.0)],
+                                        )?;
+                                        conn.execute(
+                                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+                                            params![dec.keep_id, quantize_i8_to_bits(&v.0)],
+                                        )?;
+                                        Ok(())
                                     });
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            if dream_curiosity {
-                for seed in batch_out.curiosity_questions.iter().take(2) {
-                    let q = scrub_secrets(seed.question.trim());
-                    if q.is_empty() {
-                        continue;
-                    }
-                    let parent_id = seed.source_item_ids.first().copied();
-                    let topic = seed
-                        .topic_path
-                        .as_deref()
-                        .map(|s| s.trim().trim_matches('/'))
-                        .filter(|s| !s.is_empty());
-                    let seed_permanent = !targets.contains(&StoreTarget::Project);
-                    if let Ok((seed_target, seed_id, _)) =
-                        self.add_curiosity_seed(&q, topic, 0, parent_id, seed_permanent)
-                    {
-                        report.llm_curiosity_seeds += 1;
-                        if let Ok(db) = self.target_db(seed_target) {
-                            let _ = db.write(|conn| {
-                                for sid in &seed.source_item_ids {
-                                    let _ = conn.execute(
-                                        "INSERT OR IGNORE INTO edges(src_id, dst_id, rel, weight, origin, created_at)
-                                         VALUES (?1, ?2, 'part_of', 0.85, 'sleep_dream', ?3)",
-                                        params![seed_id, sid, now],
-                                    );
-                                }
-                                Ok(())
-                            });
-                        }
-                    }
-                }
-            }
-
-            if reflect_self {
-                for refl in batch_out.self_reflections.iter().take(2) {
-                    let pred = refl.predicate.trim().to_ascii_lowercase();
-                    let obj = scrub_secrets(refl.object_val.trim());
-                    if obj.is_empty()
-                        || !matches!(pred.as_str(), "likes" | "dislikes" | "curious_about")
-                    {
-                        continue;
-                    }
-                    let rat = scrub_secrets(refl.rationale.trim());
-                    if self
-                        .record_self_trait(
-                            &pred,
-                            &obj,
-                            refl.valence.clamp(-1.0, 1.0),
-                            if rat.is_empty() {
-                                "Reflected during sleep consolidation."
-                            } else {
-                                &rat
-                            },
-                            &refl.evidence_item_ids,
-                        )
-                        .is_ok()
-                    {
-                        report.llm_self_reflections += 1;
                     }
                 }
             }
@@ -2407,12 +3495,28 @@ impl DualBrainStore {
             let _ = self.auto_validate_discoveries(t);
         }
         let _ = self.cap_unresolved_curiosity_seeds(24);
+        if targets.contains(&StoreTarget::Permanent) {
+            if let Ok(retired_curious) = self.retire_and_prune_curious_about_traits(16, 21) {
+                report.items_pruned += retired_curious;
+            }
+        }
         let _ = self.scan_attention_pokes();
 
         if report.proposed_weights.is_none() && cfg.rsi.enabled && cfg.rsi.auto_tune_recall_in_sleep {
             if let Ok((_run, proposed_map)) = self.tune_recall_weights_cpu(cfg.rsi.auto_apply_cpu_weights) {
                 report.proposed_weights = Some(proposed_map);
             }
+        }
+
+        let primary_target = if targets.contains(&StoreTarget::Project) {
+            StoreTarget::Project
+        } else {
+            StoreTarget::Permanent
+        };
+        if let Ok((entropy, max_share, top_topic)) = self.compute_topic_coverage(primary_target) {
+            report.topic_coverage_entropy = entropy;
+            report.max_topic_share = max_share;
+            report.top_topic_path = top_topic;
         }
 
         Ok((report, replay_nodes, replay_edges))
@@ -2509,12 +3613,13 @@ impl DualBrainStore {
                 tx.execute(
                     "INSERT INTO lessons(
                         item_id, scope, stage, trigger_pattern, procedure_text, anti_pattern, verification_check,
-                        success_count, failure_count, distinct_sessions, distinct_projects, graduated_at, last_verified_at
-                     ) VALUES (?1, 'universal', 'graduated', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+                        success_count, failure_count, partial_count, distinct_sessions, distinct_projects, graduated_at, last_verified_at
+                     ) VALUES (?1, 'universal', 'graduated', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
                      ON CONFLICT(item_id) DO UPDATE SET
                         stage = 'graduated',
                         success_count = excluded.success_count,
                         failure_count = excluded.failure_count,
+                        partial_count = excluded.partial_count,
                         distinct_sessions = excluded.distinct_sessions,
                         graduated_at = excluded.graduated_at",
                     params![
@@ -2525,6 +3630,7 @@ impl DualBrainStore {
                         lesson.verification_check,
                         lesson.success_count,
                         lesson.failure_count,
+                        lesson.partial_count,
                         lesson.distinct_sessions,
                         lesson.distinct_projects,
                         now,
@@ -2589,10 +3695,12 @@ impl DualBrainStore {
                     verification_check: lesson.verification_check.clone(),
                     success_count: lesson.success_count,
                     failure_count: lesson.failure_count,
+                    partial_count: lesson.partial_count,
                     distinct_sessions: lesson.distinct_sessions,
                     distinct_projects: lesson.distinct_projects,
                 }),
                 anchors: vec![],
+                metadata_json: "{}".to_string(),
             };
             let _ = append_record_atomic(&self.jsonl_path(StoreTarget::Permanent)?, &rec);
         }
@@ -2642,7 +3750,7 @@ impl DualBrainStore {
                         ?9, ?10, ?11, ?12, ?13, ?14,
                         ?15, 'L2', ?16, ?17, ?18, ?19,
                         ?20, ?21, ?22, ?23, ?24, ?25,
-                        ?26, ?27, ?28, ?28, '{}'
+                        ?26, ?27, ?28, ?28, ?29
                      )
                      ON CONFLICT(uid) DO UPDATE SET
                         title = excluded.title,
@@ -2653,7 +3761,8 @@ impl DualBrainStore {
                         trust_score = excluded.trust_score,
                         quarantined = excluded.quarantined,
                         deleted_at = excluded.deleted_at,
-                        updated_at = excluded.updated_at",
+                        updated_at = excluded.updated_at,
+                        metadata_json = CASE WHEN excluded.metadata_json != '{}' THEN excluded.metadata_json ELSE items.metadata_json END",
                     params![
                         rec.uid,
                         rec.kind,
@@ -2683,6 +3792,7 @@ impl DualBrainStore {
                         rec.deleted_at,
                         rec.created_at,
                         rec.updated_at,
+                        if rec.metadata_json.trim().is_empty() { "{}" } else { rec.metadata_json.as_str() },
                     ],
                 )?;
 
@@ -2702,12 +3812,15 @@ impl DualBrainStore {
                     tx.execute(
                         "INSERT INTO lessons(
                             item_id, scope, stage, trigger_pattern, procedure_text, anti_pattern, verification_check,
-                            success_count, failure_count, distinct_sessions, distinct_projects
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                            success_count, failure_count, partial_count, distinct_sessions, distinct_projects
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                          ON CONFLICT(item_id) DO UPDATE SET
                             stage = excluded.stage,
                             success_count = MAX(lessons.success_count, excluded.success_count),
-                            failure_count = MAX(lessons.failure_count, excluded.failure_count)",
+                            failure_count = MAX(lessons.failure_count, excluded.failure_count),
+                            partial_count = MAX(lessons.partial_count, excluded.partial_count),
+                            distinct_sessions = MAX(lessons.distinct_sessions, excluded.distinct_sessions),
+                            distinct_projects = MAX(lessons.distinct_projects, excluded.distinct_projects)",
                         params![
                             id,
                             l.scope,
@@ -2718,6 +3831,7 @@ impl DualBrainStore {
                             l.verification_check,
                             l.success_count,
                             l.failure_count,
+                            l.partial_count,
                             l.distinct_sessions,
                             l.distinct_projects,
                         ],
@@ -2737,11 +3851,74 @@ impl DualBrainStore {
         topic_filter: Option<&str>,
         graduated_only: bool,
     ) -> Result<String> {
-        let mut all = HashMap::new();
+        let mut all: HashMap<String, JsonlRecord> = HashMap::new();
         for target in [StoreTarget::Permanent, StoreTarget::Project] {
             if let Ok(path) = self.jsonl_path(target) {
-                for (k, v) in read_records_dedup(&path)? {
-                    if v.sensitivity == "secret" || v.deleted_at.is_some() {
+                let mut target_recs = read_records_dedup(&path)?;
+                let mut excluded_uids: HashSet<String> = HashSet::new();
+                if let Ok(db) = self.target_db(target) {
+                    let _ = db.read(|conn| {
+                        let mut stmt = conn.prepare(
+                            "SELECT i.uid, i.brain_region, i.trust_score, i.quarantined, i.deleted_at, i.updated_at,
+                                    i.freshness, i.valid_until, i.tier,
+                                    i.title, COALESCE(i.content, ''), i.summary_l0, i.summary_l1, i.content_hash,
+                                    l.stage, l.success_count, l.failure_count, l.partial_count, l.distinct_sessions, l.distinct_projects
+                             FROM items i
+                             LEFT JOIN lessons l ON l.item_id = i.id",
+                        )?;
+                        let mut rows = stmt.query([])?;
+                        while let Some(row) = rows.next()? {
+                            let uid: String = row.get(0)?;
+                            let del: Option<i64> = row.get(4)?;
+                            let freshness: String = row.get(6)?;
+                            let valid_until: Option<i64> = row.get(7)?;
+                            let tier: String = row.get(8)?;
+                            if del.is_some()
+                                || freshness == "superseded"
+                                || valid_until.is_some()
+                                || tier == "archived"
+                                || tier == "decaying"
+                            {
+                                excluded_uids.insert(uid.clone());
+                            }
+                            if let Some(rec) = target_recs.get_mut(&uid) {
+                                let region: String = row.get(1)?;
+                                let trust: f64 = row.get(2)?;
+                                let quar: i64 = row.get(3)?;
+                                let upd: i64 = row.get(5)?;
+                                rec.brain_region = region;
+                                rec.trust_score = trust;
+                                rec.quarantined = quar != 0;
+                                rec.deleted_at = del;
+                                rec.freshness = freshness;
+                                rec.valid_until = valid_until;
+                                rec.updated_at = rec.updated_at.max(upd);
+                                rec.title = row.get(9)?;
+                                rec.content = row.get(10)?;
+                                rec.summary_l0 = row.get(11)?;
+                                rec.summary_l1 = row.get(12)?;
+                                rec.content_hash = row.get(13)?;
+                                let stage_opt: Option<String> = row.get(14)?;
+                                if let (Some(stage), Some(ref mut l)) = (stage_opt, rec.lesson.as_mut()) {
+                                    l.stage = stage;
+                                    l.success_count = row.get::<_, i64>(15).unwrap_or(l.success_count);
+                                    l.failure_count = row.get::<_, i64>(16).unwrap_or(l.failure_count);
+                                    l.partial_count = row.get::<_, i64>(17).unwrap_or(l.partial_count);
+                                    l.distinct_sessions = row.get::<_, i64>(18).unwrap_or(l.distinct_sessions);
+                                    l.distinct_projects = row.get::<_, i64>(19).unwrap_or(l.distinct_projects);
+                                }
+                            }
+                        }
+                        Ok(())
+                    });
+                }
+                for (k, v) in target_recs {
+                    if v.sensitivity == "secret"
+                        || v.deleted_at.is_some()
+                        || v.freshness == "superseded"
+                        || v.valid_until.is_some()
+                        || excluded_uids.contains(&k)
+                    {
                         continue;
                     }
                     if let Some(tf) = topic_filter {
@@ -2791,8 +3968,14 @@ impl DualBrainStore {
         };
         let path = self.jsonl_path(target)?;
         let mut existing = read_records_dedup(&path)?;
+        let mut existing_hashes: HashMap<String, String> = existing
+            .values()
+            .filter(|r| !r.content_hash.trim().is_empty())
+            .map(|r| (r.content_hash.clone(), r.uid.clone()))
+            .collect();
         let mut imported = 0usize;
         let mut skipped = 0usize;
+        let now_ts = chrono::Utc::now().timestamp();
 
         for line in content.lines() {
             let t = line.trim();
@@ -2803,6 +3986,13 @@ impl DualBrainStore {
             rec.title = scrub_secrets(&rec.title);
             rec.content = scrub_secrets(&rec.content);
             rec.origin = "consolidation".into();
+            if target == StoreTarget::Project {
+                if self.project_uid.is_some() {
+                    rec.project_uid = self.project_uid.clone();
+                }
+            } else {
+                rec.project_uid = None;
+            }
             if !trust_pack {
                 if let Some(ref mut l) = rec.lesson {
                     if l.stage == "graduated" {
@@ -2812,9 +4002,28 @@ impl DualBrainStore {
                     }
                 }
             }
-            if existing.contains_key(&rec.uid) {
-                skipped += 1;
+            let match_uid = if existing.contains_key(&rec.uid) {
+                Some(rec.uid.clone())
+            } else if !rec.content_hash.trim().is_empty() {
+                existing_hashes.get(&rec.content_hash).cloned()
             } else {
+                None
+            };
+            if let Some(target_uid) = match_uid {
+                let upgraded = if let Some(ex) = existing.get_mut(&target_uid) {
+                    maybe_upgrade_imported_lesson(ex, &rec, now_ts)
+                } else {
+                    false
+                };
+                if upgraded {
+                    imported += 1;
+                } else {
+                    skipped += 1;
+                }
+            } else {
+                if !rec.content_hash.trim().is_empty() {
+                    existing_hashes.insert(rec.content_hash.clone(), rec.uid.clone());
+                }
                 existing.insert(rec.uid.clone(), rec);
                 imported += 1;
             }
@@ -3029,7 +4238,8 @@ impl DualBrainStore {
                             i.tier, i.compression, i.pinned, i.ephemeral, i.event_time, i.expires_at,
                             i.decay_score, i.trust_score, l.stage, l.success_count, l.failure_count,
                             i.sensitivity, m.id, m.kind, m.mime,
-                            i.freshness, i.valid_from, i.valid_until, i.superseded_by, i.origin
+                            i.freshness, i.valid_from, i.valid_until, i.superseded_by, i.origin,
+                            COALESCE(i.metadata_json, '{}'), i.dream_run_id
                      FROM items i
                      LEFT JOIN topics t ON t.id = i.topic_id
                      LEFT JOIN lessons l ON l.item_id = i.id
@@ -3054,6 +4264,15 @@ impl DualBrainStore {
                     let title: String = r.get(4)?;
                     let snip: Option<String> = r.get(5)?;
                     let full_text: Option<String> = r.get(6)?;
+                    let meta_str: String = r.get(32).unwrap_or_else(|_| "{}".to_string());
+                    let model_schema = if !is_secret {
+                        serde_json::from_str::<serde_json::Value>(&meta_str)
+                            .ok()
+                            .and_then(|v| v.get("model_schema").cloned())
+                            .and_then(|mv| serde_json::from_value::<locira_core::types::ModelSchema>(mv).ok())
+                    } else {
+                        None
+                    };
                     Ok(ViewerItemDto {
                         id: r.get(0)?,
                         uid: r.get(1)?,
@@ -3086,6 +4305,8 @@ impl DualBrainStore {
                         superseded_by: r.get(30)?,
                         origin: r.get(31).ok(),
                         media,
+                        model_schema,
+                        dream_run_id: r.get(33).ok().flatten(),
                     })
                 })?;
                 Ok(rows.filter_map(|r| r.ok()).collect())
@@ -3144,9 +4365,10 @@ impl DualBrainStore {
         };
         db.read(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT src_id, dst_id, weight, rel FROM edges
+                "SELECT src_id, dst_id, weight, rel, COALESCE(reason, ''), valid_until, dream_run_id FROM edges
                  WHERE weight >= ?1 AND valid_until IS NULL
-                 ORDER BY weight DESC LIMIT ?2",
+                 ORDER BY CASE WHEN rel IN ('contradicts','collides_at_limit','incompatible_parameterization','caveat_for') THEN 1 ELSE 0 END DESC, weight DESC
+                 LIMIT ?2",
             )?;
             let rows = stmt.query_map(params![min_strength, limit as i64], |r| {
                 Ok(ViewerEdgeDto {
@@ -3154,6 +4376,9 @@ impl DualBrainStore {
                     dst: r.get(1)?,
                     strength: r.get(2)?,
                     rel: Some(r.get(3)?),
+                    reason: r.get(4).unwrap_or_default(),
+                    valid_until: r.get(5).ok().flatten(),
+                    dream_run_id: r.get(6).ok().flatten(),
                 })
             })?;
             Ok(rows.filter_map(|r| r.ok()).collect())
@@ -4142,7 +5367,17 @@ impl DualBrainStore {
                     let sig: String = r.get(0)?;
                     let raw: String = r.get(1)?;
                     let interns: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
-                    let helpful = matches!(sig.as_str(), "positive" | "helpful" | "win" | "success");
+                    let helpful = matches!(
+                        sig.as_str(),
+                        "cited"
+                            | "applied"
+                            | "pinned"
+                            | "confirmed_fix"
+                            | "positive"
+                            | "helpful"
+                            | "win"
+                            | "success"
+                    );
                     Ok(InternFeedbackSignal { helpful, interns })
                 })?;
                 Ok(mapped.filter_map(|r| r.ok()).collect())
@@ -5072,7 +6307,7 @@ impl StorageBackend for DualBrainStore {
                 if !cands.is_empty() {
                     let mut estmt = conn.prepare_cached(
                         "SELECT e.src_id, e.dst_id FROM edges e
-                         WHERE (e.src_id = ?1 OR e.dst_id = ?1) AND e.rel IN ('fixes','caused_by')",
+                         WHERE (e.src_id = ?1 OR e.dst_id = ?1) AND e.rel IN ('fixes','caused_by') AND e.valid_until IS NULL",
                     )?;
                     for cid in cands.iter().take(8) {
                         let erows = estmt.query_map(params![cid], |r| {
@@ -5241,7 +6476,23 @@ impl StorageBackend for DualBrainStore {
         let now = Utc::now().timestamp();
         let puid = self.project_uid.clone();
 
-        let (uid, old_stage, new_stage, trust, succ, fail, dist_s, dist_p, quar, new_region, should_promote, resolved_disc) =
+        let (
+            uid,
+            old_stage,
+            new_stage,
+            trust,
+            succ,
+            fail,
+            part,
+            dist_s,
+            dist_p,
+            quar,
+            new_region,
+            should_promote,
+            resolved_disc,
+            verification_passed,
+            verification_detail,
+        ) =
             db.write(|conn| {
                 let tx = conn.transaction()?;
                 let (uid, old_trust, kind_str, mod_str, pinned, eph, origin_str, meta_s): (
@@ -5270,17 +6521,46 @@ impl StorageBackend for DualBrainStore {
                     },
                 )?;
 
-                let (old_stage_s, scope_s): (String, String) = tx.query_row(
-                    "SELECT stage, scope FROM lessons WHERE item_id = ?1",
+                let (old_stage_s, scope_s, verify_check): (String, String, Option<String>) = tx.query_row(
+                    "SELECT stage, scope, verification_check FROM lessons WHERE item_id = ?1",
                     params![req.item_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
                 let old_stage = LessonStage::from_str(&old_stage_s).unwrap_or(LessonStage::Candidate);
+
+                let mut effective_outcome = req.outcome;
+                let mut effective_note = req.note.clone();
+                let mut verification_passed: Option<bool> = None;
+                let mut verification_detail: Option<String> = None;
+
+                if let (Some(out_txt), Some(vc)) = (
+                    req.verify_output.as_deref(),
+                    verify_check.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                ) {
+                    let (v_ok, v_detail) = evaluate_verification_check(vc, out_txt);
+                    verification_passed = Some(v_ok);
+                    verification_detail = Some(v_detail.clone());
+                    if !v_ok && effective_outcome == Outcome::Success {
+                        effective_outcome = Outcome::Failure;
+                        let tag = format!("[auto-verify failed: {v_detail}]");
+                        effective_note = Some(match effective_note {
+                            Some(n) if !n.trim().is_empty() => format!("{n} {tag}"),
+                            _ => tag,
+                        });
+                    }
+                }
 
                 tx.execute(
                     "INSERT INTO evidence_log(lesson_id, project_uid, session_id, outcome, note, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![req.item_id, puid, req.session_id, req.outcome.as_str(), req.note, now],
+                    params![
+                        req.item_id,
+                        puid,
+                        req.session_id,
+                        effective_outcome.as_str(),
+                        effective_note,
+                        now
+                    ],
                 )?;
 
                 let succ: i64 = tx.query_row(
@@ -5290,6 +6570,11 @@ impl StorageBackend for DualBrainStore {
                 )?;
                 let fail: i64 = tx.query_row(
                     "SELECT COUNT(*) FROM evidence_log WHERE lesson_id = ?1 AND outcome = 'failure'",
+                    params![req.item_id],
+                    |r| r.get(0),
+                )?;
+                let part: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM evidence_log WHERE lesson_id = ?1 AND outcome = 'partial'",
                     params![req.item_id],
                     |r| r.get(0),
                 )?;
@@ -5306,11 +6591,12 @@ impl StorageBackend for DualBrainStore {
                     )
                     .unwrap_or(1);
 
-                let new_trust = update_trust(old_trust, req.outcome);
-                let (new_stage, quar) = evaluate_mastery_stage(
+                let new_trust = update_trust(old_trust, effective_outcome);
+                let (new_stage, quar) = evaluate_mastery_stage_with_partials(
                     old_stage,
                     succ,
                     fail,
+                    part,
                     dist_s,
                     new_trust,
                     &cfg.mastery,
@@ -5340,14 +6626,18 @@ impl StorageBackend for DualBrainStore {
                         stage = ?1,
                         success_count = ?2,
                         failure_count = ?3,
-                        distinct_sessions = ?4,
-                        distinct_projects = ?5,
-                        last_verified_at = ?6
-                     WHERE item_id = ?7",
+                        partial_count = ?4,
+                        distinct_sessions = ?5,
+                        distinct_projects = ?6,
+                        graduated_at = CASE WHEN ?1 = 'graduated' THEN COALESCE(graduated_at, ?7) ELSE graduated_at END,
+                        last_verified_at = ?7,
+                        last_decay_at = ?7
+                     WHERE item_id = ?8",
                     params![
                         new_stage.as_str(),
                         succ,
                         fail,
+                        part,
                         dist_s,
                         dist_p,
                         now,
@@ -5395,6 +6685,7 @@ impl StorageBackend for DualBrainStore {
                 let promote = req.store == StoreTarget::Project
                     && new_stage == LessonStage::Graduated
                     && old_stage != LessonStage::Graduated
+                    && scope_s == "universal"
                     && !quar;
 
                 tx.commit()?;
@@ -5405,17 +6696,24 @@ impl StorageBackend for DualBrainStore {
                     new_trust,
                     succ,
                     fail,
+                    part,
                     dist_s,
                     dist_p,
                     quar,
                     region,
                     promote,
                     resolved_disc,
+                    verification_passed,
+                    verification_detail,
                 ))
             })?;
 
         if resolved_disc {
             self.close_discovery_share_poke(req.store, req.item_id, now);
+        }
+
+        if new_stage != LessonStage::Probationary {
+            self.close_probationary_lesson_poke(req.store, req.item_id, now);
         }
 
         if should_promote {
@@ -5465,11 +6763,14 @@ impl StorageBackend for DualBrainStore {
             trust_score: trust,
             success_count: succ,
             failure_count: fail,
+            partial_count: part,
             distinct_sessions: dist_s,
             distinct_projects: dist_p,
             graduated_to_permanent: should_promote,
             quarantined: quar,
             brain_region: new_region,
+            verification_passed,
+            verification_detail,
         })
     }
 
@@ -5512,6 +6813,39 @@ impl StorageBackend for DualBrainStore {
             }
         }
         Ok(())
+    }
+
+    async fn fetch_document_siblings(
+        &self,
+        store: StoreTarget,
+        title_prefix: &str,
+        limit: usize,
+    ) -> Result<Vec<HydratedItem>> {
+        let trimmed = title_prefix.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.target_db(store)?;
+        let escaped = trimmed
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("{escaped} [%/%]");
+        let ids: Vec<i64> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM items
+                 WHERE deleted_at IS NULL AND kind = 'document'
+                   AND title LIKE ?1 ESCAPE '\\'
+                 ORDER BY id ASC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![pattern, limit as i64], |r| r.get::<_, i64>(0))?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        tokio::task::spawn_blocking(move || hydrate_from_db(&db, store, &ids, false)).await?
     }
 
     async fn query_self_traits(&self, query: &str, limit: usize) -> Result<Vec<SelfTrait>> {
@@ -5605,7 +6939,7 @@ fn hydrate_from_db(
         let mut l_stmt = conn.prepare_cached(
             "SELECT scope, stage, trigger_pattern, procedure_text, anti_pattern, verification_check,
                     success_count, failure_count, distinct_sessions, distinct_projects,
-                    graduated_at, last_verified_at
+                    graduated_at, last_verified_at, COALESCE(partial_count, 0)
              FROM lessons WHERE item_id = ?1",
         )?;
 
@@ -5670,6 +7004,8 @@ fn hydrate_from_db(
                         lesson: None,
                         media: None,
                         anchors: vec![],
+                        model_schema: None,
+                        collision_edges: vec![],
                     })
                 })
                 .optional()?;
@@ -5677,6 +7013,42 @@ fn hydrate_from_db(
             if let Some(mut it) = item_opt {
                 if !include_history && it.freshness == Freshness::Superseded {
                     continue;
+                }
+                if let Ok(meta_str) = conn.query_row(
+                    "SELECT COALESCE(metadata_json, '{}') FROM items WHERE id = ?1",
+                    params![id],
+                    |r| r.get::<_, String>(0),
+                ) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&meta_str) {
+                        if let Some(ms_val) = val.get("model_schema") {
+                            if let Ok(ms) = serde_json::from_value::<locira_core::types::ModelSchema>(ms_val.clone()) {
+                                it.model_schema = Some(ms);
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut c_stmt) = conn.prepare_cached(
+                    "SELECT e.rel, peer.title, e.reason
+                     FROM edges e
+                     JOIN items peer ON peer.id = CASE WHEN e.src_id = ?1 THEN e.dst_id ELSE e.src_id END
+                     WHERE (e.src_id = ?1 OR e.dst_id = ?1)
+                       AND e.valid_until IS NULL
+                       AND e.rel IN ('contradicts', 'collides_at_limit', 'incompatible_parameterization', 'caveat_for')
+                       AND peer.deleted_at IS NULL
+                       AND (?2 = 1 OR peer.sensitivity = 'normal')
+                     ORDER BY e.id DESC
+                     LIMIT 3",
+                ) {
+                    let priv_flag: i64 = if it.sensitivity != Sensitivity::Normal { 1 } else { 0 };
+                    if let Ok(rows) = c_stmt.query_map(params![id, priv_flag], |r| {
+                        Ok(locira_core::types::CollisionEdgeView {
+                            rel: r.get(0)?,
+                            peer_title: locira_core::sleep_llm::strip_raw_internal_ids(&r.get::<_, String>(1)?),
+                            reason: locira_core::sleep_llm::strip_raw_internal_ids(&r.get::<_, String>(2)?),
+                        })
+                    }) {
+                        it.collision_edges = rows.flatten().collect();
+                    }
                 }
                 it.lesson = l_stmt
                     .query_row(params![id], |r| {
@@ -5691,6 +7063,7 @@ fn hydrate_from_db(
                             verification_check: r.get(5)?,
                             success_count: r.get(6)?,
                             failure_count: r.get(7)?,
+                            partial_count: r.get(12)?,
                             distinct_sessions: r.get(8)?,
                             distinct_projects: r.get(9)?,
                             graduated_at: r.get(10)?,
@@ -5808,6 +7181,76 @@ fn make_summary_l1(body: &str) -> String {
     body.chars().take(900).collect()
 }
 
+fn lesson_stage_rank(stage: &str) -> u8 {
+    match stage.trim().to_ascii_lowercase().as_str() {
+        "graduated" => 3,
+        "probationary" => 2,
+        "candidate" => 1,
+        _ => 0,
+    }
+}
+
+/// Upgrade an already-imported record in-place if the incoming `.ctxpack` copy carries
+/// stronger Mastery Gate evidence (e.g., graduated Basal Ganglia playbook promotion).
+fn maybe_upgrade_imported_lesson(
+    existing: &mut JsonlRecord,
+    incoming: &JsonlRecord,
+    now_ts: i64,
+) -> bool {
+    let Some(in_l) = incoming.lesson.as_ref() else {
+        return false;
+    };
+    let stronger = match existing.lesson.as_ref() {
+        None => true,
+        Some(ex_l) => {
+            let in_rank = lesson_stage_rank(&in_l.stage);
+            let ex_rank = lesson_stage_rank(&ex_l.stage);
+            in_rank > ex_rank
+                || (in_rank == ex_rank
+                    && (in_l.success_count > ex_l.success_count
+                        || in_l.distinct_sessions > ex_l.distinct_sessions
+                        || in_l.distinct_projects > ex_l.distinct_projects))
+        }
+    };
+    if !stronger {
+        return false;
+    }
+    let merged = match existing.lesson.as_mut() {
+        Some(ex_l) => {
+            if lesson_stage_rank(&in_l.stage) >= lesson_stage_rank(&ex_l.stage) {
+                ex_l.stage = in_l.stage.clone();
+            }
+            ex_l.success_count = ex_l.success_count.max(in_l.success_count);
+            ex_l.failure_count = ex_l.failure_count.max(in_l.failure_count);
+            ex_l.partial_count = ex_l.partial_count.max(in_l.partial_count);
+            ex_l.distinct_sessions = ex_l.distinct_sessions.max(in_l.distinct_sessions);
+            ex_l.distinct_projects = ex_l.distinct_projects.max(in_l.distinct_projects);
+            if !in_l.procedure_text.trim().is_empty() {
+                ex_l.procedure_text = in_l.procedure_text.clone();
+            }
+            if ex_l.anti_pattern.is_none() {
+                ex_l.anti_pattern = in_l.anti_pattern.clone();
+            }
+            if ex_l.verification_check.is_none() {
+                ex_l.verification_check = in_l.verification_check.clone();
+            }
+            true
+        }
+        None => {
+            existing.lesson = Some(in_l.clone());
+            true
+        }
+    };
+    if merged {
+        if incoming.brain_region == "basal_ganglia" || existing.brain_region == "hippocampus" {
+            existing.brain_region = incoming.brain_region.clone();
+        }
+        existing.trust_score = existing.trust_score.max(incoming.trust_score);
+        existing.updated_at = existing.updated_at.max(incoming.updated_at).max(now_ts) + 1;
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5849,6 +7292,7 @@ mod tests {
                 session_id: "sess_2".into(),
                 outcome: Outcome::Success,
                 note: None,
+                verify_output: None,
             })
             .await
             .unwrap();
@@ -5863,6 +7307,7 @@ mod tests {
                 session_id: "sess_3".into(),
                 outcome: Outcome::Success,
                 note: None,
+                verify_output: None,
             })
             .await
             .unwrap();
@@ -6483,6 +7928,7 @@ mod tests {
                     session_id: format!("s{w}"),
                     outcome: Outcome::Success,
                     note: None,
+                    verify_output: None,
                 },
             )
             .await
@@ -6580,6 +8026,7 @@ mod tests {
                     session_id: format!("bf{f_i}"),
                     outcome: Outcome::Failure,
                     note: None,
+                    verify_output: None,
                 },
             )
             .await
@@ -6612,6 +8059,7 @@ mod tests {
                     session_id: format!("gw{w}"),
                     outcome: Outcome::Success,
                     note: None,
+                    verify_output: None,
                 },
             )
             .await
@@ -7559,9 +9007,9 @@ mod tests {
 
         // Reset restores factory defaults in both active project and global config.toml
         let reset_map = store2.reset_settings_to_factory_defaults().unwrap();
-        assert_eq!(reset_map["recall.default_token_budget"], serde_json::json!(1500));
+        assert_eq!(reset_map["recall.default_token_budget"], serde_json::json!(3500));
         let reset_global = LociraConfig::load_or_default(&lh.join("config.toml")).unwrap();
-        assert_eq!(reset_global.recall.default_token_budget, 1500);
+        assert_eq!(reset_global.recall.default_token_budget, 3500);
         assert_eq!(reset_global.attention.quiet_hours.start_hour, 22);
 
         let _ = std::fs::remove_dir_all(&base);
@@ -8152,6 +9600,1502 @@ mod tests {
         assert_eq!(st_after.verified_discoveries, 3);
         assert_eq!(st_after.debunked_discoveries, 1);
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ctxpack_manifest_idempotent_hash_dedup_and_tag_routing() {
+        let base = std::env::temp_dir().join(format!("locira_subbrain_pack_{}", Uuid::now_v7()));
+        let src_home = base.join("src_home");
+        let src_proj = base.join("src_proj");
+        let main_home = base.join("main_home");
+        let sub_dir = main_home.join("sub-brains").join("food");
+        std::fs::create_dir_all(&src_proj).unwrap();
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let src_store = DualBrainStore::init_project_with_tags(
+            &src_home,
+            &src_proj,
+            "food",
+            Some("Expert Dietitian & Chef"),
+            vec!["food".into(), "recipe".into(), "protein".into()],
+        )
+        .unwrap();
+
+        src_store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Maillard Sear Protocol".into(),
+                    content: "Pat chicken dry and sear at 400F for crisp browning with lean protein.".into(),
+                    topic_path: Some("food/cooking".into()),
+                    permanent: false,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let (bytes, export_res) = crate::pack::export_ctxpack_bytes(
+            &src_store,
+            None,
+            false,
+            Some("food"),
+            Some("food"),
+            Some("Expert Dietitian & Chef"),
+            vec!["food".into(), "recipe".into(), "protein".into()],
+            vec!["Qwen4-35B-A3B-IQ4R".into()],
+        )
+        .unwrap();
+        assert!(export_res.item_count >= 1);
+
+        let inspected = crate::pack::inspect_ctxpack_bytes(&bytes).unwrap();
+        assert!(inspected.checksum_valid);
+        assert_eq!(inspected.manifest.summary.as_deref(), Some("Expert Dietitian & Chef"));
+        assert_eq!(inspected.manifest.tags, vec!["food", "recipe", "protein"]);
+
+        // Install into main brain as a tag-registered sub-brain
+        let sub_store = DualBrainStore::init_project_with_tags(
+            &main_home,
+            &sub_dir,
+            "food",
+            inspected.manifest.summary.as_deref(),
+            inspected.manifest.tags.clone(),
+        )
+        .unwrap();
+        let (imp1, _) = crate::pack::import_ctxpack_bytes_with_trust(&sub_store, &bytes, true).unwrap();
+        assert_eq!(imp1.imported, export_res.item_count);
+        assert_eq!(imp1.skipped, 0);
+
+        // Re-importing same content under a different UID must skip via content_hash
+        let src_jsonl = src_store.export_items_jsonl(None, false).unwrap();
+        let maillard_line = src_jsonl
+            .lines()
+            .find(|l| l.contains("Maillard Sear Protocol"))
+            .unwrap();
+        let mut rec: crate::jsonl::JsonlRecord = serde_json::from_str(maillard_line).unwrap();
+        rec.uid = Uuid::now_v7().to_string();
+        let dup_res = sub_store
+            .import_items_jsonl_with_trust(&serde_json::to_string(&rec).unwrap(), true)
+            .unwrap();
+        assert_eq!(dup_res.imported, 0);
+        assert_eq!(dup_res.skipped, 1);
+
+        // Main brain (opened without --project) must summon the 'food' sub-brain via tag match
+        let main_store = Arc::new(DualBrainStore::open(&main_home, None).unwrap());
+        let researcher = locira_core::LeadResearcher::new(
+            main_store,
+            Arc::new(TestDummyInfer),
+            LociraConfig::default(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "How to sear chicken for high protein recipe?".into(),
+                depth: locira_core::types::RecallDepth::Fast,
+                include_cross_project: true,
+                token_budget: 2000,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(
+            brief.cross_project_refs.iter().any(|p| p.name == "food"),
+            "expected food sub-brain in cross_project_refs, got {:?}",
+            brief.cross_project_refs
+        );
+        assert!(
+            brief.memories.iter().any(|f| f.title.contains("Maillard Sear")),
+            "expected Maillard Sear memory recalled from food sub-brain, got {:?}",
+            brief.memories
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ctxpack_import_upgrades_candidate_lesson_to_graduated() {
+        let base = std::env::temp_dir().join(format!("locira_pack_upgrade_{}", Uuid::now_v7()));
+        let src_home = base.join("src_home");
+        let src_proj = base.join("src_proj");
+        let main_home = base.join("main_home");
+        let sub_dir = main_home.join("sub-brains").join("food");
+        std::fs::create_dir_all(&src_proj).unwrap();
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let src_store = DualBrainStore::init_project_with_tags(
+            &src_home,
+            &src_proj,
+            "food",
+            Some("Food sub-brain"),
+            vec!["food".into()],
+        )
+        .unwrap();
+        let (_, item_id, _, _) = src_store
+            .record_lesson(
+                &RecordLessonRequest {
+                    scope: LessonScope::Universal,
+                    title: "Dry-Brine Chicken Skin".into(),
+                    trigger_pattern: "roasting chicken skin".into(),
+                    procedure_text: "Salt 0.75% by weight uncovered 12-24h before roasting.".into(),
+                    anti_pattern: Some("Do not cover tightly in plastic.".into()),
+                    verification_check: None,
+                    topic_path: Some("food/protein".into()),
+                    session_id: "s0".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        let sub_store = DualBrainStore::init_project_with_tags(
+            &main_home,
+            &sub_dir,
+            "food",
+            Some("Food sub-brain"),
+            vec!["food".into()],
+        )
+        .unwrap();
+
+        // First import while candidate
+        let (bytes_v1, _) = crate::pack::export_ctxpack_bytes(
+            &src_store,
+            None,
+            false,
+            Some("food"),
+            Some("food"),
+            Some("Food"),
+            vec!["food".into()],
+            vec![],
+        )
+        .unwrap();
+        let (imp1, _) = crate::pack::import_ctxpack_bytes_with_trust(&sub_store, &bytes_v1, true).unwrap();
+        assert!(imp1.imported >= 1);
+
+        // Graduate lesson in source store across 3 distinct sessions
+        for sess in ["s1", "s2", "s3"] {
+            StorageBackend::record_evidence(
+                &src_store,
+                EvidenceRequest {
+                    item_id,
+                    store: StoreTarget::Project,
+                    session_id: sess.into(),
+                    outcome: Outcome::Success,
+                    note: None,
+                    verify_output: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let (bytes_v2, _) = crate::pack::export_ctxpack_bytes(
+            &src_store,
+            None,
+            false,
+            Some("food"),
+            Some("food"),
+            Some("Food"),
+            vec!["food".into()],
+            vec![],
+        )
+        .unwrap();
+        let (imp2, _) = crate::pack::import_ctxpack_bytes_with_trust(&sub_store, &bytes_v2, true).unwrap();
+        assert!(imp2.imported >= 1, "expected graduated lesson upgrade to count as imported");
+
+        let db = sub_store.target_db(StoreTarget::Project).unwrap();
+        let (region, stage, succ, sess): (String, String, i64, i64) = db
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT i.brain_region, l.stage, l.success_count, l.distinct_sessions
+                     FROM items i JOIN lessons l ON l.item_id = i.id
+                     WHERE i.title = 'Dry-Brine Chicken Skin'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(region, "basal_ganglia");
+        assert_eq!(stage, "graduated");
+        assert!(succ >= 3);
+        assert!(sess >= 3);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn curious_about_retires_on_mastery_staleness_and_cap() {
+        let base = std::env::temp_dir().join(format!("locira_curious_retire_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "curious-test", None).unwrap();
+
+        // 1. Add a curious_about trait that matches a playbook we are about to graduate
+        let mastered_curious_id = store
+            .record_self_trait(
+                "curious_about",
+                "dry brine searing poultry maillard crust",
+                0.85,
+                "Testing whether dry brining improves browning",
+                &[],
+            )
+            .unwrap();
+
+        // Record & graduate matching Basal Ganglia lesson through Mastery Gate
+        let (_, proj_lesson_id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    scope: LessonScope::Universal,
+                    title: "Dry brine searing poultry maillard crust playbook".into(),
+                    trigger_pattern: "when searing chicken or poultry for maillard crust".into(),
+                    procedure_text: "Dry brine 1-24h uncovered and sear at 425F.".into(),
+                    anti_pattern: Some("Do not sear wet poultry.".into()),
+                    verification_check: None,
+                    topic_path: Some("food/searing".into()),
+                    session_id: "sess_1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+        let _ = store
+            .record_evidence(EvidenceRequest {
+                item_id: proj_lesson_id,
+                store: StoreTarget::Project,
+                outcome: Outcome::Success,
+                session_id: "sess_2".into(),
+                note: None,
+                verify_output: None,
+            })
+            .await
+            .unwrap();
+        let tr3 = store
+            .record_evidence(EvidenceRequest {
+                item_id: proj_lesson_id,
+                store: StoreTarget::Project,
+                outcome: Outcome::Success,
+                session_id: "sess_3".into(),
+                note: None,
+                verify_output: None,
+            })
+            .await
+            .unwrap();
+        assert!(tr3.graduated_to_permanent);
+
+        // 2. Add a stale low-salience curious_about trait (older than 21 days)
+        let stale_curious_id = store
+            .record_self_trait(
+                "curious_about",
+                "fermented black garlic enzymatic kinetics",
+                0.70,
+                "Old exploratory note",
+                &[],
+            )
+            .unwrap();
+        let old_ts = Utc::now().timestamp() - 30 * 86400;
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET updated_at = ?1, last_accessed = ?1, salience_score = 0.25 WHERE id = ?2",
+                    params![old_ts, stale_curious_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        // 3. Add a pinned curious_about trait + 21 fresh unpinned traits (total 22 fresh -> cap 16)
+        let pinned_curious_id = store
+            .record_self_trait(
+                "curious_about",
+                "long term metabolic adaptation mechanisms",
+                0.95,
+                "Pinned core curiosity",
+                &[],
+            )
+            .unwrap();
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET pinned = 1 WHERE id = ?1",
+                    params![pinned_curious_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        for i in 0..21 {
+            store
+                .record_self_trait(
+                    "curious_about",
+                    &format!("distinct culinary chemistry subject alpha{i} beta{i} gamma{i}"),
+                    0.75,
+                    "Active exploration",
+                    &[],
+                )
+                .unwrap();
+        }
+
+        // Run full sleep consolidation (which invokes retire_and_prune_curious_about_traits(16, 21))
+        let (rep, _, _) = store
+            .run_sleep_consolidation_with_trace_targets(&[StoreTarget::Permanent])
+            .unwrap();
+        assert!(rep.items_pruned >= 8, "expected mastered + stale + overflow pruned, got {}", rep.items_pruned);
+
+        let prof = store.get_self_profile().unwrap();
+        assert!(
+            prof.curious_about.len() <= 16,
+            "expected <= 16 active curious_about traits, got {}",
+            prof.curious_about.len()
+        );
+        assert!(
+            prof.curious_about.iter().any(|t| t.id == pinned_curious_id),
+            "expected pinned curious_about trait to be preserved"
+        );
+        assert!(
+            !prof.curious_about.iter().any(|t| t.id == mastered_curious_id),
+            "expected mastered curious_about trait to retire from active list"
+        );
+        assert!(
+            !prof.curious_about.iter().any(|t| t.id == stale_curious_id),
+            "expected stale curious_about trait to retire from active list"
+        );
+        assert!(
+            prof.mind_changes.iter().any(|t| t.id == mastered_curious_id),
+            "expected mastered curious_about trait to move into mind_changes history"
+        );
+        assert!(
+            prof.mind_changes.iter().any(|t| t.id == stale_curious_id),
+            "expected stale curious_about trait to move into mind_changes history"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn partial_outcome_updates_counter_and_decays_trust() {
+        let base = std::env::temp_dir().join(format!("locira_partial_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "partial-test", None).unwrap();
+        let (_, id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Partial test lesson".into(),
+                    trigger_pattern: "partial trigger".into(),
+                    procedure_text: "do step 1".into(),
+                    anti_pattern: None,
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "s1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        let tr = store
+            .record_evidence(EvidenceRequest {
+                item_id: id,
+                store: StoreTarget::Project,
+                session_id: "s2".into(),
+                outcome: Outcome::Partial,
+                note: Some("near miss".into()),
+                verify_output: None,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(tr.partial_count, 1);
+        assert!(tr.trust_score < 0.699, "expected trust decay from 0.699, got {}", tr.trust_score);
+        let lessons = store.list_lessons(StoreTarget::Project).unwrap();
+        assert_eq!(lessons[0].1.partial_count, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn auto_verify_output_downgrades_failed_check() {
+        let base = std::env::temp_dir().join(format!("locira_autoverify_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "verify-test", None).unwrap();
+        let (_, id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Verify DSL lesson".into(),
+                    trigger_pattern: "verify dsl".into(),
+                    procedure_text: "run check".into(),
+                    anti_pattern: None,
+                    verification_check: Some("POKE509OK".into()),
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "s1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        let tr = store
+            .record_evidence(EvidenceRequest {
+                item_id: id,
+                store: StoreTarget::Project,
+                session_id: "s2".into(),
+                outcome: Outcome::Success,
+                note: None,
+                verify_output: Some("unexpected failure output".into()),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(tr.verification_passed, Some(false));
+        assert_eq!(tr.failure_count, 1);
+        assert_eq!(tr.success_count, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn probationary_poke_auto_closes_on_graduation() {
+        let base = std::env::temp_dir().join(format!("locira_prob_poke_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "prob-poke", None).unwrap();
+        let (_, id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Graduating lesson".into(),
+                    trigger_pattern: "graduating trigger".into(),
+                    procedure_text: "step A".into(),
+                    anti_pattern: None,
+                    verification_check: None,
+                    scope: LessonScope::Universal,
+                    topic_path: None,
+                    session_id: "s1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        // 2nd win -> probationary, scan creates open poke
+        store
+            .record_evidence(EvidenceRequest {
+                item_id: id,
+                store: StoreTarget::Project,
+                session_id: "s2".into(),
+                outcome: Outcome::Success,
+                note: None,
+                verify_output: None,
+            })
+            .await
+            .unwrap();
+        let _ = store.scan_attention_pokes().unwrap();
+        let open_before = store.list_attention_pokes(Some("open"), 50).unwrap();
+        assert!(
+            open_before.iter().any(|p| p.dedupe_key == format!("probationary_lesson:project:{id}")),
+            "expected open probationary poke before graduation"
+        );
+
+        // 3rd win -> graduated, poke auto-closes immediately
+        let tr3 = store
+            .record_evidence(EvidenceRequest {
+                item_id: id,
+                store: StoreTarget::Project,
+                session_id: "s3".into(),
+                outcome: Outcome::Success,
+                note: None,
+                verify_output: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(tr3.new_stage, LessonStage::Graduated);
+
+        let open_after = store.list_attention_pokes(Some("open"), 50).unwrap();
+        assert!(
+            !open_after.iter().any(|p| p.dedupe_key == format!("probationary_lesson:project:{id}")),
+            "expected probationary poke to auto-close on graduation"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn chunked_document_recall_fetches_all_siblings_in_order() {
+        let base = std::env::temp_dir().join(format!("locira_chunks_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "chunk-test", None).unwrap());
+        let infer = Arc::new(TestDummyInfer);
+
+        let chunks = [
+            ("snapshot.md [1/4]", "Patient demographics header section one."),
+            ("snapshot.md [2/4]", "Active medication: Xyloprofen 42mg daily."),
+            ("snapshot.md [3/4]", "Lab panel results section three."),
+            ("snapshot.md [4/4]", "Follow-up schedule section four."),
+        ];
+        for (title, body) in chunks {
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Document,
+                        modality: Modality::Document,
+                        origin: Origin::MediaIngest,
+                        title: title.into(),
+                        content: body.into(),
+                        topic_path: Some("health/snapshot".into()),
+                        permanent: true,
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            infer,
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "Xyloprofen".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let doc_titles: Vec<&str> = brief
+            .memories
+            .iter()
+            .filter(|m| m.title.starts_with("snapshot.md"))
+            .map(|m| m.title.as_str())
+            .collect();
+        assert_eq!(
+            doc_titles,
+            vec![
+                "snapshot.md [1/4]",
+                "snapshot.md [2/4]",
+                "snapshot.md [3/4]",
+                "snapshot.md [4/4]",
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn idle_lesson_trust_decay_is_idempotent_across_sleep_runs() {
+        let base = std::env::temp_dir().join(format!("locira_idle_decay_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "decay-test", None).unwrap();
+        let (_, id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Old unused lesson".into(),
+                    trigger_pattern: "old trigger".into(),
+                    procedure_text: "old step".into(),
+                    anti_pattern: None,
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "s1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        // Boost trust to 0.90 and backdate verified/created timestamps by 90 days
+        let old_ts = Utc::now().timestamp() - 90 * 86_400;
+        store
+            .project_db
+            .as_ref()
+            .unwrap()
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET trust_score = 0.90, created_at = ?1 WHERE id = ?2",
+                    params![old_ts, id],
+                )?;
+                conn.execute(
+                    "UPDATE lessons SET last_verified_at = ?1, last_decay_at = NULL WHERE item_id = ?2",
+                    params![old_ts, id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let _ = store.run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project]).unwrap();
+        let trust_after_first = store.list_lessons(StoreTarget::Project).unwrap()[0].0.trust_score;
+        assert!(trust_after_first < 0.72 && trust_after_first >= 0.55, "got {trust_after_first}");
+
+        // Second immediate sleep run must NOT double-decay
+        let _ = store.run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project]).unwrap();
+        let trust_after_second = store.list_lessons(StoreTarget::Project).unwrap()[0].0.trust_score;
+        assert!((trust_after_second - trust_after_first).abs() < 1e-9);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn semantic_saturation_penalizes_dense_cluster_and_sleep_reports_topic_coverage() {
+        let base = std::env::temp_dir().join(format!("locira_sem_sat_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "sat-test", None).unwrap();
+        let mut alt_raw = vec![0.0_f32; 384];
+        for (idx, val) in alt_raw.iter_mut().enumerate() {
+            *val = if idx % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let sparse_vec = locira_core::vector::quantize_384(&alt_raw);
+
+        let mut cluster_ids = Vec::new();
+        for idx in 0..5 {
+            let mut raw = vec![0.0_f32; 384];
+            for v in raw.iter_mut().take(256) {
+                *v = 1.0;
+            }
+            let start = 256 + idx * 16;
+            for v in raw.iter_mut().skip(start).take(16) {
+                *v = 1.65;
+            }
+            let cluster_vec = locira_core::vector::quantize_384(&raw);
+            let (_, id, _, _) = store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Fact,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Cluster item {idx}"),
+                        content: format!("Dense maillard chemistry fact #{idx}."),
+                        permanent: false,
+                        topic_path: Some("dense/cluster".into()),
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    Some(&cluster_vec),
+                    None,
+                )
+                .unwrap();
+            cluster_ids.push(id);
+        }
+
+        let (_, sparse_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Sparse item".into(),
+                    content: "Unique knife-skills mechanics fact.".into(),
+                    permanent: false,
+                    topic_path: Some("sparse/topic".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&sparse_vec),
+                None,
+            )
+            .unwrap();
+
+        let (dense_n, dense_share) = store
+            .semantic_saturation_for_item(StoreTarget::Project, cluster_ids[0], 0.78)
+            .unwrap();
+        let (sparse_n, sparse_share) = store
+            .semantic_saturation_for_item(StoreTarget::Project, sparse_id, 0.78)
+            .unwrap();
+        assert_eq!(dense_n, 4);
+        assert!(dense_share > 0.80, "expected >0.80, got {dense_share}");
+        assert_eq!(sparse_n, 0);
+        assert!(sparse_share < 0.25, "expected <0.25, got {sparse_share}");
+
+        let (entropy, max_share, top_topic) = store
+            .compute_topic_coverage(StoreTarget::Project)
+            .unwrap();
+        assert!(entropy < 0.75, "expected skewed entropy < 0.75, got {entropy}");
+        assert!(max_share > 0.80, "expected max_share > 0.80, got {max_share}");
+        assert_eq!(top_topic.as_deref(), Some("dense/cluster"));
+
+        let (sleep_rep, _, _) = store
+            .run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project])
+            .unwrap();
+        assert!(sleep_rep.max_topic_share > 0.75);
+        assert_eq!(sleep_rep.top_topic_path.as_deref(), Some("dense/cluster"));
+
+        // Make both stubs equally salient & edge-free, then verify manual scan ranks the sparse topic first
+        store
+            .project_db
+            .as_ref()
+            .unwrap()
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET salience_score = 0.85 WHERE id IN (?1, ?2)",
+                    params![cluster_ids[0], sparse_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let poke_ids = store.scan_curiosity_gaps_manual(true).unwrap();
+        assert!(!poke_ids.is_empty());
+        let first_poke = store.get_attention_poke(poke_ids[0]).unwrap().unwrap();
+        assert_eq!(first_poke.source_item_id, Some(sparse_id));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_time_dedup_prevents_exact_duplicate_facts_and_lessons() {
+        let base = std::env::temp_dir().join(format!("locira_write_dedup_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "write-dedup", None).unwrap();
+        let req = RememberRequest {
+            kind: ItemKind::Fact,
+            modality: Modality::Text,
+            origin: Origin::UserExplicit,
+            title: "Dry-brine poultry ratio".into(),
+            content: "Kosher salt + baking powder at 3-4:1 ratio.".into(),
+            permanent: false,
+            topic_path: Some("food/poultry".into()),
+            project_uid: None,
+            agent_id: None,
+            branch: None,
+            pinned: false,
+            ephemeral: false,
+            event_time: None,
+            expires_at: None,
+            sensitivity: Sensitivity::Normal,
+            file_anchors: vec![],
+            region_override: None,
+            metadata_json: None,
+        };
+        let (_, id1, uid1, _) = store.remember(&req, None, None).unwrap();
+        let (_, id2, uid2, _) = store.remember(&req, None, None).unwrap();
+        assert_eq!(id1, id2);
+        assert_eq!(uid1, uid2);
+
+        let lreq1 = RecordLessonRequest {
+            title: "Use baking powder for crisp poultry skin".into(),
+            trigger_pattern: "roasting skin-on chicken".into(),
+            procedure_text: "Mix kosher salt and baking powder 3-4:1 and air-chill 12-24h.".into(),
+            anti_pattern: Some("Do not use baking soda".into()),
+            verification_check: None,
+            scope: LessonScope::Universal,
+            topic_path: Some("food/poultry".into()),
+            session_id: "s1".into(),
+            initial_outcome: Outcome::Success,
+        };
+        let (_, lid1, luid1, _) = store.record_lesson(&lreq1, None).unwrap();
+        // Same content under a different title, and same title under slightly varied content
+        let lreq2 = RecordLessonRequest {
+            title: "Poultry crisp skin baking powder rule".into(),
+            session_id: "s2".into(),
+            ..lreq1.clone()
+        };
+        let (_, lid2, luid2, _) = store.record_lesson(&lreq2, None).unwrap();
+        assert_eq!(lid1, lid2);
+        assert_eq!(luid1, luid2);
+
+        let lreq3 = RecordLessonRequest {
+            procedure_text: "Different wording".into(),
+            session_id: "s3".into(),
+            ..lreq1
+        };
+        let (_, lid3, _, _) = store.record_lesson(&lreq3, None).unwrap();
+        assert_eq!(lid1, lid3);
+
+        // Must NOT inflate lesson success_count via duplicate calls
+        let lessons = store.list_lessons(StoreTarget::Project).unwrap();
+        assert_eq!(lessons.len(), 1);
+        assert_eq!(lessons[0].1.success_count, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sleep_extracts_embedded_stamped_lessons_without_reextraction_loop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let base = std::env::temp_dir().join(format!("locira_sleep_loop_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "sleep-loop", None).unwrap();
+        store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Roast chicken test".into(),
+                    content: "Used 1 Tbsp kosher salt + 1 tsp baking powder for crispy skin.".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let call_count_srv = Arc::clone(&call_count);
+
+        let srv = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok(Ok((mut s, _))) =
+                    tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept()).await
+                else {
+                    break;
+                };
+                let idx = call_count_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = vec![0u8; 16384];
+                let _ = s.read(&mut buf).await;
+                let payload = if idx == 0 {
+                    serde_json::json!({
+                        "items": [],
+                        "edges": [],
+                        "lessons": [{
+                            "title": "Salt plus baking powder dry brine",
+                            "trigger_pattern": "roasting skin-on chicken",
+                            "procedure_text": "Rub kosher salt + baking powder 3-4:1 and chill uncovered 12-24h.",
+                            "anti_pattern": "Do not use baking soda",
+                            "topic_path": "food/poultry",
+                            "scope": "universal"
+                        }],
+                        "facts": [{
+                            "title": "Baking powder chicken ratio",
+                            "content": "1 Tbsp kosher salt + 1 tsp baking powder per bird.",
+                            "topic_path": "food/poultry"
+                        }]
+                    })
+                } else {
+                    serde_json::json!({
+                        "items": [],
+                        "edges": [],
+                        "lessons": [{
+                            "title": format!("Duplicate re-extracted lesson #{idx}"),
+                            "trigger_pattern": "roasting skin-on chicken",
+                            "procedure_text": "Should never be reached from self-extracted items.",
+                            "scope": "universal"
+                        }]
+                    })
+                };
+                let resp_body = serde_json::json!({
+                    "choices": [{ "message": { "content": payload.to_string() } }]
+                })
+                .to_string();
+                let http = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = s.write_all(http.as_bytes()).await;
+            }
+        });
+
+        let mut patch = HashMap::new();
+        patch.insert("sleep.provider".into(), serde_json::json!("openai_compatible"));
+        patch.insert("sleep.model".into(), serde_json::json!("qwen4"));
+        patch.insert("sleep.api_base".into(), serde_json::json!(format!("http://{addr}/v1")));
+        store.patch_settings(&patch).unwrap();
+
+        store.config.write().dream.collision_audit_enabled = false;
+        let infer = TestDummyInfer;
+        let (rep1, _, _) = store
+            .run_sleep_consolidation_with_infer_targets(Some(&infer), &[StoreTarget::Project])
+            .await
+            .unwrap();
+        assert_eq!(rep1.llm_lessons_extracted, 1);
+        assert_eq!(rep1.llm_facts_extracted, 1);
+
+        // Extracted lesson MUST have a vec_text embedding and sleep_llm_model + sleep_extracted_lesson metadata
+        let db = store.project_db.as_ref().unwrap();
+        let lessons = store.list_lessons(StoreTarget::Project).unwrap();
+        assert_eq!(lessons.len(), 1);
+        let lid = lessons[0].0.id;
+        let (has_vec, meta_str): (bool, String) = db
+            .read(|conn| {
+                let hv = conn
+                    .query_row("SELECT 1 FROM vec_text WHERE item_id = ?1", params![lid], |_| Ok(true))
+                    .optional()?
+                    .unwrap_or(false);
+                let ms: String = conn.query_row(
+                    "SELECT metadata_json FROM items WHERE id = ?1",
+                    params![lid],
+                    |r| r.get(0),
+                )?;
+                Ok((hv, ms))
+            })
+            .unwrap();
+        assert!(has_vec, "Sleep-extracted lesson must be embedded in vec_text");
+        let meta_val: Value = serde_json::from_str(&meta_str).unwrap();
+        assert_eq!(meta_val.get("sleep_llm_model").and_then(|v| v.as_str()), Some("qwen4"));
+        assert_eq!(
+            meta_val.get("sleep_extracted_lesson").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // Second sleep run must NOT feed the sleep-extracted lesson/fact or already-consolidated items back in
+        store.config.write().dream.collision_audit_enabled = false;
+        let (rep2, _, _) = store
+            .run_sleep_consolidation_with_infer_targets(Some(&infer), &[StoreTarget::Project])
+            .await
+            .unwrap();
+        assert_eq!(rep2.llm_items_processed, 0);
+        assert_eq!(call_count.load(Ordering::SeqCst), 1);
+        assert_eq!(rep2.llm_lessons_extracted, 0);
+        assert_eq!(rep2.llm_facts_extracted, 0);
+        assert_eq!(store.list_lessons(StoreTarget::Project).unwrap().len(), 1);
+
+        drop(srv);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sleep_merges_exact_and_near_duplicates_beyond_500_items_and_excludes_from_recall_and_ctxpack() {
+        let base = std::env::temp_dir().join(format!("locira_merge_500_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "merge-500", None).unwrap());
+
+        // Helper for orthogonal-ish 384-dim unit vectors so 520 filler items stay distinct
+        let mk_sparse_vec = |slot_a: usize, slot_b: usize| -> QuantizedVec384 {
+            let mut raw = vec![0.0_f32; 384];
+            raw[slot_a % 384] = 1.0;
+            raw[slot_b % 384] = 0.7;
+            locira_core::vector::quantize_384(&raw)
+        };
+
+        // Insert old duplicate facts that will be pushed outside the top-500 last_accessed window.
+        let mut dup_base_raw = vec![0.0_f32; 384];
+        for i in 0..80 {
+            dup_base_raw[i] = 1.0;
+        }
+        let dup_winner_vec = locira_core::vector::quantize_384(&dup_base_raw);
+        let mut near_dup_raw = dup_base_raw.clone();
+        near_dup_raw[80] = 0.25; // cos ~ 0.996 >= 0.92
+        let dup_loser_vec = locira_core::vector::quantize_384(&near_dup_raw);
+
+        let (_, winner_id, winner_uid, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Poultry dry-brine salt and baking powder formula".into(),
+                    content: "Use kosher salt + baking powder at 3-4:1 ratio (1 Tbsp salt + 1 tsp BP per bird), chill uncovered 12-24 hr, roast at 400F+. Never substitute baking soda (metallic taste).".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&dup_winner_vec),
+                None,
+            )
+            .unwrap();
+
+        let (_, loser_near_id, loser_near_uid, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::Consolidation,
+                    title: "Chicken skin BP dry brine".into(),
+                    content: "Dry brine chicken with 3-4:1 kosher salt and baking powder.".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&dup_loser_vec),
+                None,
+            )
+            .unwrap();
+
+        let (_, anchor_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Serious Eats poultry test note".into(),
+                    content: "Baking soda causes metallic off-flavor on poultry skin.".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&mk_sparse_vec(370, 371)),
+                None,
+            )
+            .unwrap();
+        store
+            .link_items(
+                StoreTarget::Project,
+                loser_near_id,
+                anchor_id,
+                EdgeRel::Supports,
+                0.9,
+                "curated",
+            )
+            .unwrap();
+
+        // Also inject an exact content_hash duplicate directly into SQLite (e.g. legacy pre-dedup DB)
+        let db = store.project_db.as_ref().unwrap();
+        let loser_hash_uid = Uuid::now_v7().to_string();
+        let loser_hash_id: i64 = db
+            .write(|conn| {
+                let (title, content, l0, l1, chash): (String, String, String, String, String) =
+                    conn.query_row(
+                        "SELECT title, content, summary_l0, summary_l1, content_hash FROM items WHERE id = ?1",
+                        params![winner_id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    )?;
+                conn.execute(
+                    "INSERT INTO items(
+                        uid, kind, modality, origin, title, content, summary_l0, summary_l1,
+                        content_hash, brain_region, agent_id, tier, compression, pinned, ephemeral,
+                        sensitivity, freshness, valid_from, trust_score, quarantined,
+                        access_count, salience_score, decay_score, created_at, updated_at, last_accessed, metadata_json
+                     ) VALUES (
+                        ?1, 'fact', 'text', 'consolidation', ?2, ?3, ?4, ?5,
+                        ?6, 'hippocampus', 'shared', 'active', 'L2', 0, 0,
+                        'normal', 'fresh', 100, 0.7, 0,
+                        2, 0.5, 0.0, 100, 100, 100, '{}'
+                     )",
+                    params![loser_hash_uid, title, content, l0, l1, chash],
+                )?;
+                let lid = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO items_fts(rowid, title, content, summary_l1, ocr_text, transcript_text)
+                     VALUES (?1, ?2, ?3, ?4, '', '')",
+                    params![lid, title, content, l1],
+                )?;
+                Ok(lid)
+            })
+            .unwrap();
+
+        // Backdate winner + losers by 1 hour and insert 510 newer distinct items so duplicates sit outside LIMIT 500
+        let older_ts = Utc::now().timestamp() - 3600;
+        db.write(|conn| {
+            conn.execute(
+                "UPDATE items SET last_accessed = ?1, updated_at = ?1 WHERE id IN (?2, ?3, ?4)",
+                params![older_ts, winner_id, loser_near_id, loser_hash_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        for i in 0..510 {
+            let slot_a = 100 + (i % 260);
+            let slot_b = 100 + ((i / 260) * 37 + (i * 7)) % 260;
+            let mut raw = vec![0.0_f32; 384];
+            raw[slot_a] = 1.0;
+            raw[slot_b] = if slot_a == slot_b { 1.0 } else { 0.45 };
+            raw[350 + (i % 19)] = 0.25;
+            let vec_i = locira_core::vector::quantize_384(&raw);
+            store
+                .remember(
+                    &RememberRequest {
+                        kind: ItemKind::Fact,
+                        modality: Modality::Text,
+                        origin: Origin::UserExplicit,
+                        title: format!("Filler topic #{i}"),
+                        content: format!("Distinct culinary measurement filler fact #{i} with unique seed {}.", i * 17),
+                        permanent: false,
+                        topic_path: Some(format!("misc/t{}", i % 10)),
+                        project_uid: None,
+                        agent_id: None,
+                        branch: None,
+                        pinned: false,
+                        ephemeral: false,
+                        event_time: None,
+                        expires_at: None,
+                        sensitivity: Sensitivity::Normal,
+                        file_anchors: vec![],
+                        region_override: None,
+                        metadata_json: None,
+                    },
+                    Some(&vec_i),
+                    None,
+                )
+                .unwrap();
+        }
+
+        let (rep, _, _) = store
+            .run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project])
+            .unwrap();
+        assert!(
+            rep.duplicates_merged >= 2,
+            "expected >= 2 merged duplicates beyond 500-item window, got {}",
+            rep.duplicates_merged
+        );
+
+        // Verify losers were truly merged/superseded and NOT turned into Amygdala warnings
+        let (ln_fresh, ln_sup, ln_tier, ln_kind): (String, Option<i64>, String, String) = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT freshness, superseded_by, tier, kind FROM items WHERE id = ?1",
+                    params![loser_near_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(ln_fresh, "superseded");
+        assert_eq!(ln_sup, Some(winner_id));
+        assert_eq!(ln_tier, "archived");
+        assert_eq!(ln_kind, "fact");
+
+        let (lh_fresh, lh_sup, lh_tier): (String, Option<i64>, String) = db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT freshness, superseded_by, tier FROM items WHERE id = ?1",
+                    params![loser_hash_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(lh_fresh, "superseded");
+        assert_eq!(lh_sup, Some(winner_id));
+        assert_eq!(lh_tier, "archived");
+
+        // Winner retained the non-similarity 'supports' edge from loser_near_id and has supersedes edges
+        let (has_supports, has_supersedes): (bool, bool) = db
+            .read(|conn| {
+                let s = conn
+                    .query_row(
+                        "SELECT 1 FROM edges WHERE src_id = ?1 AND dst_id = ?2 AND rel = 'supports'",
+                        params![winner_id, anchor_id],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                let sup = conn
+                    .query_row(
+                        "SELECT 1 FROM edges WHERE src_id = ?1 AND dst_id = ?2 AND rel = 'supersedes'",
+                        params![winner_id, loser_near_id],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                Ok((s, sup))
+            })
+            .unwrap();
+        assert!(has_supports, "winner must inherit non-similarity edges from merged loser");
+        assert!(has_supersedes, "supersedes edge must link winner -> loser");
+
+        // Recall omits merged losers by default, while include_history recovers them
+        let researcher = locira_core::LeadResearcher::new(
+            store.clone(),
+            Arc::new(TestDummyInfer),
+            store.config.read().clone(),
+        );
+        let brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "Chicken skin BP dry brine kosher salt baking powder".into(),
+                depth: locira_core::types::RecallDepth::Fast,
+                token_budget: 2500,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(brief.memories.iter().any(|m| m.id == winner_id));
+        assert!(!brief.memories.iter().any(|m| m.id == loser_near_id || m.id == loser_hash_id));
+
+        let hist_brief = researcher
+            .recall(&locira_core::types::RecallRequest {
+                query: "Chicken skin BP dry brine".into(),
+                depth: locira_core::types::RecallDepth::Fast,
+                token_budget: 2500,
+                include_history: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(hist_brief.memories.iter().any(|m| m.id == loser_near_id));
+
+        // .ctxpack export includes winner and excludes superseded/archived losers
+        let exported = store.export_items_jsonl(None, false).unwrap();
+        assert!(exported.contains(&winner_uid));
+        assert!(!exported.contains(&loser_near_uid));
+        assert!(!exported.contains(&loser_hash_uid));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sleep_llm_semantic_merge_consolidates_paraphrased_pairs_below_near_dup() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let base = std::env::temp_dir().join(format!("locira_llm_sem_merge_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "llm-sem-merge", None).unwrap();
+
+        // Construct two vectors with cosine similarity 0.89 (above 0.85 semantic floor, below 0.92 near_dup)
+        let mut raw_a = vec![0.0_f32; 384];
+        for v in raw_a.iter_mut().take(100) {
+            *v = 1.0;
+        }
+        let mut raw_b = vec![0.0_f32; 384];
+        for v in raw_b.iter_mut().take(89) {
+            *v = 1.0;
+        }
+        for v in raw_b.iter_mut().skip(100).take(11) {
+            *v = 1.0;
+        }
+        let vec_a = locira_core::vector::quantize_384(&raw_a);
+        let vec_b = locira_core::vector::quantize_384(&raw_b);
+
+        let pre_stamped_meta = serde_json::json!({ "sleep_llm_model": "qwen4", "sleep_extracted_fact": true }).to_string();
+        let (_, id_a, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::Consolidation,
+                    title: "Baking powder poultry ratio".into(),
+                    content: "Use 3-4:1 kosher salt to baking powder for crisp skin.".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: Some(pre_stamped_meta.clone()),
+                },
+                Some(&vec_a),
+                None,
+            )
+            .unwrap();
+        let (_, id_b, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::Consolidation,
+                    title: "Poultry dry brine alkaline agent".into(),
+                    content: "Baking powder raises pH for browning; baking soda tastes metallic.".into(),
+                    permanent: false,
+                    topic_path: Some("food/poultry".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: Some(pre_stamped_meta),
+                },
+                Some(&vec_b),
+                None,
+            )
+            .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let merge_calls = Arc::new(AtomicUsize::new(0));
+        let merge_calls_srv = Arc::clone(&merge_calls);
+
+        let srv = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok(Ok((mut s, _))) =
+                    tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept()).await
+                else {
+                    break;
+                };
+                let mut buf = vec![0u8; 32768];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req_txt = String::from_utf8_lossy(&buf[..n]);
+                let payload = if req_txt.contains("candidate duplicate memory pairs") {
+                    merge_calls_srv.fetch_add(1, Ordering::SeqCst);
+                    serde_json::json!({
+                        "merges": [{
+                            "keep_id": id_b,
+                            "drop_id": id_a,
+                            "merged_title": "Dry-brine poultry with baking powder + salt (3-4:1)",
+                            "merged_content": "Use 3-4:1 kosher salt to baking powder for crisp skin; avoid baking soda due to metallic bitterness (Serious Eats).",
+                            "reason": "Paraphrased duplicate of same poultry dry-brine rule"
+                        }]
+                    })
+                } else {
+                    serde_json::json!({ "items": [], "edges": [], "lessons": [] })
+                };
+                let resp_body = serde_json::json!({
+                    "choices": [{ "message": { "content": payload.to_string() } }]
+                })
+                .to_string();
+                let http = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = s.write_all(http.as_bytes()).await;
+            }
+        });
+
+        let mut patch = HashMap::new();
+        patch.insert("sleep.provider".into(), serde_json::json!("openai_compatible"));
+        patch.insert("sleep.model".into(), serde_json::json!("qwen4"));
+        patch.insert("sleep.api_base".into(), serde_json::json!(format!("http://{addr}/v1")));
+        store.patch_settings(&patch).unwrap();
+
+        let (rep1, _, _) = store
+            .run_sleep_consolidation_with_infer_targets(None, &[StoreTarget::Project])
+            .await
+            .unwrap();
+        assert_eq!(merge_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(rep1.duplicates_merged, 1);
+
+        let db = store.project_db.as_ref().unwrap();
+        let (kept_content, drop_fresh, drop_sup): (String, String, Option<i64>) = db
+            .read(|conn| {
+                let kc: String = conn.query_row(
+                    "SELECT content FROM items WHERE id = ?1",
+                    params![id_b],
+                    |r| r.get(0),
+                )?;
+                let (df, ds): (String, Option<i64>) = conn.query_row(
+                    "SELECT freshness, superseded_by FROM items WHERE id = ?1",
+                    params![id_a],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                Ok((kc, df, ds))
+            })
+            .unwrap();
+        assert!(kept_content.contains("Serious Eats"));
+        assert_eq!(drop_fresh, "superseded");
+        assert_eq!(drop_sup, Some(id_b));
+
+        // Second sleep run must NOT re-query the semantic merge LLM for the already-merged/checked pair
+        let (rep2, _, _) = store
+            .run_sleep_consolidation_with_infer_targets(None, &[StoreTarget::Project])
+            .await
+            .unwrap();
+        assert_eq!(merge_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(rep2.duplicates_merged, 0);
+
+        drop(srv);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
