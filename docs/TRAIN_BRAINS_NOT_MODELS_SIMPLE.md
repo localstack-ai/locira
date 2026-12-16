@@ -37,12 +37,13 @@ Many AI apps already have a simple search box (RAG) that dumps old chat notes ba
 - It saves one lucky fluke as a "proven skill."
 - Worse: it retrieves *past failed tries* right next to good ones, accidentally suggesting the exact bug you are trying to avoid!
 
-A real trainable brain (like **Locira**) avoids those traps with four simple habits:
+A real trainable brain (like **Locira**) avoids those traps with five simple habits:
 
 1. **The "3-Win Rule" (No Fake Lessons):** A new trick starts as a draft. It only graduates into permanent muscle memory after it proves it works **at least 3 times across 2+ separate sessions**.
 2. **"Don't Touch the Stove" Warnings (Amygdala):** Mistakes get locked in a separate warning bin (`DO NOT DO`) so the AI sees the warning before repeating an old bug—never mixed in as good advice.
-3. **A Time Machine for Changing Facts:** When a rule or software version changes (`v1` $\rightarrow$ `v2` $\rightarrow$ `v3`), old facts are cleanly marked outdated instead of colliding with the current rule.
-4. **Overnight Sleep Cleanup:** While idle, the brain reviews recent sessions, distills clean facts, connects related ideas across topics, and even tests open questions in a sandbox so hypotheses are verified—not guessed.
+3. **A Time Machine for Changing Facts:** When a rule or software version changes (`v1 → v2 → v3`), old facts are cleanly marked outdated instead of colliding with the current rule.
+4. **Overnight Sleep Cleanup & Conflict Checking:** While idle, the brain reviews recent sessions, distills clean facts, and checks related memories against each other for **Contradictions**, **Edge-Case Clashes**, **Apples vs Oranges** mismatches, and **Important Catches**—automatically attaching those warnings underneath recalled notes so smaller local models never mix incompatible rules.
+5. **Sandboxed Testing Before Locking In:** During Dreaming, the brain tests code and open hypotheses inside a safe copy (`/tmp` sandbox) instead of editing your live project, staging sensitive changes for your approval with one-click undo.
 
 ---
 
@@ -53,6 +54,7 @@ Everything below comes directly from measured tests inside Locira's benchmark su
 - **A tiny `3B` model matches a `35B` model (`10×` bigger):** On changing Python coding APIs (`v1 -> v2 -> v3`), regular AI search failed badly (`25.0%` on `Granite-4.2-3B`, `50.0%` on `Qwen4-35B`). With a trained Locira brain, **all tested models hit `100.0%` (`12/12`)**—the small local model performed just as well as the giant one.
 - **Overnight sleep beats raw search by `+30` points:** On hard multi-session memory questions (`LongMemEval-S`), plain search scored `16.7%`. Locira before sleep scored `36.7%`. After running offline `locira sleep`, score jumped to **`46.7%`**—and memory lookups got **`40%` faster**.
 - **Fewer wasted turns, tools, and tokens (`Lean 4` math proofs):** Even when a model already knew the basics (`Inkling-2-Mini-IQ4R`), training its brain across study sessions kept accuracy at **`96.7%` (`58/60`)** across 5 exams while cutting average turns by **`-19.6%`**, tool calls by **`-22.5%`**, wall-clock time by **`-11.7%`**, and tokens by **`-12.8%`** (up to `-21.7%` token savings in its best run).
+- **Turning fresh study into `+10` points (`Stochastic Calculus A/B`):** Starting from an empty brain, Locira's autonomous Brain Trainer + automatic sleep conflict checking built a `755`-item brain (`1,886` conflict/limit links and `660` parameter cards) that lifted a local `35B` model from `68.3%` baseline to **`78.3%`**—without touching a single model weight.
 - **A real cross-app "brain transplant":** In a tough circuit-board & SPICE simulation lab (`pcb-spice`), a `425`-item, `1,490`-link brain grown by one AI app (**Hermes Agent**) was copied straight into a completely different coding app (**Pi Coding Agent `1.10.0`**) running the same fast local model (`reasoning=low`, `116.8–144.6` tok/s)—instantly transferring its hard-won KiCad 9 and ngspice discoveries without touching a single model weight.
 
 ---
@@ -84,6 +86,21 @@ A brain only gets genuinely smarter—instead of hallucinating confidence—when
 | **Computational Science** | Simulators, numerical checks, held-out datasets | Models that predict real data, dead ends to avoid |
 | **Experimental & Paper Science** | Replication studies, newer papers, real lab measurements | Competing theories, open gaps, experiment plans |
 | **Everyday Personal & Work AI** | Your corrections, approvals, real-world results | Your habits, style, workflows, recurring tools |
+
+---
+
+## Watch Your AI Brain Think in 3D
+
+Instead of guessing what your AI remembered, you can open the built-in **3D Living Brain Viewer** (`./scripts/open-viewer.sh`):
+
+<p align="center">
+  <img src="./assets/locira-memory-firing.gif" alt="Locira 3D Memory Firing — 2s bolt, 2s fade, 5s auto-reset" width="88%" />
+</p>
+<p align="center"><em>Live recall firing: 2s electric bolt, 2s fade, automatic calm idle reset at 5s (<a href="./assets/locira-memory-firing.mp4">watch MP4</a>).</em></p>
+
+- **See exactly what went to your AI:** Every time a memory fires, a clean card slides down from the top bar for `10s` showing the exact **Returned to LLM** brief.
+- **Plain-English Connection Strings:** Hover or pin the left legend to turn brain areas, the shell, or individual connection strings (**Contradicts**, **Edge-Case Clash**, **Apples vs Oranges**, **Important Catch**, **Backs It Up**, **Cause & Updates**, **Related Ideas**) on and off.
+- **Switch, rename, and keep training:** Use the bottom icon dock to switch between brains, rename projects, review proposed edits in **Dream Lab**, or continue training an existing brain right in place.
 
 ---
 

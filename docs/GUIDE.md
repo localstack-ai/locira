@@ -129,7 +129,7 @@ Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..=8797` i
 
 ### Configuring the Sleep Consolidation Model
 
-Open **`⚙ Tuner` -> `// SLEEP MODEL & CONSOLIDATION`** (or edit `~/.locira/config.toml` under `[sleep]`):
+Open **`Settings`** in the bottom dock → **`Sleep LLM`** tab (or open the right slide-out drawer **`Settings` -> `Sleep LLM`**, or edit `~/.locira/config.toml` under `[sleep]`):
 
 - **`switchgear`:** Local Switchgear OpenAI-compatible router (`http://127.0.0.1:8899/v1`).
 - **`openai_compatible`:** Local OpenAI-compatible endpoints (`llama-server`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
@@ -241,7 +241,7 @@ Pass `--ui-url http://127.0.0.1:8777` while `locira ui` is open to watch the 3D 
 locira dream status
 locira dream proposals [--status pending|approved|rejected|applied|all]
 locira dream approve <id|--all>
-locira dream reject <id>
+locira dream reject <id|--all> [--kind <kind>]
 locira dream apply-patch <id>
 locira dream rollback <run_id> [--permanent]
 ```
@@ -250,13 +250,16 @@ locira dream rollback <run_id> [--permanent]
 - `GET /v1/dream/runs` — list recent Dream Lab runs
 - `GET /v1/dream/proposals` — list staged proposals (`consolidate`, `supersede`, `demote_playbook`, `repo_patch`)
 - `POST /v1/dream/proposals/{id}/approve` | `/reject` | `/apply-patch`
-- `POST /v1/dream/runs/{id}/rollback` — single-transaction rollback of a Dream run
+- `POST /v1/dream/proposals/reject-all` — bulk-reject pending proposals (optionally filtered by `kind`)
+- `POST /v1/dream/runs/{id}/rollback` — single-transaction rollback of a Dream run (also marks that run's pending proposals `rejected`)
 - `POST /v1/dream/audit-collisions` — trigger a revolving topic-cluster collision audit pass
+- `POST /v1/brains/{id}/rename` | `POST /v1/projects/{uid}/rename` — rename registered brains or project layers inline
 
 ### Web Viewer (`Simple` & `Advanced` Modes)
-- **Floating Top Pill & Left Inspector:** Minimal top pill with live status, search/recall, layer toggles, **Simple | Advanced** mode switch, and **Panel** toggle; clicking any neuron triggers a non-freezing **2s electric bolt + 2s fade** along its path and opens the left-side inspector with collapsible **Model Schema** and **Cross-Memory Collisions**.
-- **Simple Mode:** **Explore** (stats, region/type/Collisions-Only filters, zoom, layout), **Actions** (`Run Sleep`, `Run Collision Audit`, Curiosity, Trainer link), **Review** (Dream Proposals, Attention, Discoveries), and **Settings** (Dreaming & Audit controls + viewer/sleep basics).
-- **Advanced Mode:** Unlocks **Dream Lab** (`dream_runs` history & one-click Rollback), **Trainer**, **Retrace** (Recall Calls, Self-Model, Failure Memory, Optimizer), and **Brains** (Manage Brains, `.ctxpack` import/export, Help Guide), plus the full 7-tab Cognitive Tuner in Settings.
+- **Information-Only Top Bar & `10s` Returned Brief:** Minimal telemetry pill showing `Live` count, active brain, and `Brain Idle` / firing status; whenever a recall runs, a **Returned to LLM** brief card slides down for `10s` (pinnable & copyable).
+- **Hover / Pin Left Legend Rail:** Toggle visibility of **Brain Shell**, **7 Interns**, **Boss**, all **7 Brain Regions**, **Solid** strings, **Collisions** isolation, and the **7 plain-English Connection Strings** (`Contradicts`, `Edge-Case Clash`, `Apples vs Oranges`, `Important Catch`, `Backs It Up`, `Cause & Updates`, `Related Ideas`).
+- **12-Icon Bottom Quick-Access Dock:** Instant click-outside popovers for **Brains** (switch, toggle layers, inline rename, direct in-place retrain), **Recall**, **Filter**, **View**, **Sleep**, **Curiosity**, **Dream** (inline approve/reject/rollback), **Trainer**, **Retrace**, **Backup**, **Settings**, and **Panel**.
+- **Right-Edge Slide-Out 2-Layer Drawer, `30s` Cards & Floating Workers:** Click-outside-closing drawer with **Simple** (`Review`, `Dream Lab`, `Settings`) and **Advanced** (`Trainer`, `Retrace`, `Manage`, plus 8 Settings sub-tabs) modes, compact click-to-expand `30s` memory/notification cards (with **Model Schema** and clickable **Cross-Memory Collisions**), draggable floating Curiosity worker cards, and non-freezing `2s` bolt + `2s` fade + `5s` automatic idle reset.
 
 ### `[dream]` Configuration (`config.toml`)
 ```toml

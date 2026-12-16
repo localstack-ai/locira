@@ -106,7 +106,7 @@ When facts, APIs, or configs evolve (`v1 -> v2 -> v3`), Locira closes older `bel
 </p>
 
 <p align="center">
-  <em>Non-freezing electric synapse firing (2s bolt → 2s fade → automatic return to calm idle at 5s — <a href="./docs/assets/locira-memory-firing.mp4">watch full MP4</a>).</em>
+  <em>Live 3D memory firing on the v2 UI: 2s electric bolt + <code>Returned to LLM</code> brief card → 2s fade → automatic calm idle reset at 5s (<a href="./docs/assets/locira-memory-firing.mp4">watch full MP4</a>).</em>
 </p>
 
 <table>

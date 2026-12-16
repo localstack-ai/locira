@@ -36,6 +36,9 @@ flowchart LR
     EX -->|"Optional: Click Add Pack or ./trainer/plug.sh"| MB["Main Brain (~/.locira/sub-brains/topic)"]
 ```
 
+### Direct In-Place Retraining of Existing Brains
+To expand or refine an **existing** brain (without spinning up an isolated empty copy under `trainer/brains/<topic>/`), attach the trainer directly to that brain via the **Brains** dock → **Retrain**, or pass `--target-locira-home <dir>` (and optional `--target-workspace <dir>`) on the CLI. All existing memories, playbooks, and graph links stay live in place so new study cycles verify against and build directly on top of what the brain already knows.
+
 ### Directory Layout
 
 | Path | Role |
@@ -54,17 +57,17 @@ flowchart LR
 
 Open the **3D Living Brain Viewer** at **`http://127.0.0.1:8777`**:
 
-1. Click **`Brain Trainer`** in the top bar (or open Operations → **`Brain Trainer`**).
+1. Click **`Trainer`** in the bottom quick-access dock (or click **`Brains`** in the bottom dock → **`Retrain`** next to any existing brain for direct in-place retraining, or open the right slide-out drawer in **Advanced** mode → **`Trainer`**).
 2. **Choose Mode / Topic:**
    - Pick **`✨ Ask a Research Question (Auto-Curriculum)…`**, enter your freeform research question (watch the auto-derived slug hint), and let the trainer survey the web, author its own curriculum, seed curiosity questions, and begin studying.
-   - Or pick an existing preset (e.g., `food`, `world`) or **`Custom Topic…`**.
+   - Or pick an existing preset (e.g., `food`, `world`), select an existing brain to retrain in place, or choose **`Custom Topic…`**.
 3. **Select Research Style & Sampling:** Pick **`Research Style`** (`Auto`, `Exact`, `Balanced`, `Creative`, or `Frontier`)—or override **Temp**, **Top-P**, and **Sleep Temp** manually.
 4. **Select Model:** Keep `Qwen4-35B-A3B-Unbound` (`http://127.0.0.1:8000/v1`) or click **`Fetch`** to load models served by your endpoint.
 5. **Pick Curiosity Depth:** Leave on `Auto (Match Style / Topic)` or force `Practical`, `Deep`, or `Unlimited`.
 6. **Configure Cadence:** Set **Study Minutes / Cycle** (`10`), **Max Turns** (`40`), **Cooldown** (`15s`), **Max Cycles** (`0` = run until stopped), and optional **Nightly Schedule** (e.g., `22:00-07:00`).
-7. Keep **`Auto-Plug Every Cycle`** **unchecked** (default) to train completely separately.
-8. Click **`▶ Start Trainer`** and watch Phase-0 web scoping + study cycles live in the **Trainer Monitor** directly below the status bar (`⤢ Expand`, `↗ Pop Out`, or `Copy`).
-9. Click **`👁 View Live in 3D`** (or pick `🧪 <topic> (Training Live)` from the top Brain switcher) to explore the standalone trainer's live memories, regions, and connections in 3D while it trains without touching your Main Brain.
+7. Keep **`Auto-Plug Every Cycle`** **unchecked** (default) to train completely separately (unless retraining an existing brain in place).
+8. Click **`▶ Start Trainer`** and watch Phase-0 web scoping + study cycles live in the **Trainer Monitor** (`⤢ Expand`, `↗ Pop Out`, or `Copy`).
+9. Click **`👁 View Live in 3D`** (or open **`Brains`** in the bottom dock and pick `🧪 <topic> (Training Live)`) to explore the trainer's live memories, regions, and connections in 3D while it trains without touching your Main Brain.
 10. When satisfied, click **`⚡ Add Pack to Main Brain`** (`Sub-Brain Plugin` or `Merge Directly`)—no need to stop training first.
 
 ---
@@ -266,6 +269,8 @@ Run via `./trainer/train.sh [TOPIC] [OPTIONS]` (or `python3 trainer/brain_traine
 | `--no-auto-plug` | `True` (default) | Explicitly train standalone without modifying Main Brain |
 | `--plug-only` | `False` | Install already-trained `trainer/packs/<topic>.ctxpack` into Main Brain and exit |
 | `--main-locira-home` | `~/.locira` | Target Main Brain directory for `--plug-only` / `--auto-plug` |
+| `--target-locira-home` | *(blank)* | Attach in-place retraining directly to an existing brain's `LOCIRA_HOME` directory |
+| `--target-workspace` | *(blank)* | Optional workspace root for in-place retraining (omit for standalone/profile brains) |
 | `--daemon` | `False` | Detach in background and write `trainer.pid` |
 
 ---
