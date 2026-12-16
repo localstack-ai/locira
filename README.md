@@ -8,92 +8,98 @@
   <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
 </p>
 
-**Locira gives any AI assistant a real, local brain on your computer so it actually remembers your projects, learns from its mistakes, and gets smarter over time — without needing the cloud.**
+**Locira gives any AI assistant a real, local brain on your computer so it remembers your projects, catches contradictions before they cause bugs, learns only from proven wins, and stays portable across models — 100% offline on CPU by default.**
 
 > **Research & Technical Papers:**
 > - **[Train Brains, Not Models (Plain-English Edition)](./docs/TRAIN_BRAINS_NOT_MODELS_SIMPLE.md)** — Quick, jargon-free overview of why fast competent models + portable brains beat retraining weights across coding, everyday AI, and science.
 > - **[Train Brains, Not Models (Full Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Complete thesis, math framing, empirical benchmarks, cross-harness transplants, and honest limits.
-> - **[Locira Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, scoring equations, database design, and full benchmark tables.
+> - **[Locira Technical Paper](./docs/TECHNICAL_PAPER.md)** — Full architecture, scoring equations, database schema, Dream Lab guardrails, and benchmark scorecards.
 
 > **Heads Up:**
-> - **Work in progress:** Locira is still being built and improved, so features and commands can change.
-> - **What we test with most:** Locira is built to work with any cloud or local AI model and any coding assistant, though our day-to-day testing mostly uses **`Inkling-2-Mini-IQ4R`** and **`Hermes`** (`Hermes Agent`). You can tweak all settings anytime in **⚙ Settings** (`~/.locira/config.toml`).
+> - **Active development:** Locira is rapidly evolving, so UI layouts and CLI commands may keep improving.
+> - **Hardware & models:** Works with any cloud or local LLM (`Switchgear`, `llama-server`, `Ollama`, OpenAI, Anthropic, Gemini, OpenRouter) and any coding agent, while keeping search, embeddings, reranking, and safety scrubbing `100%` local on your CPU (`Inkling-2-Mini-IQ4R` and `Qwen4-35B` + `Hermes` are our primary test setups). Everything is configurable in **Settings** (`~/.locira/config.toml`).
 
 ---
 
-## Wait — What Problem Does This Solve?
+## Why Locira Exists
 
-Every time you start a new chat with an AI, it basically wakes up with amnesia. Even AI tools with "memory" usually just dump everything into one giant messy search box — which means:
-- Old, outdated notes get mixed up with current rules.
-- A bad guess the AI tried once can accidentally get saved as "good advice."
-- Giant wall-of-text search results waste space and confuse smaller AI models.
+Every fresh AI chat normally starts with amnesia. Tools that bolt on basic vector search dump every note into one flat pile — which causes three classic failures:
+1. **Stale rules stick around:** Old decisions compete equally with current architecture.
+2. **One-off bad guesses harden into "facts":** A lucky or broken hack gets saved and repeated forever.
+3. **Contradictions stay hidden:** Two conflicting notes sit side by side without warning smaller local models not to mix them.
 
-**Locira fixes that by giving your AI a brain organized like a human brain** — running fast on your own CPU (`100%` offline by default), with a live **3D Brain Viewer** where you can actually watch it think.
+**Locira replaces flat vector search with an anatomical cognitive memory engine** — tracking bi-temporal truth, gating habits through repeated proof, auditing memory clusters for hidden conflicts, and visualizing live recall inside a **3D Living Brain Viewer**.
 
 ---
 
-## How Locira Works (In Plain English)
+## How Locira Works
 
-### 1. Two Brains: Life Skills + Project Notes
-Just like you don't want your math homework mixed up with your grocery list, Locira splits memory into two separate places:
-- **Permanent Brain (`~/.locira/permanent/`):** Your universal habits, preferences, and proven tricks that apply to *everything* you do.
-- **Project Brain (`<project>/.locira/`):** Notes, decisions, and lessons that belong only to *one* specific folder or coding project. You can even toggle individual project brains **ON or OFF** in the 3D viewer.
+### 1. Multiple Brains, Cleanly Separated (Permanent + Projects + Profiles)
+- **Permanent Brain (`~/.locira/permanent/`):** Universal skills, workflows, warnings, and preferences that apply everywhere.
+- **Project & Domain Brains (`<project>/.locira/` or isolated `.locira-<slug>/` profiles):** Notes, files, decisions, and domain packs scoped to one codebase or field (e.g., coding, physics, cooking, finance).
+- **Live Layer Control & Inline Management:** Flip your Permanent Brain and individual Project layers **ON or OFF** in the viewer (`X-Locira-Layers`), rename brains or sub-brains inline, switch profiles anytime, and launch **direct in-place retraining** on any real brain without creating disconnected sandbox copies.
 
-### 2. Seven Brain Areas (Not One Big Pile)
-Instead of throwing every note into a single folder, Locira sorts memories into 7 areas inspired by real human brain lobes:
+### 2. Seven Brain Regions Instead of One Big Pile
+Locira routes memories by cognitive role into 7 regions inspired by human neuroanatomy:
 
-| Brain Area | Real-Life Job | What Locira Keeps Here |
+| Brain Area | Cognitive Role | What Locira Stores Here |
 | :--- | :--- | :--- |
-| **Prefrontal Cortex** *(front)* | Focus & reminders | Rules you pinned, your preferences, active goals, and upcoming deadlines |
-| **Hippocampus** *(deep center)* | Short-term practice | Notes from what you're working on right now + brand-new tricks still being tested |
-| **Neocortex** *(outer shell)* | Long-term facts | Permanent facts and links connecting different projects together |
-| **Basal Ganglia** *(muscle memory)* | Automatic habits | Proven step-by-step playbooks that have worked multiple times |
-| **Occipital Lobe** *(back)* | Sight | Screenshots, diagrams, photos, and videos |
-| **Temporal Lobe** *(sides)* | Sound & reading | Voice notes, transcripts, and imported documents |
-| **Amygdala** *(inner alarm)* | Danger sensor | **"Don't do this!"** warnings for stuff that broke in the past |
+| **Prefrontal Cortex** *(front)* | Focus & rules | Pinned rules, preferences, active goals, and time-bound reminders |
+| **Hippocampus** *(center)* | Episodic recall | Recent sessions, work logs, study episodes, and associative context |
+| **Neocortex** *(outer shell)* | Long-term facts | Consolidated permanent knowledge and cross-project links |
+| **Basal Ganglia** *(muscle memory)* | Proven habits | Verified multi-step playbooks that cleared the Mastery Gate |
+| **Occipital Lobe** *(back)* | Visual memory | Images, screenshots, diagrams, and video (`512`-d visual embeddings + `dHash`) |
+| **Temporal Lobe** *(sides)* | Language & docs | Audio transcripts, papers, equations, and `file_anchors` |
+| **Amygdala** *(inner alarm)* | Safety & warnings | Quarantined anti-patterns, `Do NOT do` rules, and failure warnings |
 
-### 3. Seven Helpers Searching at Once
-When your AI needs to remember something, Locira doesn't just hit `Ctrl+F`. It sends **7 fast CPU helpers** looking at the same time — one checks exact words, one checks meaning, one checks images, one checks timelines, one follows connected ideas, one checks permanent skills, and one checks safety warnings — then packs only the best, non-repeated clues into a short brief.
+### 3. Seven Parallel CPU Helpers & Conflict Co-Packing
+When a query arrives (`locira recall` or MCP), Locira's sub-millisecond router dispatches **7 specialized CPU retrievers in parallel**, spreads activation along verified graph links, reranks top candidates on CPU, and packs a token-budgeted brief without repeating unchanged context across turns (`--delta`):
 
 ```mermaid
 flowchart LR
-    Q["Your Question"] --> R["Traffic Router (<1ms)"]
-    R --> H{"7 Helpers Search at Once"}
+    Q["Query / Prompt"] --> R["Intent Router (<1ms)"]
+    R --> H{"7 Parallel CPU Retrievers"}
     H --> H1["Permanent Skills"]
-    H --> H2["Images & Video"]
-    H --> H3["Exact Words"]
-    H --> H4["Meaning Match"]
-    H --> H5["Connected Ideas"]
-    H --> H6["Timeline & Deadlines"]
+    H --> H2["Visual & Media"]
+    H --> H3["Exact Words (FTS5)"]
+    H --> H4["Semantic Vectors (int8)"]
+    H --> H5["Graph Neighbors"]
+    H --> H6["Deadlines & History"]
     H --> H7["Safety Warnings"]
-    H1 & H2 & H3 & H4 & H5 & H6 & H7 --> B["Best Short Brief + Live 3D Brain Glow"]
+    H1 & H2 & H3 & H4 & H5 & H6 & H7 --> B["MaxP Reranker + Co-Packed Caveats -> Brief + 3D Bolt"]
 ```
 
-### 4. The "3-Win Rule" (No Fake Lessons)
-A lot of AI tools learn the wrong lesson from one lucky fluke. Locira refuses to make a new trick permanent until it passes the **Mastery Gate**:
-1. Works **1 time** → Saved as a *Candidate* (`1/3`) just for that project.
-2. Works **2 times** → Moves up to *Probationary* (`2/3`).
-3. Works **3+ times across at least 2 different sessions** → **Graduates** into permanent muscle memory!
-4. Keeps failing? → Locked into the **Amygdala** as a *"Do NOT do this"* warning so the AI stops repeating the same mistake.
+Whenever a recalled memory carries structured constraints or active conflict links, `LeadResearcher` automatically co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` directly beneath it (stripping internal `#ID`s so small local models don't leak or parrot opaque identifiers).
 
-### 5. A Time Machine for Changing Rules
-Projects change. Maybe last month your app used *Config A*, and this week you switched to *Config B*. Normal AI search gets confused and shows both. Locira automatically marks *Config A* as outdated so your AI uses *Config B* today — while still letting you ask *"Wait, what did we use back in October?"* (`--as-of`).
+### 4. The Mastery Gate ("3-Win Rule") & Quarantine
+Locira refuses to turn a one-time guess into a permanent habit:
+1. **Candidate (`1/3`):** First time a lesson helps, it stays project-local.
+2. **Probationary (`2/3`):** Second win promotes it for closer testing.
+3. **Graduated (`3+` wins across `2+` distinct sessions):** Locks into **Basal Ganglia** muscle memory and can promote to your Permanent Brain.
+4. **Quarantined:** Repeated failures or invalidations drop trust and move the pattern to the **Amygdala** as an explicit warning so the AI stops repeating it.
 
-### 6. Sleep, Optional Curiosity & Swapping AI Models
-- **Overnight Sleep (`locira sleep`):** Just like human sleep cleans up messy memories, Locira can review recent notes overnight, pull out simple facts, link related ideas, and clean up duplicates.
-- **Optional Curiosity:** If you turn it on, Locira can notice gaps in its own notes when your computer is idle, ask your AI agent to research how something works, and even **auto-verify or debunk** its own discoveries after testing them.
-- **Keep Your Brain Forever:** Because a Locira brain is saved as normal files on your drive (not locked inside one AI model), you can train a brain with one AI, upgrade to a newer or smaller AI later, and keep 100% of what you taught it. Even small local models get huge boosts when they have a well-trained brain plugged in!
-- **Honest Limits:** Memory isn't magic. If a problem is brand new with zero history, or there's no way to test whether an answer worked (like pure creative taste), a bigger model still helps on try #1. And very tiny sub-1B models need `--small-model` mode so long warnings don't clutter their small brains.
+### 5. Bi-Temporal Truth & Time Travel (`--as-of`)
+When facts, APIs, or configs evolve (`v1 -> v2 -> v3`), Locira closes older `belief_triples` (`valid_until = now`) and links `supersedes` edges rather than deleting history. Current recall always gets the latest truth (`v3`), while `locira recall --as-of <date>` lets you inspect what was true on any past date.
+
+### 6. Overnight Sleep, Ephemeral Dream Lab & Collision Engine
+- **Sleep Consolidation (`locira sleep`):** Deduplicates near-identical memories, distills atomic facts and lessons, advances the **revolving cross-chunk collision audit** (`meta.collision_audit_cursor`), and maintains clean link thresholds.
+- **Revolving Cross-Chunk Collision Audit:** Inspects topic clusters and singleton pools to surface 4 typed conflict relationships (`Contradicts`, `Edge-Case Clash`, `Apples vs Oranges`, `Important Catch`) plus structured `model_schema` constraints, while strictly reserving `demote_playbook` proposals for genuine factual/behavioral contradictions.
+- **OS-Isolated Ephemeral Dream Lab (`dream_sandbox.rs`, `dream.rs`):** Dreaming sessions run experiments and tests inside an isolated sandbox (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) where live repos and `.locira/` databases are read-only and credential directories (`~/.ssh`, `~/.aws`, `.env*`) are masked.
+- **Rust-Enforced Safety Guardrails & Instant Rollback:** `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks are automatically diverted into `dream_proposals` for human approval (`Approve` / `Reject` / `Reject All` / `Apply Patch`). Unpinned auto-tidying is atomic and reversible via `locira dream rollback <run_id>`, which restores archived parents and rejects that run's pending proposals in one transaction.
+
+### 7. Proactive Curiosity & Overnight Brain Trainer
+- **Proactive Curiosity:** When enabled, Locira scans idle knowledge gaps, researches answers, pops live **draggable & expandable worker cards** onto the viewer while working (which disappear automatically when done or canceled), and self-verifies or debunks resulting discoveries.
+- **Autonomous Brain Trainer (`trainer/`):** Build standalone portable `.ctxpack` domain brains (with Phase-0 web surveys, arXiv MathML verification, and multimodal media staging) or **retrain any existing brain directly in-place** — keeping every existing memory and neural link intact instead of training against a stale copy.
 
 ---
 
 ## Watch It Think in 3D (Desktop & Meta Quest 3 VR/MR)
 
 <p align="center">
-  <img src="./docs/assets/locira-brain-viewer-v1.1.png" alt="Locira Apple/DJI Single-Panel 3D Living Brain Visualizer" width="100%" />
+  <img src="./docs/assets/locira-brain-viewer-v1.1.png" alt="Locira 3D Living Brain Visualizer — Hero Overview with Left Legend Rail & 12-Icon Dock" width="100%" />
 </p>
 
-<p align="center"><em>Simple Mode: floating top pill + unified collapsible right-hand drawer (<code>./scripts/open-viewer.sh</code>).</em></p>
+<p align="center"><em>3D Living Brain Viewer (<code>./scripts/open-viewer.sh</code>): information-only top status bar, pinned left Legend rail with plain-English Connection Strings, and 12-icon bottom quick-access dock.</em></p>
 
 <p align="center">
   <img src="./docs/assets/locira-memory-firing.gif" alt="Locira 3D Memory Firing — 2s electric bolt, 2s fade, 5s auto-reset" width="88%" />
@@ -106,119 +112,101 @@ Projects change. Maybe last month your app used *Config A*, and this week you sw
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/assets/locira-ui-advanced-dreamlab.png" alt="Advanced Mode — Dream Lab & Collision Audit" width="100%" /><br/>
-      <sub><strong>Advanced Mode &amp; Dream Lab:</strong> run history, single-click rollback &amp; collision synapses</sub>
+      <img src="./docs/assets/locira-ui-advanced-dreamlab.png" alt="Right Slide-Out 2-Layer Drawer — Review, Dream Lab, Settings, Trainer, Retrace, Manage" width="100%" /><br/>
+      <sub><strong>Right Slide-Out 2-Layer Drawer:</strong> clean primary + secondary tabs, click-outside auto-close &amp; bulk Reject All</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/assets/locira-node-inspector-schema.png" alt="Node Inspector — Model Schema & Cross-Memory Collisions" width="100%" /><br/>
-      <sub><strong>Node Inspector:</strong> structured <code>Model Schema</code> &amp; clickable <code>Cross-Memory Collisions</code></sub>
+      <img src="./docs/assets/locira-node-inspector-schema.png" alt="Returned LLM Brief Card, Expanded Node Inspector & Playbook Graduated Notification" width="100%" /><br/>
+      <sub><strong>Live Brief + Inspector:</strong> <code>10s</code> returned LLM brief, expanded <code>Model Schema</code>/collisions &amp; <code>30s</code> notifications</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="./docs/assets/locira-dock-curiosity.png" alt="Floating Movable Curiosity Worker Card & Bottom Dock Popover" width="82%" /><br/>
+      <sub><strong>Curiosity Dock &amp; Floating Workers:</strong> 12-icon quick-access dock popovers paired with movable, expandable active Curiosity task cards</sub>
     </td>
   </tr>
 </table>
 
-- **Apple/DJI Single-Panel Interface (`Simple` & `Advanced` Modes):** One floating glass top pill (`Locira` status, live firing pill, instant search/recall, layer toggles, `Simple | Advanced` switch, and `Panel` toggle) plus a single unified right-hand drawer and non-overlapping left Node Inspector (`Explore`, `Actions`, `Review`, `Settings` in Simple mode; unlocking `Dream Lab`, `Trainer`, `Retrace`, and `Brains` in Advanced mode).
-- **Non-Freezing 5-Second Synapse Firing:** Selecting a neuron or triggering a recall sends bright 3D electric bolts along white-matter and collision pathways for `2s`, fades smoothly over `2s`, and **automatically resets 100% back to calm idle after `5s`** with zero manual clearing required.
-- **One-Click Backups & 7-Tab Cognitive Tuner:** Tune all 7 Intern weights, Mastery Gate rules, `[dream]` safety policies, turn individual project brains on/off, or download a single `.tar.gz` backup of your whole brain and settings anytime.
-- **Meta Quest 3 VR & Mixed Reality:** Hit **Mixed Reality** on a Quest 3 to float a 1-meter holographic brain right in your room, point with controllers or hand pinches, and open memory cards in mid-air (`./scripts/start-vr-https.sh`).
+### Viewer Highlights
+- **Information-Only Top Bar + `10s` Returned LLM Brief:** Shows connection status, active brain/layer summary, and real-time firing state. Whenever a recall runs, a **Returned to LLM** brief card slides down for **10 seconds** (pinnable & copyable) showing the exact context sent to the model.
+- **12-Icon Bottom Quick-Access Dock (3 Groups):** Instant click-outside popovers for **Brains** (switch, layer toggle, rename, retrain), **Recall** (search, live fire, recent traces), **Filter**, **View**, **Sleep**, **Curiosity**, **Dream** (inline approve/reject/rollback), **Trainer** (direct in-place attach/start), **Retrace**, **Backup**, **Settings**, and **Panel**.
+- **Hover / Pin Left Legend Rail (Normie-Friendly Connection Strings):** Click any item to toggle visibility of the **Brain Shell**, **7 Interns**, **Boss**, **7 Brain Regions**, **Solid** tubes, **Collisions** isolation, or any of the **7 plain-English Connection Strings**:
+  - `Contradicts` (Red) · `Edge-Case Clash` (Orange) · `Apples vs Oranges` (Pink) · `Important Catch` (Purple) · `Backs It Up` (Green) · `Cause & Updates` (Blue) · `Related Ideas` (Gray).
+- **Right-Edge Slide-Out Drawer (2-Layer Tabs, Click-Outside Close):** Organized into **Review**, **Dream Lab**, **Settings** (plus Advanced **Trainer**, **Retrace**, and **Manage**) with flat secondary tabs (`Proposals` / `Attention Pokes` / `Discoveries`, etc.), smooth scrolling, zero nested accordions, and automatic slide-out on click-outside.
+- **Compact `30s` Cards & Movable Curiosity Workers:** Clicked neurons and live event notifications (*★ Playbook Graduated*, *✦ Discovery Ready*, *⚠ Memory Quarantined*) appear as compact `30s` cards that expand on click; running **Curiosity** workers pop out as draggable, expandable cards with live logs that vanish when completed or canceled.
+- **Non-Freezing `5s` Synapse Firing & Meta Quest 3 VR/MR:** Recalls fire `2s` electric bolts + `2s` fade and return to calm idle by `5s` without locking the camera. Enter WebXR **VR** or passthrough **Mixed Reality** on Quest 3 via `./scripts/start-vr-https.sh`.
 
 ---
 
-## What's New in v2.0.0
-
-- **Ephemeral Dream Lab, Bi-Temporal Tidying & Single-Transaction Rollback (`dream_sandbox.rs`, `dream.rs`):** OS-isolated execution wrapper (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) lets dreaming agents run verification checks and test patches safely against read-only live repos. Rust-enforced guardrails keep `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks out of auto-mutations by staging them in `dream_proposals`, while unpinned episodes/facts support single-transaction `locira dream rollback <run_id>`.
-- **Revolving Offline Cross-Chunk Collision Audit & L2 Caveat Co-Packing (`sleep_llm.rs`, `researcher.rs`):** Sleep consolidation automatically runs a revolving-cursor (`meta.collision_audit_cursor`) topic-cluster audit detecting `collides_at_limit`, `incompatible_parameterization`, `caveat_for`, and `contradicts` edges plus structured `model_schema` constraints. `LeadResearcher` co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` directly beneath top-ranked L2 memories without leaking raw `#ID`s.
-- **Overnight Multimodal Brain Trainer & Primary-Source arXiv Verification (`trainer/`, `Brain Trainer` UI tab):** Train isolated sub-brain `.ctxpack` plugins from curated presets or freeform questions with Phase-0 web surveys, configurable research sampling styles (`exact`, `balanced`, `creative`, `frontier`), full arXiv equation/MathML verification (`trainer/arxiv_reader.py`), and `.locira/media_staging/` multimodal ingestion.
-- **Apple/DJI-Style 3D Living Brain Remodel (`crates/locira-server/ui/`):** Clean single-panel `Simple | Advanced` interface with live collision-synapse filtering, Dream Lab proposal/rollback controls, Node Inspector schema/collision cards, and 5-second auto-resetting synapse bolts.
-- **Pi Coding Agent Extension & Hardening (`plugins/pi/locira.ts`, [Spec](./docs/LOCIRA_V2_0_0_SPEC.md)):** Cross-harness TypeScript extension with host binary discovery + `--session --delta`, loopback CORS/`Origin` mutation lockdown, atomic SQLite snapshot staging, bounded gzip pack decoding, ONNX query-truncation fixes, and multi-layer 3D UI routing.
-
----
-
-## What's New in v1.1.0
-
-- **Layer ON/OFF Toggles:** Flip your Permanent Brain and individual Project Brains ON or OFF right in the 3D viewer so search, sleep, and curiosity only touch the brains you want.
-- **Self-Checking Discoveries:** When Curiosity is enabled, Locira can automatically verify or debunk its own research from test results, repeated helpful recalls, or Sleep — keeping your Discoveries tab clean.
-- **Live Streaming Dispatch Terminal:** Watch background tasks run live inside the viewer (or pop them out into their own window) with saved log files and strict brain isolation.
-- **Safe Hermes `--yolo` Toggle:** Off by default on your main PC (safe mode), with a one-click checkbox in Settings if you want autonomous runs, while Docker test sandboxes run with it on.
-- **Sandboxed Self-Improvement Arena (`lab/`):** A Docker test lab with a live Control Center (`:8790`) and 3D viewer (`:8791`) where an AI practices hard math proofs and coding challenges to measure how much faster and smarter a trained brain makes it.
-
----
-
-## Does It Actually Work? (Simple Scorecard)
+## Measured Benchmarks (100% Local Models)
 
 <p align="center">
   <img src="./docs/assets/locira-arena-dashboard.png" alt="Locira Sandboxed Self-Improvement Arena Dashboard" width="100%" />
 </p>
 
-<p align="center"><em>The Sandboxed Arena dashboard (<code>./lab/ui.sh</code>) tracking pass rates, turns, tokens, and learned playbooks across practice runs.</em></p>
+<p align="center"><em>Sandboxed Arena dashboard (<code>./lab/ui.sh</code>) tracking pass rates, turns, tokens, and learned playbooks across practice runs.</em></p>
 
-All tests below ran locally with **zero cloud API calls** — see the **[Technical Paper](./docs/TECHNICAL_PAPER.md)** and [Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md) for every detail:
+All tests below ran locally with **zero cloud API calls** — see the **[Technical Paper](./docs/TECHNICAL_PAPER.md)** and [Public Benchmarks](./benchmarks/PUBLIC_BENCHMARK_RESULTS.md):
 
-| Test | What It Measured | Normal AI Search | **With Locira** |
+| Benchmark | What It Measured | Without Locira | **With Locira** |
 | :--- | :--- | :---: | :---: |
-| **Lean 4 Proof Arena (`5` exams)** | Solving 12 formal math proofs in Docker (`Inkling-2-Mini-IQ4R`) | `12/12` (`16.7` turns, `197` tools) | **`58/60` (`96.7%`) · `19.6%` fewer turns & `22.5%` fewer tool calls** |
-| **Stochastic Calculus A/B (`60` cycles)** | Novel Itô–Stratonovich SDEs & limit caveats (`Qwen4-35B-A3B-Unbound`, 10-Q scored A/B) | `68.3%` baseline | **`78.3%` (`+10.0 pp`) · `1,886` collision edges & `660` schemas** |
-| **`LoCoMo` Memory Exam (`1,986` Qs)** | Remembering long multi-week conversations (`Qwen4-35B`) | `60.7%` | **`71.5%`** (`+10.8` points, `36.5 ms` CPU) |
-| **`LongMemEval-S` (`500` Qs)** | Multi-chat memory & timeline reasoning (`Qwen4-35B`) | `66.0%` | **`76.4%`** (`+10.4` points, wins all 6 types) |
-| **3-Era Changing APIs (`36` Python tests)** | Using the right code version after 3 breaking updates | `30.6%` (`11/36`) | **`100.0%` (`36/36`)** — even on a 3B CPU model! |
-| **Multi-Turn Token Diet (`10` turns)** | Avoiding re-sending the exact same notes every message | `2,240` tokens | **`527–556` tokens (`-75%+` smaller)** |
-| **Raw CPU Speed (`500`–`1,000` items)** | How fast Locira searches on your CPU | — | **`11.01 ms` (warm AI search) · `1.24 ms` (keyword search)** |
+| **Lean 4 Proof Arena (`5` exams)** | Solving 12 formal proofs in Docker (`Inkling-2-Mini-IQ4R`) | `12/12` (`16.7` turns, `197` tools) | **`58/60` (`96.7%`) · `19.6%` fewer turns & `22.5%` fewer tool calls** |
+| **Stochastic Calculus A/B (`60` cycles)** | Novel Itô–Stratonovich SDEs & limit caveats (`Qwen4-35B-A3B-Unbound`) | `68.3%` baseline | **`78.3%` (`+10.0 pp`) · `1,886` collision edges & `660` schemas** |
+| **`LoCoMo` Memory (`1,986` Qs)** | Multi-week conversational memory (`Qwen4-35B`) | `60.7%` | **`71.5%`** (`+10.8` points, `36.5 ms` CPU) |
+| **`LongMemEval-S` (`500` Qs)** | Multi-session timeline reasoning (`Qwen4-35B`) | `66.0%` | **`76.4%`** (`+10.4` points, wins all 6 categories) |
+| **3-Era Changing APIs (`36` Python tests)** | Tracking breaking API changes (`v1 -> v2 -> v3`) | `30.6%` (`11/36`) | **`100.0%` (`36/36`)** — even on a 3B CPU model! |
+| **Multi-Turn Token Diet (`10` turns)** | Avoiding re-sending repeated context (`--delta`) | `2,240` tokens | **`527–556` tokens (`-75%+` reduction)** |
+| **Raw CPU Latency (`500`–`1,000` items)** | End-to-end local CPU retrieval speed | — | **`11.01 ms` (warm neural) · `1.24 ms` (FTS5 keyword)** |
 
 ---
 
 ## Safe Out of the Box
 
-When you first install Locira, **everything stays 100% offline and passive**:
-- Search and Sleep run locally on your CPU (`cpu_builtin` / `cpu_default`) with no external AI endpoints configured.
-- Background Curiosity, passive chat watching, and auto-tuning weights are **turned OFF** until you turn them on in **⚙ Settings**.
-- All settings auto-save to `~/.locira/config.toml` and `<project>/.locira/config.toml`, and you can reset or back up everything anytime.
+By default on install, **Locira stays 100% offline, passive, and local**:
+- Search, embeddings (`bge-small`), and reranking (`ms-marco-MiniLM`) run locally on CPU (`cpu_builtin`), with `sleep.provider = "cpu_default"` and no cloud keys required.
+- Background Curiosity, passive session watching, and auto-weight tuning start **disabled** until you opt in via **Settings** or `~/.locira/config.toml`.
+- `scrubber.rs` redacts API keys, JWTs, PEM blocks, and high-entropy secrets before text is written to disk or indexed, and `locira-server` enforces loopback `Origin` checks and `X-Locira-Dream-Token` scoping.
 
 ---
 
-## Try It in 3 Steps (Quick Start)
+## Quick Start
 
 ```bash
-# 1. Install Locira and its default local CPU search models
+# 1. Build/install Locira + default local CPU ONNX models
 #    (Optional flags: --no-onnx, --from-source, --with-autostart, --with-setup)
 ./scripts/install.sh
 
-# 2. Create a brain in your project, save a memory, and search it on CPU
+# 2. Initialize a project brain, store a decision, and recall it on CPU
 locira init --name my-project --summary "Core workspace"
 locira remember --kind decision --title "API format" --content "All endpoints use snake_case JSON."
 locira recall "API format" --json
 
-# 3. Open the 3D Brain Viewer in your browser
+# 3. Launch the 3D Living Brain Viewer in your browser
 ./scripts/open-viewer.sh
 ```
 
-**Helpful extras:**
-- **Connect to your AI coding apps:** `./scripts/setup-locira.sh` (connects up to 11 tools like Hermes, Claude Code, Codex, Gemini CLI, OpenCode, Pi, Cursor, and more)
-- **Start automatically on boot:** `./scripts/install-autostart.sh`
-- **Clean up, consolidate & audit collisions:** `locira sleep`
-- **Inspect & manage Dream Lab runs / proposals:** `locira dream status`, `locira dream proposals`, `locira dream approve <id|--all>`, `locira dream reject <id>`, `locira dream apply-patch <id>`, `locira dream rollback <run_id>`
+**Everyday commands & helpers:**
+- **Wire up AI coding tools:** `./scripts/setup-locira.sh` (auto-configures Hermes, Claude Code, Codex, Gemini CLI, OpenCode, Pi, Cursor, and more)
+- **Run Sleep consolidation & collision audit:** `locira sleep`
+- **Inspect & manage Dream Lab proposals / rollbacks:**
+  `locira dream status`, `locira dream proposals`, `locira dream approve <id|--all>`, `locira dream reject <id|--all>`, `locira dream apply-patch <id>`, `locira dream rollback <run_id>`
+- **Back up & restore whole brains (`.tar.gz`):** `locira backup` / `locira restore <archive>`
+- **Auto-start UI service on login:** `./scripts/install-autostart.sh`
 - **Open in Meta Quest 3 VR/MR:** `./scripts/start-vr-https.sh`
 
 ---
 
-## Ephemeral Dream Lab & Offline Collision Engine
+## Documentation & Further Reading
 
-Locira includes an OS-isolated **Ephemeral Dream Lab** (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) and a **Revolving Offline Collision Audit**:
-- **Bi-Temporal Tidying & Guardrails:** Unpinned episodes/facts can be consolidated or superseded with single-transaction rollback (`locira dream rollback <run_id>`), while `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks are automatically staged in `dream_proposals` for human approval (`locira dream approve <id>`).
-- **Revolving Cross-Chunk Collision Audit:** Advances a `collision_audit_cursor` across all active memories (pooling cross-topic singletons) to detect `collides_at_limit`, `incompatible_parameterization`, `caveat_for`, and `contradicts` edges plus structured `model_schema` metadata.
-- **Recall Co-Packing:** `LeadResearcher` co-packs `[Schema Constraints]` and `[Active Cross-Memory Collisions]` directly beneath top-ranked L2 memories without leaking internal `#ID`s.
-- **Apple/DJI Single-Panel Web Viewer:** One floating top pill + one collapsible glassmorphic popout drawer (`Simple` mode: Explore, Actions, Review, Settings; `Advanced` mode: Dream Lab, Trainer, Retrace, Brains) with color-coded 3D collision synapses and non-freezing 2s electric bolt + 2s fade animations on memory recall.
-
----
-
-## Want the Nerd Details?
-
-- **[Train Brains, Not Models — Plain English](./docs/TRAIN_BRAINS_NOT_MODELS_SIMPLE.md)** — Jargon-free companion on why we should train portable brains instead of model weights
-- **[Train Brains, Not Models (Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Why we should train portable brains rather than static model weights
-- **[Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, math equations, schema, and full benchmark tables
-- **[Why Locira?](./docs/WHY_LOCIRA.md)** — Side-by-side comparison and `0.8B–35B` model scaling ladder
-- **[Brain Trainer User Guide](./docs/BRAIN_TRAINER_GUIDE.md)** — Standalone `.ctxpack` training, question-driven curricula, arXiv verification, and plugging sub-brains into `~/.locira`
-- **[v2.0.0 Engineering Spec](./docs/LOCIRA_V2_0_0_SPEC.md)** — Complete `v2.0.0` reliability, security, plugin, Dream Lab, collision, and UI specification
-- **[Operator & Architecture Guide](./docs/GUIDE.md)** — CLI/MCP commands, Mastery Gate rules, and setup guide
-- **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Deep dive into multimodal memory, 7-intern pipeline, and sleep
+- **[Train Brains, Not Models — Plain English](./docs/TRAIN_BRAINS_NOT_MODELS_SIMPLE.md)** — Accessible introduction to portable brains vs. weight tuning
+- **[Train Brains, Not Models (Research Paper)](./docs/TRAIN_BRAINS_NOT_MODELS.md)** — Full thesis, empirical results, and limits
+- **[Technical Paper](./docs/TECHNICAL_PAPER.md)** — Complete architecture, equations, SQLite schema, and benchmark tables
+- **[Why Locira?](./docs/WHY_LOCIRA.md)** — Feature comparison and `0.8B–35B` model scaling ladder
+- **[Brain Trainer User Guide](./docs/BRAIN_TRAINER_GUIDE.md)** — `.ctxpack` curriculum training, arXiv verification, and in-place retraining
+- **[v2.0.0 Engineering Spec](./docs/LOCIRA_V2_0_0_SPEC.md)** — Complete `v2.0.0` Dream Lab, collision engine, security, plugin, and UI spec
+- **[Operator & Architecture Guide](./docs/GUIDE.md)** — CLI/MCP reference, Mastery Gate rules, and setup guide
+- **[Architecture & Design Philosophy](./docs/ARCHITECTURE.md)** — Multimodal memory, 7-intern pipeline, and sleep internals
 - **[Sandboxed Self-Improvement Arena](./lab/README.md)** — Docker evaluation lab ([Lean 4 Arena Results](./benchmarks/LEAN4_ARENA_RESULTS.md))
 - **[All Benchmark Reports](./benchmarks/README.md)** — Raw scorecards (`LoCoMo`, `LongMemEval-S`, `Hard Multi-Model`, `Warm ONNX`, `11-Harness Install`)
 - **Versioning:** Tracked in [`Cargo.toml`](./Cargo.toml) (`2.0.0`) and [`CHANGELOG.md`](./CHANGELOG.md).

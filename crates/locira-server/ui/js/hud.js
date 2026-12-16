@@ -563,13 +563,13 @@
   };
 
   var LEGEND_EDGE_TIPS = {
-    contradicts: "Contradicts (Collision Edge)|Active direct factual, sign, attribution, or taxonomy conflict between two memories. Highlighted in red.|on:Showing contradiction strings|off:Hiding contradiction strings",
-    collides_at_limit: "Limit Collision (Collision Edge)|Parameter regime or boundary limit (e.g. taking a constant to zero) where one model collides with another assumption.|on:Showing limit collision strings|off:Hiding limit collision strings",
-    incompatible_parameterization: "Param Mismatch (Collision Edge)|Coordinates or bases (such as linear-z vs CPL w_a) that cannot be mixed directly without transformation.|on:Showing parameterization mismatch strings|off:Hiding parameterization mismatch strings",
-    caveat_for: "Covariance Caveat (Collision Edge)|Correlated multi-parameter caveat (such as 2D contour vs 1D marginal error bar) that modifies how the peer memory must be read.|on:Showing covariance caveat strings|off:Hiding covariance caveat strings",
-    supports: "Supports / Structure|Evidence, derivations, or structural links reinforcing or verifying the connected memory.|on:Showing support strings|off:Hiding support strings",
-    causal: "Causal / Supersedes|Cause-and-effect chains or bi-temporal updates where newer knowledge supersedes or derives from an older memory.|on:Showing causal strings|off:Hiding causal strings",
-    associative: "Associative / White-Matter Tracts|Related topic clusters, similarity links, and same-document sibling connections.|on:Showing associative tracts|off:Hiding associative tracts",
+    contradicts: "Contradicts (Red Line)|Two memories say opposite things — one of them is wrong or outdated.|on:Showing red conflict lines|off:Hiding red conflict lines",
+    collides_at_limit: "Edge-Case Clash (Orange Line)|A rule works normally, but breaks down at an extreme case or special condition.|on:Showing orange edge-case lines|off:Hiding orange edge-case lines",
+    incompatible_parameterization: "Apples vs Oranges (Pink Line)|Two memories use different scales, units, or setups, so you shouldn't mix their numbers without converting first.|on:Showing pink mismatch lines|off:Hiding pink mismatch lines",
+    caveat_for: "Important Catch (Purple Line)|An extra 'watch out for this' note that changes how you should read the connected memory.|on:Showing purple catch lines|off:Hiding purple catch lines",
+    supports: "Backs It Up (Green Line)|Proof, examples, or extra details that confirm the connected memory is right.|on:Showing green support lines|off:Hiding green support lines",
+    causal: "Cause & Updates (Blue Line)|Shows what caused what, or when a newer memory replaced an older one.|on:Showing blue update lines|off:Hiding blue update lines",
+    associative: "Related Ideas (Gray Line)|Memories about similar topics or from the same note or document.|on:Showing gray related lines|off:Hiding gray related lines",
   };
 
   function renderColorLegend() {

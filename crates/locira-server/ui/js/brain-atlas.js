@@ -15,13 +15,13 @@
   FG.REGIONS = REGIONS;
 
   var EDGE_TYPES = {
-    contradicts:                 { label: "Contradicts",          color: "#f43f5e", group: "collision" },
-    collides_at_limit:           { label: "Limit Collision",      color: "#f59e0b", group: "collision" },
-    incompatible_parameterization: { label: "Param Mismatch",     color: "#e879f9", group: "collision" },
-    caveat_for:                  { label: "Covariance Caveat",    color: "#c084fc", group: "collision" },
-    supports:                    { label: "Supports / Structure", color: "#34d399", group: "link" },
-    causal:                      { label: "Causal / Supersedes",  color: "#38bdf8", group: "link" },
-    associative:                 { label: "Associative / Tracts", color: "#94a3b8", group: "link" },
+    contradicts:                   { label: "Contradicts",       color: "#f43f5e", group: "collision" },
+    collides_at_limit:             { label: "Edge-Case Clash",   color: "#f59e0b", group: "collision" },
+    incompatible_parameterization: { label: "Apples vs Oranges", color: "#e879f9", group: "collision" },
+    caveat_for:                    { label: "Important Catch",   color: "#c084fc", group: "collision" },
+    supports:                      { label: "Backs It Up",       color: "#34d399", group: "link" },
+    causal:                        { label: "Cause & Updates",   color: "#38bdf8", group: "link" },
+    associative:                   { label: "Related Ideas",     color: "#94a3b8", group: "link" },
   };
   FG.EDGE_TYPES = EDGE_TYPES;
 

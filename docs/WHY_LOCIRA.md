@@ -24,7 +24,7 @@ Locira was engineered specifically to solve these failure modes with a **single 
 | **Multi-Turn Token Efficiency** | Re-sent every turn | Re-sent every turn (`top-k`) | Re-sent or compressed | **Session `--delta` cuts 10-turn prompt tokens by `-75.2%` to `-76.5%`** |
 | **Git Provenance & Portability** | Yes (`git` only) | DB opaque binary | DB/API service | **Git-synced `memories.jsonl`, `locira diff/blame/pr-summary`, `.ctxpack`** |
 | **Bi-Temporal Tidying & Dream Lab** | Manual edits only | Append-only duplication | Unbounded graph mutability | **OS-isolated `DreamSandbox`, `dream_proposals` guardrails, atomic `rollback` & revolving collision audit** |
-| **Observability & Agent Surface** | Text editor | None | Web dashboard | **Apple/DJI 3D WebGL2/WebXR Brain (`Simple | Advanced`, 5s synapse bolts), MCP, Hermes & Pi plugins, 11-agent GUI** |
+| **Observability & Agent Surface** | Text editor | None | Web dashboard | **3D WebGL2/WebXR Brain (12-icon dock, hover/pin legend, slide-out drawer, 5s synapse bolts), MCP, Hermes & Pi plugins, 11-agent GUI** |
 
 ---
 
