@@ -429,6 +429,21 @@ impl DualBrainStore {
         })
     }
 
+    pub fn rename_project(&self, uid: &str, new_name: &str) -> Result<bool> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 80 {
+            anyhow::bail!("Project name must be between 1 and 80 characters");
+        }
+        let now = Utc::now().timestamp();
+        self.permanent_db.write(|conn| {
+            let changed = conn.execute(
+                "UPDATE projects SET name = ?1, last_active = ?2 WHERE uid = ?3",
+                params![trimmed, now, uid],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
     pub fn project_store_counts(&self) -> (usize, usize) {
         let Some(ref db) = self.project_db else {
             return (0, 0);

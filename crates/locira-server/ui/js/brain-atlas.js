@@ -6,7 +6,7 @@
   var REGIONS = {
     pfc:           { label: "Prefrontal Cortex", center: [0.0, 0.14, 0.80],   radii: [0.46, 0.33, 0.30], color: "#38bdf8" },
     hippocampus:   { label: "Hippocampus",       center: [0.0, -0.17, 0.04],  radii: [0.34, 0.20, 0.34], color: "#a855f7" },
-    neocortex:     { label: "Neocortex",         center: [0.0, 0.40, -0.04],  radii: [0.76, 0.40, 0.84], color: "#60a5fa" },
+    neocortex:     { label: "Neocortex",         center: [0.0, 0.40, -0.04],  radii: [0.76, 0.40, 0.84], color: "#3b82f6" },
     basal_ganglia: { label: "Basal Ganglia",     center: [0.0, -0.56, -0.70], radii: [0.40, 0.22, 0.28], color: "#facc15" },
     occipital:     { label: "Occipital Lobe",    center: [0.0, 0.02, -0.90],  radii: [0.42, 0.28, 0.24], color: "#2dd4bf" },
     temporal:      { label: "Temporal Lobe",     center: [0.0, -0.25, 0.16],  radii: [0.74, 0.22, 0.44], color: "#fb923c" },
@@ -14,9 +14,34 @@
   };
   FG.REGIONS = REGIONS;
 
+  var EDGE_TYPES = {
+    contradicts:                 { label: "Contradicts",          color: "#f43f5e", group: "collision" },
+    collides_at_limit:           { label: "Limit Collision",      color: "#f59e0b", group: "collision" },
+    incompatible_parameterization: { label: "Param Mismatch",     color: "#e879f9", group: "collision" },
+    caveat_for:                  { label: "Covariance Caveat",    color: "#c084fc", group: "collision" },
+    supports:                    { label: "Supports / Structure", color: "#34d399", group: "link" },
+    causal:                      { label: "Causal / Supersedes",  color: "#38bdf8", group: "link" },
+    associative:                 { label: "Associative / Tracts", color: "#94a3b8", group: "link" },
+  };
+  FG.EDGE_TYPES = EDGE_TYPES;
+
+  function classifyEdgeRel(rel) {
+    if (rel === "contradicts" || rel === "collides_at_limit" || rel === "incompatible_parameterization" || rel === "caveat_for") {
+      return rel;
+    }
+    if (rel === "supports" || rel === "part_of" || rel === "depicts" || rel === "references_project") {
+      return "supports";
+    }
+    if (rel === "fixes" || rel === "caused_by" || rel === "supersedes" || rel === "consolidated_from") {
+      return "causal";
+    }
+    return "associative";
+  }
+  FG.classifyEdgeRel = classifyEdgeRel;
+
   var TEAM_SPECS = [
-    { key: "researcher", role: "Prefrontal Cortex", sub: "Executive Synthesis", color: "#e2e8f0", unitPos: [0.00, 1.36, 1.52],   targetRegion: "pfc",           desc: "Coordinates the 7 cortical and subcortical brain regions, reranks candidate memories, and builds the final brief." },
-    { key: "permanent",  role: "Neocortex",         sub: "Long-Term Memory",    color: "#60a5fa", unitPos: [-1.26, 0.94, 0.94],  targetRegion: "neocortex",     desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
+    { key: "researcher", role: "Prefrontal Cortex", sub: "Executive Synthesis", color: "#38bdf8", unitPos: [0.00, 1.36, 1.52],   targetRegion: "pfc",           desc: "Coordinates the 7 cortical and subcortical brain regions, reranks candidate memories, and builds the final brief." },
+    { key: "permanent",  role: "Neocortex",         sub: "Long-Term Memory",    color: "#3b82f6", unitPos: [-1.26, 0.94, 0.94],  targetRegion: "neocortex",     desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
     { key: "visual",     role: "Occipital Lobe",    sub: "Visual Cortex",       color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72], targetRegion: "occipital",     desc: "Searches 512-dimension visual embeddings, Optical Character Recognition text, screenshots, diagrams, and video keyframes in the Occipital Lobe." },
     { key: "archivist",  role: "Temporal Lobe",     sub: "Language and Lexicon",  color: "#fb923c", unitPos: [-1.84, 0.10, 0.06],  targetRegion: "temporal",      desc: "Runs fast full-text keyword and exact-phrase relevance search across titles, content, notes, image text, and transcripts." },
     { key: "associator", role: "Hippocampus",       sub: "Semantic Recall",     color: "#a855f7", unitPos: [1.84, 0.14, 0.14],   targetRegion: "hippocampus",   desc: "Finds conceptually related memories by vector similarity using 384-dimension embeddings, even without exact keywords." },
@@ -388,9 +413,9 @@
 
   function buildAnatomicalBrain(scene) {
     var group = new THREE.Group();
-    var cortexMat = createCortexMaterial("#2563eb", "#7dd3fc", "#f0f9ff", 0.22);
-    var cerebMat = createCortexMaterial("#b45309", "#fbbf24", "#fef3c7", 0.30);
-    var stemMat = createCortexMaterial("#92400e", "#f59e0b", "#fde68a", 0.34);
+    var cortexMat = createCortexMaterial("#1e3a5f", "#64748b", "#e2e8f0", 0.15);
+    var cerebMat = createCortexMaterial("#b45309", "#fbbf24", "#fef3c7", 0.24);
+    var stemMat = createCortexMaterial("#92400e", "#f59e0b", "#fde68a", 0.28);
 
     group.add(new THREE.Mesh(sculptUnifiedCerebrumGeometry(), cortexMat));
     group.add(new THREE.Mesh(sculptUnifiedCerebellumGeometry(), cerebMat));
@@ -542,7 +567,7 @@
   }
 
   /* Build 1 merged 3D BufferGeometry of translucent curved axon tubes connecting ALL neurons to each other & brain centers. */
-  function buildMergedAxonTubes(edges, nodes, nodeById, brainScale, useSemantic, collisionsOnly) {
+  function buildMergedAxonTubes(edges, nodes, nodeById, brainScale, useSemantic, collisionsOnly, enabledEdgeTypes) {
     var scaleRatio = Math.max(0.85, (brainScale || 6.2) / 6.2);
     var coreAnchor = new THREE.Vector3(0, 0.08 * (brainScale || 6.2), 0);
     function posOf(nd) { return useSemantic ? nd.semPos : nd.brainPos; }
@@ -667,18 +692,16 @@
     }
 
     // 1. Add prioritized database edges with per-node degree cap so hubs never fan into a dense mesh
-    var COLLISION_COLORS = {
-      contradicts: new THREE.Color("#f43f5e"),
-      collides_at_limit: new THREE.Color("#f59e0b"),
-      incompatible_parameterization: new THREE.Color("#c084fc"),
-      caveat_for: new THREE.Color("#c084fc")
-    };
-    var maxTubes = Math.min(750, Math.max(180, Math.floor(nodes.length * 2.5)));
+    var EDGE_COLOR_OBJ = {};
+    Object.keys(EDGE_TYPES).forEach(function (k) {
+      EDGE_COLOR_OBJ[k] = new THREE.Color(EDGE_TYPES[k].color);
+    });
+    var maxTubes = Math.min(1200, Math.max(220, Math.floor(nodes.length * 3.0)));
     var maxDbDeg = useSemantic ? 3 : 4;
     var dbDeg = {};
     var relPrio = {
       contradicts: 5, collides_at_limit: 5, incompatible_parameterization: 5, caveat_for: 5,
-      fixes: 4, supersedes: 4, caused_by: 4, part_of: 3, supports: 3, references_project: 3, relates_to: 2, depicts: 2, similar_to: 1
+      fixes: 4, supersedes: 4, consolidated_from: 4, caused_by: 4, part_of: 3, supports: 3, references_project: 3, relates_to: 2, depicts: 2, similar_to: 1
     };
     var sortedEdges = (edges || []).slice().sort(function (ea, eb) {
       var pa = relPrio[ea.rel] || 1;
@@ -688,14 +711,16 @@
     });
     for (var ei = 0; ei < sortedEdges.length && tractEntries.length < maxTubes; ei++) {
       var e = sortedEdges[ei];
-      var isColl = !!COLLISION_COLORS[e.rel];
+      var cat = classifyEdgeRel(e.rel);
+      var isColl = EDGE_TYPES[cat] && EDGE_TYPES[cat].group === "collision";
       if (collisionsOnly && !isColl) continue;
+      if (enabledEdgeTypes && enabledEdgeTypes[cat] === false) continue;
       var a = nodeById[e.src];
       var b = nodeById[e.dst];
-      if (!a || !b) continue;
+      if (!a || !b || !a.visible || !b.visible) continue;
       if (!isColl && ((dbDeg[e.src] || 0) >= maxDbDeg || (dbDeg[e.dst] || 0) >= maxDbDeg)) continue;
       var prevCount = tractEntries.length;
-      addPair(e.src, e.dst, isColl ? COLLISION_COLORS[e.rel] : a.baseColor, true, e.rel);
+      addPair(e.src, e.dst, EDGE_COLOR_OBJ[cat] || EDGE_COLOR_OBJ.associative, true, e.rel);
       if (tractEntries.length > prevCount) {
         dbDeg[e.src] = (dbDeg[e.src] || 0) + 1;
         dbDeg[e.dst] = (dbDeg[e.dst] || 0) + 1;
@@ -1016,7 +1041,7 @@
 
       var teamRig = buildResearchTeam(worldGroup);
 
-      var settings = { autoRotate: true, rotateSpeed: 0.08, showLabels: true, showEdges: true, showCortex: true, showTeam: true };
+      var settings = { autoRotate: true, rotateSpeed: 0.08, showLabels: true, showEdges: true, showCortex: true, showTeam: true, showBoss: true, showInterns: true };
       var layoutMode = "brain";
       var layoutTransitioning = false;
       var nodes = [];
@@ -1035,6 +1060,16 @@
       var adjByNodeId = {};
       var activeFilter = function () { return true; };
       var collisionsOnly = false;
+      var enabledEdgeTypes = {
+        contradicts: true,
+        collides_at_limit: true,
+        incompatible_parameterization: true,
+        caveat_for: true,
+        supports: true,
+        causal: true,
+        associative: true,
+      };
+      var solidStrings = false;
       var boltSeqStart = 0;
       var autoResetAt = 0.0;
 
@@ -1058,6 +1093,8 @@
             showCortex: settings.showCortex !== false,
             showEdges: settings.showEdges !== false,
             showTeam: settings.showTeam !== false,
+            showBoss: settings.showBoss !== false,
+            showInterns: settings.showInterns !== false,
           };
         },
         toggleLayout: function () {
@@ -1153,8 +1190,11 @@
           var hits = instMesh ? raycaster.intersectObject(instMesh) : [];
           if (hits.length && nodes[hits[0].instanceId] && nodes[hits[0].instanceId].visible) {
             if (callbacks.onHover) callbacks.onHover(nodes[hits[0].instanceId], e.clientX, e.clientY);
-          } else if (settings.showTeam !== false && layoutMode === "brain" && callbacks.onHoverTeam) {
-            var th = raycaster.intersectObjects(teamRig.hitMeshes, false);
+          } else if (settings.showTeam !== false && (settings.showBoss !== false || settings.showInterns !== false) && layoutMode === "brain" && callbacks.onHoverTeam) {
+            var visibleHitMeshes = teamRig.hitMeshes.filter(function (m) {
+              return m.parent && m.parent.visible;
+            });
+            var th = raycaster.intersectObjects(visibleHitMeshes, false);
             if (th.length && th[0].object.userData.teamMember) {
               callbacks.onHoverTeam(th[0].object.userData.teamMember, e.clientX, e.clientY);
             } else {
@@ -1377,7 +1417,7 @@
           adjByNodeId = {};
           return null;
         }
-        var tubeNet = buildMergedAxonTubes(lastEdges, nodes, nodeById, currentScale, mode === "semantic", collisionsOnly);
+        var tubeNet = buildMergedAxonTubes(lastEdges, nodes, nodeById, currentScale, mode === "semantic", collisionsOnly, enabledEdgeTypes);
         tractEntries = tubeNet.entries;
         adjByNodeId = tubeNet.adj;
         if (tubeNet.geometry) {
@@ -1500,8 +1540,8 @@
 
           var isProvisional = isProvisionalResearchItem(it);
           if (isProvisional) {
-            baseCol = baseCol.clone().multiplyScalar(0.58).lerp(provisionalHaloColor, 0.28);
-            radius *= 0.86;
+            baseCol = baseCol.clone().multiplyScalar(0.86);
+            radius *= 0.88;
           }
           var targetPos0 = (layoutMode === "semantic" ? sp : bp);
           var startPos = (prevPosById[it.id] && prevProvById[it.id] && !isProvisional)
@@ -1596,10 +1636,18 @@
           camState.yaw += settings.rotateSpeed * dt;
           updateCamera();
         }
-        brainShell.group.visible = settings.showCortex && layoutMode === "brain";
+        brainShell.group.visible = settings.showCortex !== false && layoutMode === "brain";
         if (tractLines) tractLines.visible = settings.showEdges && !layoutTransitioning;
-        teamRig.group.visible = settings.showTeam !== false && layoutMode === "brain";
-        teamConduitGroup.visible = settings.showTeam !== false && settings.showEdges && layoutMode === "brain";
+        var bossVisible = settings.showTeam !== false && settings.showBoss !== false && layoutMode === "brain";
+        var internsVisible = settings.showTeam !== false && settings.showInterns !== false && layoutMode === "brain";
+        teamRig.group.visible = bossVisible || internsVisible;
+        Object.keys(teamRig.members).forEach(function (k) {
+          teamRig.members[k].group.visible = (k === "researcher") ? bossVisible : internsVisible;
+        });
+        teamConduitGroup.visible = (bossVisible || internsVisible) && settings.showEdges && layoutMode === "brain";
+        teamConduits.forEach(function (c) {
+          c.mesh.visible = (c.key === "researcher") ? bossVisible : internsVisible;
+        });
 
         // Advance Retrace BEFORE neuron instanced updates so neuron bioluminescence updates with zero lag
         if (retraceCtrl && retraceCtrl.update) retraceCtrl.update(dt, elapsed);
@@ -1883,10 +1931,13 @@
         applyFilter: function (fn) {
           activeFilter = fn;
           var vis = 0;
+          var visChanged = false;
           var dummy = new THREE.Object3D();
           for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
-            n.visible = !!activeFilter(n.item);
+            var nextVis = !!activeFilter(n.item);
+            if (n.visible !== nextVis) visChanged = true;
+            n.visible = nextVis;
             if (n.visible) vis++;
             if (instMesh) {
               dummy.position.copy(n.pos);
@@ -1899,6 +1950,7 @@
           }
           if (instMesh) instMesh.instanceMatrix.needsUpdate = true;
           if (haloMesh) haloMesh.instanceMatrix.needsUpdate = true;
+          if (visChanged && nodes.length) rebuildTractsForMode(layoutMode);
           return vis;
         },
 
@@ -2031,6 +2083,41 @@
           if (collisionsOnly === want) return;
           collisionsOnly = want;
           if (nodes.length) rebuildTractsForMode(layoutMode);
+        },
+        setEnabledEdgeTypes: function (mapObj) {
+          enabledEdgeTypes = Object.assign({
+            contradicts: true,
+            collides_at_limit: true,
+            incompatible_parameterization: true,
+            caveat_for: true,
+            supports: true,
+            causal: true,
+            associative: true,
+          }, mapObj || {});
+          if (nodes.length) rebuildTractsForMode(layoutMode);
+        },
+        setSolidStrings: function (enabled) {
+          solidStrings = !!enabled;
+          tractMat.uniforms.uSolidMode.value = solidStrings ? 1.0 : 0.0;
+          tractMat.blending = solidStrings ? THREE.NormalBlending : THREE.AdditiveBlending;
+          tractMat.depthWrite = solidStrings;
+          tractMat.needsUpdate = true;
+        },
+        getEdgeTypeCounts: function () {
+          var counts = {
+            contradicts: 0,
+            collides_at_limit: 0,
+            incompatible_parameterization: 0,
+            caveat_for: 0,
+            supports: 0,
+            causal: 0,
+            associative: 0,
+          };
+          (lastEdges || []).forEach(function (e) {
+            var cat = classifyEdgeRel(e.rel);
+            counts[cat] = (counts[cat] || 0) + 1;
+          });
+          return counts;
         },
         getEdges: function () { return lastEdges; },
         getCollisionEdgesForNode: function (nodeId) {

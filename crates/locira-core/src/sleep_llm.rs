@@ -991,6 +991,9 @@ Given a topic cluster of up to 10 memories from the same store, find pairwise co
 4. `contradicts`: factual, sign, author-attribution (primary vs. review authors), or duplicate taxonomy conflicts; emit `playbook_challenges` when newer verified evidence contradicts an older playbook.
 
 Rules:
+- Emit `playbook_challenges` **ONLY** when another memory provides verified evidence that a playbook is **factually wrong, contains an incorrect formula/sign/API/citation, or gives actively harmful/contradicted instructions**.
+- **NEVER** emit `playbook_challenges` (or `contradicts`) merely because Playbook A addresses one failure mode/scope and does not mention an orthogonal edge case covered by Playbook B. If Playbook B adds a secondary condition or nuance to Playbook A without invalidating Playbook A, emit at most a single `caveat_for` edge (or nothing) and leave `playbook_challenges` empty (`[]`).
+- Prefer high precision over recall: returning empty arrays `{"edges": [], "schema_patches": [], "playbook_challenges": []}` is the expected default when items in a cluster are complementary rather than conflicting.
 - `reason` MUST be concise (1-2 sentences), self-contained, and MUST NEVER contain raw `#ID`s (like `#123` or `Playbook #45`).
 - Respond with ONE valid JSON object ONLY:
 {

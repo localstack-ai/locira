@@ -376,21 +376,29 @@
     },
 
     testSleepModel: function (base, overrides) {
-      if (!base) return Promise.resolve(null);
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode — live server required" });
       return fetch(base + "/v1/sleep/test", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(overrides || {}),
-      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
+        })
+        .catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
     fetchSleepModels: function (base, overrides) {
-      if (!base) return Promise.resolve(null);
+      if (!base) return Promise.resolve({ ok: false, models: [], error: "Demo mode — live server required" });
       return fetch(base + "/v1/sleep/models", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(overrides || {}),
-      }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, models: [], error: "HTTP " + r.status }; });
+        })
+        .catch(function (err) { return { ok: false, models: [], error: String(err) }; });
     },
 
     reportOutcome: function (base, itemId, outcome) {
@@ -781,6 +789,33 @@
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
+    trainerImportBrain: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/import-brain", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    renameBrain: function (base, id, name, description) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + "/rename", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ name: name, description: description }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    renameProject: function (base, uid, name) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/projects/" + encodeURIComponent(uid) + "/rename", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ name: name }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
     dreamRuns: function (base) {
       if (!base) return Promise.resolve({ runs: [] });
       return fetch(base + "/v1/dream/runs", { headers: brainHeaders() })
@@ -807,6 +842,14 @@
       return fetch(base + "/v1/dream/proposals/" + encodeURIComponent(id) + "/reject", {
         method: "POST",
         headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamRejectAll: function (base, kind) {
+      return fetch(base + "/v1/dream/proposals/reject-all", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(kind ? { kind: kind } : {}),
       }).then(function (r) { return r.json(); });
     },
 

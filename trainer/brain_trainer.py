@@ -718,15 +718,19 @@ def load_or_create_topic(
 def locira_env(
     *,
     locira_home: Path,
-    workspace: Path,
+    workspace: Path | None,
     hermes_home: Path | None = None,
     models_dir: Path | None = None,
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["LOCIRA_HOME"] = str(locira_home)
     env["LOCIRA_HOME_OVERRIDE"] = str(locira_home)
-    env["LOCIRA_PROJECT_ROOT"] = str(workspace)
-    env["LOCIRA_PROJECT_ROOT_OVERRIDE"] = str(workspace)
+    if workspace is not None:
+        env["LOCIRA_PROJECT_ROOT"] = str(workspace)
+        env["LOCIRA_PROJECT_ROOT_OVERRIDE"] = str(workspace)
+    else:
+        env.pop("LOCIRA_PROJECT_ROOT", None)
+        env.pop("LOCIRA_PROJECT_ROOT_OVERRIDE", None)
     env["OPENAI_API_KEY"] = env.get("OPENAI_API_KEY") or "local"
     env["NO_COLOR"] = "1"
     if hermes_home is not None:
@@ -802,14 +806,27 @@ def setup_isolated_environment(
     top_k: int = 40,
     sleep_temperature: float = 0.15,
     curiosity_depth: str = "practical",
-) -> dict[str, Path]:
+    target_locira_home: Path | None = None,
+    target_workspace: Path | None = None,
+    in_place: bool = False,
+) -> dict[str, Any]:
     slug = topic["slug"]
-    locira_home = brain_dir / "locira_home"
-    workspace = brain_dir / "workspace"
+    if in_place and target_locira_home is not None:
+        locira_home = target_locira_home
+        workspace = target_workspace
+        scratch_dir = brain_dir / "scratch"
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        cwd = workspace if workspace is not None else scratch_dir
+    else:
+        locira_home = brain_dir / "locira_home"
+        workspace = brain_dir / "workspace"
+        workspace.mkdir(parents=True, exist_ok=True)
+        cwd = workspace
     hermes_home = brain_dir / "hermes_home"
 
     locira_home.mkdir(parents=True, exist_ok=True)
-    workspace.mkdir(parents=True, exist_ok=True)
+    if workspace is not None:
+        workspace.mkdir(parents=True, exist_ok=True)
     hermes_home.mkdir(parents=True, exist_ok=True)
 
     # Share read-only ONNX CPU embedding models from main ~/.locira/models if present
@@ -820,8 +837,8 @@ def setup_isolated_environment(
 
     models_dir = local_models if (local_models / "manifest.json").is_file() else main_models
 
-    # Initialize isolated project brain if not already initialized
-    if not (workspace / ".locira" / "memory.db").is_file():
+    # Initialize project brain only when creating a fresh sandbox or uninitialized workspace
+    if workspace is not None and not (workspace / ".locira" / "memory.db").is_file():
         tags_csv = ",".join(topic.get("tags") or [slug])
         run_locira(
             locira_bin,
@@ -847,11 +864,15 @@ def setup_isolated_environment(
     top_p_clamped = round(_clamp_float(top_p, 0.05, 1.0, 0.90), 3)
     top_k_clamped = max(0, min(500, int(top_k)))
 
-    # Patch locira_home/config.toml & workspace/.locira/config.toml (preserving [project]!)
-    for cfg_path in (locira_home / "config.toml", workspace / ".locira" / "config.toml"):
+    cfg_targets: list[Path] = [locira_home / "config.toml"]
+    if workspace is not None:
+        cfg_targets.append(workspace / ".locira" / "config.toml")
+
+    for cfg_path in cfg_targets:
         raw = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
-        raw = patch_toml_section(raw, "inference", {"provider": '"cpu_builtin"'})
-        raw = patch_toml_section(raw, "ambient", {"enabled": "false"})
+        if not in_place:
+            raw = patch_toml_section(raw, "inference", {"provider": '"cpu_builtin"'})
+            raw = patch_toml_section(raw, "ambient", {"enabled": "false"})
         raw = patch_toml_section(
             raw,
             "sleep",
@@ -880,15 +901,16 @@ def setup_isolated_environment(
                 "autonomy": '"propose"',
             },
         )
-        raw = patch_toml_section(
-            raw,
-            "rsi",
-            {
-                "enabled": "true",
-                "auto_tune_recall_in_sleep": "true",
-                "auto_apply_cpu_weights": "true",
-            },
-        )
+        if not in_place:
+            raw = patch_toml_section(
+                raw,
+                "rsi",
+                {
+                    "enabled": "true",
+                    "auto_tune_recall_in_sleep": "true",
+                    "auto_apply_cpu_weights": "true",
+                },
+            )
         atomic_write_text(cfg_path, raw)
 
     # Install Locira MemoryProvider plugin into isolated hermes_home
@@ -902,8 +924,9 @@ def setup_isolated_environment(
         "WEB_TOOLS_DEBUG=0",
         f"LOCIRA_BIN={locira_bin}",
         f"LOCIRA_HOME={locira_home}",
-        f"LOCIRA_PROJECT_ROOT={workspace}",
     ]
+    if workspace is not None:
+        env_lines.append(f"LOCIRA_PROJECT_ROOT={workspace}")
     if models_dir.is_dir():
         env_lines.append(f"LOCIRA_MODELS_DIR={models_dir}")
     atomic_write_text(hermes_home / ".env", "\n".join(env_lines) + "\n")
@@ -934,8 +957,9 @@ def setup_isolated_environment(
     ]
     mcp_env = {
         "LOCIRA_HOME": str(locira_home),
-        "LOCIRA_PROJECT_ROOT": str(workspace),
     }
+    if workspace is not None:
+        mcp_env["LOCIRA_PROJECT_ROOT"] = str(workspace)
     if models_dir.is_dir():
         mcp_env["LOCIRA_MODELS_DIR"] = str(models_dir)
 
@@ -945,6 +969,23 @@ def setup_isolated_environment(
     }
     if top_k_clamped > 0:
         extra_body["top_k"] = top_k_clamped
+
+    mem_cfg: dict[str, Any] = {
+        "memory_enabled": True,
+        "user_profile_enabled": True,
+        "prefetch_spill_enabled": False,
+        "memory_char_limit": 10000,
+        "user_char_limit": 20000,
+        "nudge_interval": 15,
+        "provider": "locira",
+        "locira_home": str(locira_home),
+        "locira_sync_turns": False,
+        "locira_read_only": False,
+    }
+    if workspace is not None:
+        mem_cfg["locira_project_root"] = str(workspace)
+
+    mcp_args = ["mcp", "--auto-init", "--project", str(workspace)] if workspace is not None else ["mcp"]
 
     hermes_cfg = {
         "_config_version": 12,
@@ -984,19 +1025,7 @@ def setup_isolated_environment(
             "reasoning_effort": reasoning,
             "disabled_toolsets": sorted(disabled_toolsets),
         },
-        "memory": {
-            "memory_enabled": True,
-            "user_profile_enabled": True,
-            "prefetch_spill_enabled": False,
-            "memory_char_limit": 10000,
-            "user_char_limit": 20000,
-            "nudge_interval": 15,
-            "provider": "locira",
-            "locira_home": str(locira_home),
-            "locira_project_root": str(workspace),
-            "locira_sync_turns": False,
-            "locira_read_only": False,
-        },
+        "memory": mem_cfg,
         "platform_toolsets": {
             "cli": ["web", "memory", "todo"],
         },
@@ -1023,7 +1052,7 @@ def setup_isolated_environment(
         "mcp_servers": {
             "locira": {
                 "command": locira_bin,
-                "args": ["mcp", "--auto-init", "--project", str(workspace)],
+                "args": mcp_args,
                 "env": mcp_env,
             }
         },
@@ -1033,8 +1062,10 @@ def setup_isolated_environment(
     return {
         "locira_home": locira_home,
         "workspace": workspace,
+        "cwd": cwd,
         "hermes_home": hermes_home,
         "models_dir": models_dir,
+        "in_place": in_place,
     }
 
 
@@ -1043,7 +1074,7 @@ def plant_initial_seeds(
     locira_bin: str,
     topic: dict[str, Any],
     locira_home: Path,
-    workspace: Path,
+    workspace: Path | None,
     models_dir: Path,
     state: dict[str, Any],
     state_file: Path,
@@ -1384,7 +1415,8 @@ def run_hermes_study(
     hermes_bin: str,
     locira_bin: str,
     env: dict[str, str],
-    workspace: Path,
+    workspace: Path | None,
+    cwd: Path | None = None,
     hermes_home: Path,
     prompt: str,
     model: str,
@@ -1395,7 +1427,9 @@ def run_hermes_study(
     log_fn,
 ) -> dict[str, Any]:
     global _ACTIVE_PROC
-    qfile = workspace / ".trainer_prompt.txt"
+    work_dir = cwd or workspace or hermes_home
+    work_dir.mkdir(parents=True, exist_ok=True)
+    qfile = work_dir / ".trainer_prompt.txt"
     qfile.write_text(prompt, encoding="utf-8")
 
     cmd = [
@@ -1405,7 +1439,7 @@ def run_hermes_study(
         "--oneshot",
         "--yolo",
         "--in",
-        str(workspace),
+        str(work_dir),
         "--model",
         model,
         "--provider",
@@ -1433,7 +1467,7 @@ def run_hermes_study(
     try:
         proc = subprocess.Popen(
             cmd,
-            cwd=str(workspace),
+            cwd=str(work_dir),
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1609,7 +1643,7 @@ def estimate_poke_recall_density(
     poke: dict[str, Any],
     *,
     locira_home: Path,
-    workspace: Path,
+    workspace: Path | None,
     models_dir: Path,
 ) -> tuple[int, float]:
     """Probe how saturated the brain already is around a curiosity poke via CPU recall."""
@@ -1756,6 +1790,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--no-auto-plug", action="store_true", help="Train standalone only (default)")
     ap.add_argument("--plug-only", action="store_true", help="Install an already-trained .ctxpack into Main Brain and exit")
     ap.add_argument("--main-locira-home", default=str(Path.home() / ".locira"), help="Main Locira home (default: ~/.locira)")
+    ap.add_argument("--target-locira-home", default="", help="In-place retraining target LOCIRA_HOME directory")
+    ap.add_argument("--target-workspace", default="", help="In-place retraining target workspace root (omit for profile/permanent store)")
     ap.add_argument("--daemon", action="store_true", help="Run detached in background and write trainer.pid")
     return ap.parse_args(argv)
 
@@ -1929,6 +1965,14 @@ def main() -> int:
         study_top_k = eff["top_k"]
         sleep_temp = eff["sleep_temperature"]
 
+        raw_t_home = (args.target_locira_home or topic.get("target_locira_home") or "").strip()
+        raw_t_ws = (args.target_workspace or topic.get("target_workspace") or "").strip()
+        in_place = bool(raw_t_home or topic.get("in_place"))
+        target_locira_home = Path(os.path.expanduser(raw_t_home)).resolve() if raw_t_home else None
+        target_workspace = Path(os.path.expanduser(raw_t_ws)).resolve() if raw_t_ws else None
+        if in_place:
+            auto_plug = False
+
         paths = setup_isolated_environment(
             locira_bin=locira_bin,
             topic=topic,
@@ -1943,9 +1987,13 @@ def main() -> int:
             top_k=study_top_k,
             sleep_temperature=sleep_temp,
             curiosity_depth=curiosity_depth,
+            target_locira_home=target_locira_home,
+            target_workspace=target_workspace,
+            in_place=in_place,
         )
         locira_home = paths["locira_home"]
         workspace = paths["workspace"]
+        cwd = paths["cwd"]
         hermes_home = paths["hermes_home"]
         models_dir = paths["models_dir"]
         env = locira_env(
@@ -1954,6 +2002,8 @@ def main() -> int:
             hermes_home=hermes_home,
             models_dir=models_dir,
         )
+        if in_place:
+            log(f"IN-PLACE RETRAINING active -> LOCIRA_HOME={locira_home} workspace={workspace or '(permanent store directly)'}")
         # Ensure any prior isolated gateway picks up updated config.yaml
         stop_isolated_hermes_gateway(hermes_bin, hermes_home, env)
 
@@ -2143,6 +2193,7 @@ def main() -> int:
                 locira_bin=locira_bin,
                 env=env,
                 workspace=workspace,
+                cwd=cwd,
                 hermes_home=hermes_home,
                 prompt=prompt,
                 model=args.model,

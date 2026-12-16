@@ -10,52 +10,65 @@
 <body>
   <canvas id="universeCanvas"></canvas>
 
-  <!-- Minimal Apple/DJI Floating Top Pill -->
-  <header id="topPill" class="glass">
-    <div id="brandStatusPill" class="brand-wrap">
+  <!-- Information-Only Floating Top Bar (Pure Telemetry & Returned Brief) -->
+  <header id="topPill" class="glass" aria-label="Live Brain Status Bar">
+    <div id="brandStatusPill" class="brand-wrap" data-tip="Locira Brain Status|Live connection and loaded memory count.">
       <span class="brand-dot"></span>
       <span class="brand-name">Locira</span>
-      <span id="sourceBadge" class="hud-badge hidden">Loading…</span>
+      <span id="sourceBadge" class="hud-badge">Loading…</span>
     </div>
 
-    <div id="firingStatusPill" class="hud-status-chip is-idle" title="Live Brain Status">
+    <div id="topBrainInfo" class="top-info-chip" data-tip="Active Brain &amp; Layers|Shows which brain profile or project layers are currently loaded in the 3D view. Use the Brains icon in the bottom dock to switch or rename.">
+      <span class="top-info-lbl">Core</span>
+    </div>
+
+    <div id="firingStatusPill" class="hud-status-chip is-idle" data-tip="Live Brain Telemetry|Displays real-time recall traces, sleep consolidation, curiosity waves, and memory creation events.">
       <span id="firingDot" class="status-dot"></span>
       <span id="firingStatus" class="hud-state">Brain Idle</span>
-      <button id="btnClearFocus" class="btn btn-sm hidden">Clear</button>
+      <button id="topBriefToggleBtn" type="button" class="top-brief-btn hidden" title="Show or hide the last memory brief returned to the LLM">Last Brief</button>
     </div>
-
-    <div class="search-wrap">
-      <input id="searchBox" type="search" placeholder="Search or recall… (Enter)" autocomplete="off" />
-      <div id="searchResults" class="glass hidden"></div>
-    </div>
-
-    <div class="layers-wrap">
-      <button id="btnBrainLayers" type="button" class="btn btn-sm">Brains ▾</button>
-      <div id="brainLayersMenu" class="glass layers-menu hidden"></div>
-    </div>
-
-    <div class="seg-ctrl" role="group" aria-label="Interface Mode">
-      <button id="btnModeSimple" type="button" class="seg-btn active">Simple</button>
-      <button id="btnModeAdvanced" type="button" class="seg-btn adv">Advanced</button>
-    </div>
-
-    <button id="btnPanelToggle" type="button" class="btn btn-sm btn-accent">
-      Panel <span id="panelBadge" class="panel-badge hidden">0</span>
-    </button>
   </header>
+
+  <!-- Returned Memory Brief Card (Appears below Top Info Bar when a Memory Fires) -->
+  <section id="topBriefCard" class="glass hidden" aria-label="Returned Memory Brief to LLM">
+    <div class="top-brief-head">
+      <div class="top-brief-title-wrap">
+        <span class="top-brief-badge">RETURNED TO LLM</span>
+        <span id="topBriefTitle" class="top-brief-title">Recall Brief</span>
+        <span id="topBriefMeta" class="top-brief-meta"></span>
+      </div>
+      <div class="top-brief-actions">
+        <button id="btnTopBriefPin" type="button" class="legend-btn" aria-pressed="false" title="Keep brief card open instead of auto-hiding">Pin</button>
+        <button id="btnTopBriefCopy" type="button" class="legend-btn" title="Copy exact brief text">Copy</button>
+        <button id="btnTopBriefClose" type="button" class="btn btn-sm" title="Close brief">✕</button>
+      </div>
+    </div>
+    <pre id="topBriefContent" class="top-brief-pre"></pre>
+  </section>
+
+  <!-- Live Compact Onscreen Event Notifications (Click to expand, auto-hides after 30s) -->
+  <div id="eventToastStack" aria-live="polite" aria-label="Live Brain Notifications"></div>
+
+  <!-- Floating Expandable & Draggable Active Curiosity Worker Cards -->
+  <div id="curiosityFloatLayer" aria-live="polite" aria-label="Active Curiosity Tasks"></div>
 
   <div id="hoverTip" class="glass hidden"></div>
   <div id="uiTooltip" class="glass hidden"></div>
 
-  <!-- Left-Side Node Inspector (never overlaps right-side Panel) -->
-  <aside id="memPopup" class="glass hidden">
+  <!-- Left-Side Node Inspector (compact by default, click to show all, auto-hides after 30s) -->
+  <aside id="memPopup" class="glass hidden is-compact">
     <div class="pop-head">
       <div>
         <div id="popBadge" class="pop-badge">Memory</div>
         <h3 id="popTitle" class="pop-title">Title</h3>
       </div>
-      <button id="popClose" class="btn btn-sm" title="Close Memory Details">✕</button>
+      <div class="pop-head-acts">
+        <button id="popToggleExpand" type="button" class="btn btn-sm hidden" title="Collapse card">Less</button>
+        <button id="popClose" class="btn btn-sm" title="Close Memory Details">✕</button>
+      </div>
     </div>
+    <div id="popPreview" class="pop-preview"></div>
+    <div id="popCompactHint" class="pop-compact-hint">Click card to show all · auto-hides in 30s</div>
     <div id="popMeta" class="pop-meta"></div>
     <div id="popDetails" class="pop-details"></div>
     <div id="popBreakdown" class="pop-extra hidden"></div>
@@ -67,167 +80,340 @@
     <div id="popLinks" class="pop-links"></div>
   </aside>
 
-  <!-- Single Unified Right-Side Popout Tabbed Drawer -->
-  <aside id="controlPanel" class="glass hidden" aria-label="Locira Control Panel">
-    <div class="cp-tabs">
-      <button class="cp-tab active" data-cp-tab="explore">Explore</button>
-      <button class="cp-tab" data-cp-tab="actions">Actions</button>
-      <button class="cp-tab" data-cp-tab="review">Review</button>
-      <button class="cp-tab" data-cp-tab="settings">Settings</button>
-      <button class="cp-tab cp-adv-only" data-cp-tab="dreamlab">Dream Lab</button>
-      <button class="cp-tab cp-adv-only" data-cp-tab="trainer">Trainer</button>
-      <button class="cp-tab cp-adv-only" data-cp-tab="retrace">Retrace</button>
-      <button class="cp-tab cp-adv-only" data-cp-tab="brains">Brains</button>
+  <!-- Left-Edge Vertical Popout Legend Rail (Hover to Open, Pin to Keep Open) -->
+  <section id="colorLegendWrap" class="glass" aria-label="Color Legend and Scene Layers">
+    <!-- Always-Visible Left Edge Handle (Stationary Anchor) -->
+    <div class="legend-rail-tab" title="Hover to open Legend">
+      <button id="btnLegendRailPin" type="button" class="legend-rail-icon legend-rail-pin-ind" aria-pressed="false" data-tip="Pin / Unpin Legend|Locks the vertical Legend drawer open on the left edge, or lets it auto-hide cleanly.|on:Pinned open|off:Hover to open">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 17v5"></path>
+          <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+        </svg>
+      </button>
+      <div class="legend-rail-mid">
+        <span class="legend-rail-vlabel">Legend</span>
+        <div class="legend-rail-dots" aria-hidden="true">
+          <span class="legend-rail-dot" style="background:#38bdf8;"></span>
+          <span class="legend-rail-dot" style="background:#3b82f6;"></span>
+          <span class="legend-rail-dot" style="background:#a855f7;"></span>
+          <span class="legend-rail-dot" style="background:#facc15;"></span>
+          <span class="legend-rail-dot" style="background:#2dd4bf;"></span>
+          <span class="legend-rail-dot" style="background:#fb923c;"></span>
+          <span class="legend-rail-dot" style="background:#f43f5e;"></span>
+        </div>
+      </div>
+      <span id="legendRailSolidInd" class="legend-rail-icon" data-tip="Solid Strings Status|Indicates whether Connection Strings are currently rendered opaque/solid.">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <line x1="5" y1="9" x2="19" y2="9"></line>
+          <line x1="5" y1="15" x2="19" y2="15"></line>
+        </svg>
+      </span>
     </div>
 
+    <div class="legend-drawer">
+      <div class="legend-drawer-inner">
+        <div class="legend-head">
+          <div class="legend-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+            <span>Legend</span>
+          </div>
+          <button id="btnLegendPin" type="button" class="legend-btn" aria-pressed="false" data-tip="Pin Legend Open|Keeps the vertical Legend toolbar locked open on the left edge instead of auto-hiding when your pointer moves away.|on:Pinned open permanently|off:Auto-slides out on hover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5"></path>
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+            </svg>
+            <span>Pin</span>
+          </button>
+        </div>
+        <div class="legend-tools">
+          <button id="btnSolidStrings" type="button" class="legend-btn" data-tip="Solid Connection Strings|Renders all synapse strings opaque and solid so individual connection colors stand out clearly against the brain.|on:Opaque solid tubes|off:Translucent glowing filaments">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="12" x2="20" y2="12"></line></svg>
+            <span>Solid</span>
+          </button>
+          <button id="btnLegendAll" type="button" class="legend-btn" data-tip="Show Everything|Turns ON the Brain Shell, Interns, Boss, all 7 Brain Regions, and all 7 Connection String types at once.">
+            <span>All On</span>
+          </button>
+          <button id="btnLegendCollisions" type="button" class="legend-btn" data-tip="Isolate Collisions|Highlights only conflicting, limit-colliding, or caveat-linked memories and hides normal non-collision strings.|on:Showing only collision links|off:Showing all enabled string types">
+            <span>Collisions</span>
+          </button>
+        </div>
+        <div id="legendBody" class="legend-body">
+          <div>
+            <div class="legend-sec-lbl">3D Scene Layers (Click to Toggle)</div>
+            <div id="legendScene" class="legend-grid" style="margin-top:5px;"></div>
+          </div>
+          <div>
+            <div class="legend-sec-lbl">Brain Regions (Click to Toggle)</div>
+            <div id="legendRegions" class="legend-grid" style="margin-top:5px;"></div>
+          </div>
+          <div>
+            <div class="legend-sec-lbl">Connection Strings (Click to Toggle)</div>
+            <div id="legendStrings" class="legend-grid" style="margin-top:5px;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Floating Popover Above Bottom Quick-Access Dock (Dismisses on Click Outside) -->
+  <section id="dockPopover" class="glass hidden" role="dialog" aria-label="Quick Control Settings">
+    <div class="dock-pop-head">
+      <div id="dockPopTitle" class="dock-pop-title">Quick Settings</div>
+      <button id="btnDockPopClose" type="button" class="btn btn-sm" title="Close">✕</button>
+    </div>
+    <div id="dockPopBody" class="dock-pop-body"></div>
+  </section>
+
+  <!-- Bottom Floating Quick-Access Toolbar (Grouped by Workflow) -->
+  <nav id="quickDock" class="glass" role="toolbar" aria-label="Quick Controls">
+    <button type="button" class="dock-btn" data-dock="brains" data-tip="Brains &amp; Layers|Switch between profile or trainer brains, toggle project layers, rename brains, or create a new brain.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.5 4.5a3.5 3.5 0 0 1 5 0 4 4 0 0 1 5 3.9 3.6 3.6 0 0 1-.4 6.9A3.5 3.5 0 0 1 14 20h-4a3.5 3.5 0 0 1-5.1-4.7 3.6 3.6 0 0 1-.4-6.9A4 4 0 0 1 9.5 4.5Z"></path>
+        <path d="M12 4.5V20"></path>
+      </svg>
+      <span>Brains</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="recall" data-tip="Search &amp; Recall|Search loaded memories live, fire a live recall query to see what returns to the LLM, or replay recent traces.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+      </svg>
+      <span>Recall</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="filter" data-tip="Filter Memories|Filter visible neurons by Brain Region, Category, Collisions Only, Private sensitivity, or As-Of history date.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="4" y1="21" x2="4" y2="14"></line>
+        <line x1="4" y1="10" x2="4" y2="3"></line>
+        <line x1="12" y1="21" x2="12" y2="12"></line>
+        <line x1="12" y1="8" x2="12" y2="3"></line>
+        <line x1="20" y1="21" x2="20" y2="16"></line>
+        <line x1="20" y1="12" x2="20" y2="3"></line>
+        <line x1="1" y1="14" x2="7" y2="14"></line>
+        <line x1="9" y1="8" x2="15" y2="8"></line>
+        <line x1="17" y1="16" x2="23" y2="16"></line>
+      </svg>
+      <span>Filter</span>
+    </button>
+    <div class="dock-sep" aria-hidden="true"></div>
+    <button type="button" class="dock-btn" data-dock="view" data-tip="3D Scene &amp; Camera|Toggle Brain Shell, Interns, Boss, Solid Strings, Labels, Auto-Rotate, Orbit Speed, Zoom, and Layout.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
+        <circle cx="12" cy="12" r="3"></circle>
+      </svg>
+      <span>View</span>
+    </button>
+    <div class="dock-sep" aria-hidden="true"></div>
+    <button type="button" class="dock-btn" data-dock="sleep" data-tip="Sleep &amp; Collision Audit|Run Sleep Consolidation across layers or all projects, trigger Cross-Chunk Collision Audits, and watch Sleep settings.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+      </svg>
+      <span>Sleep</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="curiosity" data-tip="Proactive Curiosity|Seed a question, run a live Curiosity research cycle (launches floating progress card), and browse discoveries.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v3"></path>
+        <path d="M12 18v3"></path>
+        <path d="m4.9 4.9 2.1 2.1"></path>
+        <path d="m17 17 2.1 2.1"></path>
+        <path d="M3 12h3"></path>
+        <path d="M18 12h3"></path>
+        <path d="m4.9 19.1 2.1-2.1"></path>
+        <path d="m17 7 2.1-2.1"></path>
+        <circle cx="12" cy="12" r="3.5"></circle>
+      </svg>
+      <span>Curiosity</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="dreamlab" data-tip="Dream Lab &amp; Proposals|Review, approve, or reject pending Dream proposals inline and inspect or roll back Dream runs.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2l2.4 6.2L21 9l-5 4.2L17.5 20 12 16.5 6.5 20 8 13.2 3 9l6.6-.8L12 2z"></path>
+      </svg>
+      <span>Dream</span>
+      <span id="dockDreamBadge" class="dock-badge hidden">0</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="trainer" data-tip="Brain Trainer (In-Place)|Start or stop autonomous trainers and attach any brain for direct in-place retraining without sandbox copies.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 3h6"></path>
+        <path d="M10 3v5l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3"></path>
+        <path d="M8.5 14h7"></path>
+      </svg>
+      <span>Trainer</span>
+    </button>
+    <div class="dock-sep" aria-hidden="true"></div>
+    <button type="button" class="dock-btn" data-dock="retrace" data-tip="Retrace Recall Flights|Replay recent recall paths, send 3D neural bolts, inspect returned briefs, or start Cinema flight.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+        <path d="M3 3v5h5"></path>
+        <path d="M12 7v5l3 2"></path>
+      </svg>
+      <span>Retrace</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="backup" data-tip="Backup, Export &amp; Defaults|Export .tar.gz brain backups, restore snapshots, export .ctxpack plugins, or save global defaults.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12"></path>
+        <path d="m7 10 5 5 5-5"></path>
+        <path d="M5 21h14"></path>
+      </svg>
+      <span>Backup</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="settings" data-tip="Quick Settings &amp; LLM|Switch Simple vs. Advanced UI, configure and test the Sleep LLM, and adjust Dreaming guardrails.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+      <span>Settings</span>
+    </button>
+    <button id="btnPanelToggle" type="button" class="dock-btn" data-tip="Toggle Full Inspector Panel|Opens or closes the right-side detailed drawer for Dream Lab, Trainer logs, Retrace timeline, and full settings.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+        <line x1="15" y1="3" x2="15" y2="21"></line>
+      </svg>
+      <span>Panel</span>
+      <span id="panelBadge" class="dock-badge hidden">0</span>
+    </button>
+  </nav>
+
+  <!-- Hidden Backing Controls for Dock Popovers & Legend (avoids panel duplication without breaking legacy bindings) -->
+  <div id="cpHiddenBacking" class="hidden" aria-hidden="true">
+    <select id="fRegion">
+      <option value="all">All Brain Regions</option>
+      <option value="pfc">Prefrontal Cortex</option>
+      <option value="hippocampus">Hippocampus</option>
+      <option value="neocortex">Neocortex</option>
+      <option value="basal_ganglia">Basal Ganglia</option>
+      <option value="occipital">Occipital Lobe</option>
+      <option value="temporal">Temporal Lobe</option>
+      <option value="amygdala">Amygdala</option>
+    </select>
+    <select id="fType">
+      <option value="all">All Types</option>
+      <option value="playbook">Playbooks &amp; Lessons</option>
+      <option value="ephemeral">Deadlines (Comets)</option>
+      <option value="pinned">Pinned Memories</option>
+    </select>
+    <input id="fCollisionsOnly" type="checkbox" />
+    <input id="fPrivate" type="checkbox" />
+    <input id="fAsOf" type="date" />
+    <button id="btnClearAsOf" type="button"></button>
+    <b id="navZoomVal">1.4×</b>
+    <input id="navZoomSlider" type="range" min="0" max="100" step="1" value="58" />
+    <span id="visCount"></span>
+    <button id="btnLayout" type="button">Brain Atlas</button>
+    <button id="btnHome" type="button">Reset View</button>
+    <button id="btnRecordDemo" type="button">● Record</button>
+    <button id="btn-vr" type="button">Virtual Reality</button>
+    <button id="btn-mr" type="button">Mixed Reality</button>
+    <button id="btnRunSleep" type="button">Run Sleep Consolidation Now</button>
+    <button id="btnRunSleepAll" type="button">Sleep Active Brain + All Projects</button>
+    <button id="btnRunCollisionAudit" type="button">Run Collision Audit Now</button>
+    <div id="collisionAuditStatus"></div>
+    <input id="setCuriositySeedInput" type="text" />
+    <button id="btnRunCuriosity" type="button">✦ Run Curiosity Cycle Now</button>
+    <div id="curiosityRunStatus"></div>
+    <button id="btnTrainerQuick" type="button"></button>
+    <input id="setDreamEnabled" type="checkbox" checked />
+    <input id="setDreamAuditEnabled" type="checkbox" checked />
+    <input id="setAutoRotate" type="checkbox" />
+    <input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" />
+    <span id="valRotateSpeed">0.08</span>
+    <input id="setShowLabels" type="checkbox" checked />
+    <input id="setShowTeam" type="checkbox" checked />
+    <input id="setShowEdges" type="checkbox" checked />
+    <input id="setShowCortex" type="checkbox" checked />
+    <button id="btnResetView" type="button"></button>
+    <select id="setSleepProvider">
+      <option value="switchgear">Switchgear (Local)</option>
+      <option value="openai_compatible">Local / Custom</option>
+      <option value="openai">OpenAI</option>
+      <option value="anthropic">Anthropic</option>
+      <option value="gemini">Google Gemini</option>
+      <option value="openrouter">OpenRouter</option>
+      <option value="cpu_default">CPU Only</option>
+    </select>
+    <input id="setSleepModel" type="text" list="sleepModelOptions" />
+    <input id="setSleepApiBase" type="text" />
+    <button id="btnSaveSleepModel" type="button">Save Sleep</button>
+    <button id="btnTestSleepModel" type="button">Test LLM</button>
+    <div id="sleepModelStatus"></div>
+    <select id="brainSelect"><option value="core">Shared Core</option></select>
+    <button id="btnSleepAllProjects" type="button">Sleep All Projects</button>
+  </div>
+
+  <!-- Single Right-Edge Slide-Out Tabbed Drawer (Only unique tools not in Dock or Legend) -->
+  <aside id="controlPanel" class="glass hidden" aria-label="Locira Control Panel">
+    <div class="cp-tabs">
+      <div class="cp-tabs-list">
+        <button class="cp-tab active" data-cp-tab="review">Review</button>
+        <button class="cp-tab" data-cp-tab="dreamlab">Dream Lab</button>
+        <button class="cp-tab" data-cp-tab="settings">Settings</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="trainer">Trainer</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="retrace">Retrace</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="brains">Manage</button>
+      </div>
+      <button id="btnCloseControlPanel" type="button" class="btn btn-sm cp-close-btn" title="Close Panel">✕</button>
+    </div>
+    <div id="cpSubtabs" class="cp-subtabs" role="tablist" aria-label="Section Tabs"></div>
+
     <div class="cp-body">
-      <!-- TAB 1: EXPLORE -->
-      <section class="cp-pane" data-cp-pane="explore">
-        <div id="topStats" class="viewer-stats-box">
-          <div class="viewer-stats-grid">
-            <div class="stat-box"><label>MEMORIES</label><b id="stItems">·</b></div>
-            <div class="stat-box"><label>TRACTS</label><b id="stLinks">·</b></div>
-            <div class="stat-box"><label>GRADUATED</label><b id="stGraduated">·</b></div>
-            <div class="stat-box"><label>CANDIDATES</label><b id="stCandidates">·</b></div>
-          </div>
-          <div class="tier-bars">
-            <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
-            <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
-            <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
-          </div>
-        </div>
-
-        <div class="cp-card">
-          <div class="cp-card-title">Scene &amp; Filters</div>
-          <div class="set-row">
-            <span>Brain Region</span>
-            <select id="fRegion">
-              <option value="all">All Brain Regions</option>
-              <option value="pfc">Prefrontal Cortex</option>
-              <option value="hippocampus">Hippocampus</option>
-              <option value="neocortex">Neocortex</option>
-              <option value="basal_ganglia">Basal Ganglia</option>
-              <option value="occipital">Occipital Lobe</option>
-              <option value="temporal">Temporal Lobe</option>
-              <option value="amygdala">Amygdala</option>
-            </select>
-          </div>
-          <div class="set-row">
-            <span>Category</span>
-            <select id="fType">
-              <option value="all">All Types</option>
-              <option value="playbook">Playbooks &amp; Lessons</option>
-              <option value="ephemeral">Deadlines (Comets)</option>
-              <option value="pinned">Pinned Memories</option>
-            </select>
-          </div>
-          <div class="set-row">
-            <span>Collisions Only</span>
-            <input id="fCollisionsOnly" type="checkbox" />
-          </div>
-          <div class="set-row">
-            <span>Include Private</span>
-            <input id="fPrivate" type="checkbox" />
-          </div>
-          <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
-            <span>As-Of History</span>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <input id="fAsOf" type="date" style="background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:3px 7px;font-size:11px;" />
-              <button id="btnClearAsOf" class="btn btn-sm hidden">Present</button>
+      <!-- TAB 1: REVIEW -->
+      <section class="cp-pane" data-cp-pane="review">
+        <div class="cp-subpane" data-cp-subpane="proposals">
+          <div id="topStats" class="viewer-stats-box">
+            <div class="viewer-stats-grid">
+              <div class="stat-box"><label>MEMORIES</label><b id="stItems">·</b></div>
+              <div class="stat-box"><label>TRACTS</label><b id="stLinks">·</b></div>
+              <div class="stat-box"><label>GRADUATED</label><b id="stGraduated">·</b></div>
+              <div class="stat-box"><label>CANDIDATES</label><b id="stCandidates">·</b></div>
+            </div>
+            <div class="tier-bars">
+              <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
+              <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
+              <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
             </div>
           </div>
-          <div class="set-row">
-            <span>Camera Zoom (<b id="navZoomVal">1.4×</b>)</span>
-            <input id="navZoomSlider" type="range" min="0" max="100" step="1" value="58" />
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;">
-            <span id="visCount" class="vis-count"></span>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button id="btnLayout" type="button" class="btn btn-sm">Brain Atlas</button>
-              <button id="btnHome" type="button" class="btn btn-sm">Reset View</button>
-              <button id="btnRecordDemo" type="button" class="btn btn-sm cp-adv-only">● Record</button>
-            </div>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <button id="btn-vr" class="btn btn-sm btn-accent hidden">Virtual Reality</button>
-            <button id="btn-mr" class="btn btn-sm btn-accent hidden">Mixed Reality</button>
-          </div>
-        </div>
-      </section>
 
-      <!-- TAB 2: ACTIONS -->
-      <section class="cp-pane hidden" data-cp-pane="actions">
-        <div class="cp-card">
-          <div class="cp-card-title">Sleep &amp; Consolidation</div>
-          <button id="btnRunSleep" class="btn btn-accent" style="width:100%;">Run Sleep Consolidation Now</button>
-          <button id="btnRunSleepAll" class="btn" style="width:100%;">Sleep Active Brain + All Projects</button>
-          <div id="sleepStatus" class="set-status"></div>
-          <div id="sleepLogWrap" class="poke-term-wrap hidden">
-            <div class="poke-term-head">
-              <span><span id="sleepLogDot" class="poke-live-dot hidden"></span>Live Sleep Log</span>
-              <span class="poke-term-btns">
-                <button id="btnExpandSleepLog" type="button" class="btn btn-sm">⤢ Expand</button>
-                <button id="btnPopoutSleepLog" type="button" class="btn btn-sm">↗ Pop Out</button>
-                <button id="btnToggleSleepLog" type="button" class="btn btn-sm">Hide</button>
-              </span>
-            </div>
-            <pre id="sleepLogBox" class="poke-term"></pre>
-          </div>
-        </div>
-
-        <div class="cp-card">
-          <div class="cp-card-title">Cross-Chunk Collision Audit</div>
-          <button id="btnRunCollisionAudit" class="btn btn-accent" style="width:100%;">Run Collision Audit Now</button>
-          <div id="collisionAuditStatus" class="set-status">Scans topic clusters for limit collisions, incompatible parameterizations, and contradictions.</div>
-        </div>
-
-        <div class="cp-card">
-          <div class="cp-card-title">Proactive Curiosity</div>
-          <input id="setCuriositySeedInput" type="text" placeholder="Optional: type a question to explore…" autocomplete="off" style="width:100%;padding:7px 10px;border-radius:9px;border:1px solid var(--border);background:rgba(255,255,255,0.06);color:var(--text);font-size:12px;" />
-          <button id="btnRunCuriosity" class="btn" style="width:100%;">✦ Run Curiosity Cycle Now</button>
-          <div id="curiosityRunStatus" class="set-status"></div>
-        </div>
-
-        <div class="cp-card">
-          <div class="cp-card-title">Autonomous Training</div>
-          <button id="btnTrainerQuick" class="btn" style="width:100%;">Open Overnight Brain Trainer →</button>
-        </div>
-      </section>
-
-      <!-- TAB 3: REVIEW -->
-      <section class="cp-pane hidden" data-cp-pane="review">
-        <div class="cp-subpills">
-          <button id="subRevProposals" class="btn btn-sm btn-accent">Dream Proposals</button>
-          <button id="subRevPokes" class="btn btn-sm">Attention</button>
-          <button id="subRevDiscoveries" class="btn btn-sm">Discoveries</button>
-        </div>
-        <div id="revProposalsPane" class="cp-pane">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="set-status" id="dreamProposalsStatus">Pending Dream Lab proposals</span>
-            <button id="btnRefreshDreamProposals" class="btn btn-sm">↻ Refresh</button>
-          </div>
-          <div id="dreamProposalsList" style="display:flex;flex-direction:column;gap:8px;"></div>
-        </div>
-        <div id="opsHostReview" class="cp-pane hidden">
-          <!-- #opsDrawer mounts here when Review -> Attention / Discoveries is active -->
-          <aside id="opsDrawer" class="glass">
-            <div class="ops-head cp-inline-hide">
-              <div class="ops-tabs">
-                <button id="tabOpsPokes" class="btn btn-sm btn-accent">Attention</button>
-                <button id="tabOpsDiscoveries" class="btn btn-sm">Discoveries</button>
-                <button id="tabOpsSelf" class="btn btn-sm">Self-Model</button>
-                <button id="tabOpsSim" class="btn btn-sm">Failure Memory</button>
-                <button id="tabOpsRsi" class="btn btn-sm">Optimizer</button>
-                <button id="tabOpsTrainer" class="btn btn-sm">Trainer</button>
+          <div class="cp-card">
+            <div id="revProposalsPane" class="cp-pane">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <span class="set-status" id="dreamProposalsStatus" style="margin:0;">Pending Dream Lab proposals</span>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button id="btnRejectAllDreamProposals" class="btn btn-sm hidden">Reject All</button>
+                  <button id="btnRefreshDreamProposals" class="btn btn-sm">↻ Refresh</button>
+                </div>
               </div>
-              <button id="btnCloseOps" class="btn btn-sm">✕</button>
+              <div id="dreamProposalsList" style="display:flex;flex-direction:column;gap:8px;"></div>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-              <div id="opsStatus" class="set-status" style="margin:0;"></div>
-              <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;"><input id="chkDemoMode" type="checkbox" />Hide Sensitive</label>
-            </div>
-            <div id="opsBody" class="ops-body"></div>
-          </aside>
+          </div>
+        </div>
+
+        <div class="cp-subpane hidden" data-cp-subpane="pokes">
+          <div id="opsHostReviewPokes" class="cp-pane">
+            <!-- #opsDrawer mounts here on Attention or other ops subtabs -->
+            <aside id="opsDrawer" class="glass">
+              <div class="ops-head cp-inline-hide">
+                <div class="ops-tabs">
+                  <button id="tabOpsPokes" class="btn btn-sm btn-accent">Attention</button>
+                  <button id="tabOpsDiscoveries" class="btn btn-sm">Discoveries</button>
+                  <button id="tabOpsSelf" class="btn btn-sm">Self-Model</button>
+                  <button id="tabOpsSim" class="btn btn-sm">Failure Memory</button>
+                  <button id="tabOpsRsi" class="btn btn-sm">Optimizer</button>
+                  <button id="tabOpsTrainer" class="btn btn-sm">Trainer</button>
+                </div>
+                <button id="btnCloseOps" class="btn btn-sm">✕</button>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <div id="opsStatus" class="set-status" style="margin:0;"></div>
+                <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;"><input id="chkDemoMode" type="checkbox" />Hide Sensitive</label>
+              </div>
+              <div id="opsBody" class="ops-body"></div>
+            </aside>
+          </div>
+        </div>
+
+        <div class="cp-subpane hidden" data-cp-subpane="discoveries">
+          <div id="opsHostReviewDiscoveries" class="cp-pane"></div>
         </div>
       </section>
 
@@ -241,216 +427,212 @@
           </div>
           <div id="storeSetStatus" class="set-head-meta" style="margin-bottom:6px;"></div>
 
-          <div class="cp-card" style="margin-bottom:8px;">
-            <div class="cp-card-title">Dreaming &amp; Collision Audit</div>
-            <div class="set-row"><span>Dreaming Enabled</span><input id="setDreamEnabled" type="checkbox" checked /></div>
-            <div class="set-row"><span>Collision Audit Enabled</span><input id="setDreamAuditEnabled" type="checkbox" checked /></div>
-            <div class="set-row">
-              <span>Project Write Mode</span>
-              <select id="setDreamWriteMode">
-                <option value="auto_untracked">Auto (Untracked Only)</option>
-                <option value="ask">Ask Before Writing</option>
-                <option value="auto">Auto</option>
-              </select>
-            </div>
-            <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
-              <span>Sandbox Backend</span>
-              <select id="setDreamSandboxBackend">
-                <option value="auto">Auto (bwrap → git_shared)</option>
-                <option value="bwrap">bwrap + overlayfs</option>
-                <option value="git_shared">git clone --shared</option>
-              </select>
-            </div>
-            <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
-              <span>Max Consolidations / Run</span>
-              <input id="setDreamMaxConsolidations" type="number" min="1" max="100" step="1" />
-            </div>
-          </div>
-
-          <div class="set-tabs cp-adv-only">
-            <button id="tabSetViewer" class="btn btn-sm btn-accent">3D Viewer</button>
-            <button id="tabSetRecall" class="btn btn-sm">Recall</button>
-            <button id="tabSetSleep" class="btn btn-sm">Sleep LLM</button>
-            <button id="tabSetCuriosity" class="btn btn-sm">Curiosity</button>
-            <button id="tabSetHarnesses" class="btn btn-sm">Harnesses</button>
-            <button id="tabSetAlerts" class="btn btn-sm">Alerts</button>
-            <button id="tabSetSystem" class="btn btn-sm">System</button>
-          </div>
-
           <div class="set-body">
-            <div id="paneSetViewer" class="set-pane">
-              <div class="set-sec">// 3D VIEWER DISPLAY</div>
-              <div class="set-row"><span>Auto-Rotate Camera</span><input id="setAutoRotate" type="checkbox" /></div>
-              <div class="set-row"><span>Rotation Speed (<span id="valRotateSpeed">0.08</span>)</span><input id="setRotateSpeed" type="range" min="0.005" max="0.25" step="0.005" /></div>
-              <div class="set-row"><span>Show 3D Region Labels</span><input id="setShowLabels" type="checkbox" checked /></div>
-              <div class="set-row"><span>Show Brain Region Nodes</span><input id="setShowTeam" type="checkbox" checked /></div>
-              <div class="set-row"><span>Show White-Matter Tracts</span><input id="setShowEdges" type="checkbox" checked /></div>
-              <div class="set-row"><span>Show Translucent Brain Shell</span><input id="setShowCortex" type="checkbox" checked /></div>
-              <div class="set-row"><span>Hide Sensitive Text (Privacy)</span><input id="setDefDemoRedact" type="checkbox" /></div>
-              <div class="cp-adv-block">
-                <div class="set-sec">// RETRACE PLAYBACK DEFAULTS</div>
-                <div class="set-row"><span>Default Ride Speed (<span id="valDefRideSpeed">0.50</span>×)</span><input id="setDefRideSpeed" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /></div>
-                <div class="set-row"><span>Default Retrace Camera</span><select id="setDefRideCam"><option value="ride">Ride Along Path</option><option value="orbit">Free Orbit Camera</option></select></div>
-                <div class="set-row"><span>Show Region Signal Lines</span><input id="setDefRideLines" type="checkbox" checked /></div>
-                <div class="set-row"><span>Loop Playback by Default</span><input id="setDefRideLoop" type="checkbox" /></div>
-                <button id="btnResetView" class="btn" style="width:100%;margin-top:8px;">Reset Brain Camera</button>
+            <div class="cp-subpane" data-cp-subpane="dream">
+              <div class="cp-card">
+                <div class="cp-card-title">Dreaming Guardrails</div>
+                <div class="set-row">
+                  <span>Project Write Mode</span>
+                  <select id="setDreamWriteMode">
+                    <option value="auto_untracked">Auto (Untracked Only)</option>
+                    <option value="ask">Ask Before Writing</option>
+                    <option value="auto">Auto</option>
+                  </select>
+                </div>
+                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
+                  <span>Sandbox Backend</span>
+                  <select id="setDreamSandboxBackend">
+                    <option value="auto">Auto (bwrap → git_shared)</option>
+                    <option value="bwrap">bwrap + overlayfs</option>
+                    <option value="git_shared">git clone --shared</option>
+                  </select>
+                </div>
+                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
+                  <span>Max Consolidations / Run</span>
+                  <input id="setDreamMaxConsolidations" type="number" min="1" max="100" step="1" />
+                </div>
               </div>
             </div>
 
-            <div id="paneSetRecall" class="set-pane hidden">
-              <div class="set-sec">// BRAIN REGION SEARCH WEIGHTS</div>
-              <div class="set-row"><span>Neocortex (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Occipital (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Temporal (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Hippocampus (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Corpus Callosum (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Basal Ganglia (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-row"><span>Amygdala (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
-              <div class="set-sec">// RANKING &amp; LINKS</div>
-              <div class="set-row"><span>Default Recall Depth</span><select id="setRecallDepth"><option value="fast">Fast</option><option value="deep">Deep</option></select></div>
-              <div class="set-row"><span>Rerank Candidate Limit</span><input id="setRerankTopN" type="number" min="5" max="100" step="1" /></div>
-              <div class="set-row"><span>Convergence Bonus (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Spreading Activation (<span id="valBetaSpread">0.30</span>)</span><input id="setBetaSpread" type="range" min="0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Result Diversity (<span id="valMmrLambda">0.72</span>)</span><input id="setMmrLambda" type="range" min="0.2" max="1.0" step="0.02" /></div>
-              <div class="set-row"><span>Min Reranker Score (<span id="valMinRerank">0.15</span>)</span><input id="setMinRerank" type="range" min="0" max="0.9" step="0.05" /></div>
-              <div class="set-row"><span>Context Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
-              <div class="set-row"><span>Max Playbooks Packed</span><input id="setMaxPlaybooks" type="number" min="1" max="16" step="1" /></div>
-              <div class="set-row"><span>Link Threshold (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
-              <div class="set-row"><span>Near-Dup Threshold (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
-              <div class="set-row"><span>Media Importance (<span id="valMediaSalience">0.55</span>)</span><input id="setMediaSalience" type="range" min="0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Same-Event Window (s)</span><input id="setMediaSameEvent" type="number" min="10" max="86400" step="60" /></div>
-              <div class="set-row"><span>Voice Activity Detection</span><input id="setMediaVad" type="checkbox" checked /></div>
-              <div class="set-row"><span>Automatic Face Linking</span><input id="setFacesAutoLink" type="checkbox" /></div>
-              <div class="set-row"><span>Face Threshold (<span id="valFacesThresh">0.62</span>)</span><input id="setFacesThreshold" type="range" min="0.30" max="0.95" step="0.01" /></div>
-            </div>
-
-            <div id="paneSetSleep" class="set-pane hidden">
-              <div class="set-sec">// SLEEP LANGUAGE MODEL</div>
-              <div class="set-row">
-                <span>Provider</span>
-                <select id="setSleepProvider">
-                  <option value="switchgear">Switchgear (Local)</option>
-                  <option value="openai_compatible">Local / Custom</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="openrouter">OpenRouter</option>
-                  <option value="cpu_default">CPU Only</option>
-                </select>
-              </div>
-              <div id="sleepLlmFields">
-                <div class="set-row"><span>Model</span><div class="set-wide-row"><input id="setSleepModel" type="text" list="sleepModelOptions" /><datalist id="sleepModelOptions"></datalist><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Fetch</button></div></div>
-                <div class="set-row"><span>API Base</span><input id="setSleepApiBase" type="text" /></div>
-                <div class="set-row"><span>Access Key</span><div class="set-wide-row"><input id="setSleepApiKey" type="password" autocomplete="off" /><button id="btnClearSleepKey" type="button" class="btn btn-sm">Clear</button></div></div>
-                <div id="sleepKeyHint" class="set-status"></div>
-                <div class="set-row"><span>Max Items / Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
-                <div class="set-row"><span>Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
-                <div class="set-row"><span>Timeout (s)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
-              </div>
-              <div class="set-row"><span>Sleep Window Start (h)</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
-              <div class="set-row"><span>Sleep Window End (h)</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
-              <div class="set-btn-row">
-                <button id="btnSaveSleepModel" type="button" class="btn">Save Sleep</button>
-                <button id="btnTestSleepModel" type="button" class="btn">Test LLM</button>
+            <div class="cp-subpane hidden" data-cp-subpane="sleep">
+              <div class="cp-card">
+                <div class="cp-card-title">Sleep LLM (Keys &amp; Limits)</div>
+                <div id="paneSetSleep" class="set-pane">
+                  <div id="sleepLlmFields">
+                    <div class="set-row"><span>Available Models</span><div class="set-wide-row"><datalist id="sleepModelOptions"></datalist><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Fetch Model List</button></div></div>
+                    <div class="set-row"><span>Access Key</span><div class="set-wide-row"><input id="setSleepApiKey" type="password" autocomplete="off" /><button id="btnClearSleepKey" type="button" class="btn btn-sm">Clear</button></div></div>
+                    <div id="sleepKeyHint" class="set-status"></div>
+                    <div class="set-row"><span>Max Items / Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
+                    <div class="set-row"><span>Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
+                    <div class="set-row"><span>Timeout (s)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
+                  </div>
+                  <div class="set-row"><span>Sleep Window Start (h)</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row"><span>Sleep Window End (h)</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
+                </div>
               </div>
             </div>
 
-            <div id="paneSetCuriosity" class="set-pane hidden">
-              <div class="set-sec">// PROACTIVE CURIOSITY</div>
-              <div class="set-row"><span>Enable Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
-              <div class="set-row"><span>Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
-              <div class="set-row"><span>Max Runs / Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
-              <div class="set-row"><span>Max Follow-Up Depth</span><input id="setCuriosityMaxHop" type="number" min="1" max="5" step="1" /></div>
-              <div class="set-row"><span>Score Cap (<span id="valCuriosityScoreCap">0.62</span>)</span><input id="setCuriosityScoreCap" type="range" min="0.2" max="1.0" step="0.02" /></div>
-              <div class="set-row"><span>Min Importance (<span id="valCuriosityMinSal">0.45</span>)</span><input id="setCuriosityMinSalience" type="range" min="0.0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Max Thin-Stub Edges</span><input id="setCuriosityMaxStubEdges" type="number" min="0" max="10" step="1" /></div>
-              <div class="set-row"><span>Initial Trust (<span id="valCuriosityInitTrust">0.65</span>)</span><input id="setCuriosityInitTrust" type="range" min="0.1" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Run Only When Idle</span><input id="setCuriosityIdleOnly" type="checkbox" /></div>
-              <div class="set-row"><span>Dream Questions in Sleep</span><input id="setCuriosityDreamInSleep" type="checkbox" /></div>
-              <div class="set-row"><span>Autonomy</span><select id="setCuriosityAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose Research</option><option value="auto_act">Auto Act</option></select></div>
-              <div class="set-row"><span>Temperament</span><select id="setCuriosityTemperament"><option value="curious">Curious</option><option value="craftsman">Craftsman</option><option value="synthesizer">Synthesizer</option><option value="blank_slate">Blank Slate</option></select></div>
-              <div class="set-row"><span>Self-Model Enabled</span><input id="setSelfModelEnabled" type="checkbox" /></div>
+            <div class="cp-subpane hidden" data-cp-subpane="privacy">
+              <div class="cp-card">
+                <div class="cp-card-title">Privacy &amp; Retrace Defaults</div>
+                <div id="paneSetViewer" class="set-pane">
+                  <div class="set-row"><span>Hide Sensitive Text (Privacy)</span><input id="setDefDemoRedact" type="checkbox" /></div>
+                  <div class="cp-adv-block">
+                    <div class="set-sec">// RETRACE PLAYBACK DEFAULTS</div>
+                    <div class="set-row"><span>Default Ride Speed (<span id="valDefRideSpeed">0.50</span>×)</span><input id="setDefRideSpeed" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /></div>
+                    <div class="set-row"><span>Default Retrace Camera</span><select id="setDefRideCam"><option value="ride">Ride Along Path</option><option value="orbit">Free Orbit Camera</option></select></div>
+                    <div class="set-row"><span>Show Region Signal Lines</span><input id="setDefRideLines" type="checkbox" checked /></div>
+                    <div class="set-row"><span>Loop Playback by Default</span><input id="setDefRideLoop" type="checkbox" /></div>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div id="paneSetHarnesses" class="set-pane hidden">
-              <div style="display:flex;align-items:center;justify-content:space-between;">
-                <div class="set-sec" style="margin:4px 0;">// HARNESSES</div>
-                <button id="btnRefreshHarnesses" type="button" class="btn btn-sm">↻ Rescan</button>
+            <div class="cp-subpane hidden" data-cp-subpane="recall">
+              <div class="cp-card">
+                <div class="cp-card-title">Recall &amp; Ranking</div>
+                <div id="paneSetRecall" class="set-pane">
+                  <div class="set-sec">// BRAIN REGION SEARCH WEIGHTS</div>
+                  <div class="set-row"><span>Neocortex (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Occipital (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Temporal (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Hippocampus (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Corpus Callosum (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Basal Ganglia (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row"><span>Amygdala (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-sec">// RANKING &amp; LINKS</div>
+                  <div class="set-row"><span>Default Recall Depth</span><select id="setRecallDepth"><option value="fast">Fast</option><option value="deep">Deep</option></select></div>
+                  <div class="set-row"><span>Rerank Candidate Limit</span><input id="setRerankTopN" type="number" min="5" max="100" step="1" /></div>
+                  <div class="set-row"><span>Convergence Bonus (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Spreading Activation (<span id="valBetaSpread">0.30</span>)</span><input id="setBetaSpread" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Result Diversity (<span id="valMmrLambda">0.72</span>)</span><input id="setMmrLambda" type="range" min="0.2" max="1.0" step="0.02" /></div>
+                  <div class="set-row"><span>Min Reranker Score (<span id="valMinRerank">0.15</span>)</span><input id="setMinRerank" type="range" min="0" max="0.9" step="0.05" /></div>
+                  <div class="set-row"><span>Context Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
+                  <div class="set-row"><span>Max Playbooks Packed</span><input id="setMaxPlaybooks" type="number" min="1" max="16" step="1" /></div>
+                  <div class="set-row"><span>Link Threshold (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
+                  <div class="set-row"><span>Near-Dup Threshold (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
+                  <div class="set-row"><span>Media Importance (<span id="valMediaSalience">0.55</span>)</span><input id="setMediaSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Same-Event Window (s)</span><input id="setMediaSameEvent" type="number" min="10" max="86400" step="60" /></div>
+                  <div class="set-row"><span>Voice Activity Detection</span><input id="setMediaVad" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Automatic Face Linking</span><input id="setFacesAutoLink" type="checkbox" /></div>
+                  <div class="set-row"><span>Face Threshold (<span id="valFacesThresh">0.62</span>)</span><input id="setFacesThreshold" type="range" min="0.30" max="0.95" step="0.01" /></div>
+                </div>
               </div>
-              <div id="harnessGrid" class="harness-grid"></div>
-              <div class="set-row"><span>Executor</span><select id="setAttExecutor"><option value="none">None</option><option value="hermes">Hermes</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="gemini-cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="pi">Pi</option><option value="antigravity">Antigravity</option><option value="openclaw">OpenClaw</option><option value="webhook">Webhook</option><option value="custom">Custom</option></select></div>
-              <div class="set-row"><span>Hermes Profile</span><select id="setAttHermesProfile"><option value="">Default</option></select></div>
-              <div class="set-row"><span>Stream Hermes Desktop</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
-              <div class="set-row"><span>Hermes --yolo</span><input id="setAttHermesYolo" type="checkbox" /></div>
-              <div class="set-row"><span>Desktop Chat Target</span><select id="setAttHermesSessionMode"><option value="per_poke">Per Poke</option><option value="bot_chat">Bot Chat</option></select></div>
-              <div class="set-row"><span>Binary Path</span><input id="setAttBin" type="text" /></div>
-              <div class="set-row"><span>Model Override</span><input id="setAttModel" type="text" /></div>
-              <div class="set-row"><span>Extra Args</span><input id="setAttArgs" type="text" /></div>
-              <div class="set-row"><span>Webhook URL</span><input id="setAttWebhook" type="text" /></div>
-              <div class="set-row"><span>Custom Cmd</span><input id="setAttCmd" type="text" /></div>
-              <div class="set-btn-row">
-                <button id="btnTestExecDry" type="button" class="btn btn-sm">Preview</button>
-                <button id="btnTestExecLive" type="button" class="btn btn-sm btn-accent">Live Test</button>
-                <button id="btnOpenHermesDesktop" type="button" class="btn btn-sm">Desktop</button>
-                <button id="btnCopyMcpSnippet" type="button" class="btn btn-sm">Copy MCP</button>
-              </div>
-              <div id="attTestStatus" class="set-status"></div>
             </div>
 
-            <div id="paneSetAlerts" class="set-pane hidden">
-              <div class="set-sec">// ATTENTION &amp; ALERTS</div>
-              <div class="set-row"><span>Enable Attention Layer</span><input id="setAttEnabled" type="checkbox" /></div>
-              <div class="set-row"><span>Autonomy</span><select id="setAttAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose First</option><option value="auto_act">Automatic Action</option></select></div>
-              <div class="set-row"><span>Desktop Notifications</span><input id="setAttDesktopNotify" type="checkbox" /></div>
-              <div class="set-row"><span>Notify Command</span><input id="setAttNotifyCmd" type="text" /></div>
-              <div class="set-row"><span>Quiet Start (h)</span><input id="setAttQuietStart" type="number" min="0" max="23" step="1" /></div>
-              <div class="set-row"><span>Quiet End (h)</span><input id="setAttQuietEnd" type="number" min="0" max="23" step="1" /></div>
-              <div class="set-row"><span>Ignore Quiet Hours</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
-              <div class="set-row"><span>Check Interval (s)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
-              <div class="set-row"><span>Max / Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
-              <div class="set-row"><span>Max Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
-              <div class="set-row"><span>Max Agents (Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
-              <div class="set-row"><span>Cooldown (h)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
-              <div class="set-row"><span>Min Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Max Retries</span><input id="setAttMaxAttempts" type="number" min="1" max="20" step="1" /></div>
-              <div class="set-row"><span>Wait Timeout (s)</span><input id="setAttTimeoutSecs" type="number" min="60" max="7200" step="60" /></div>
-              <div class="set-row"><span>Stall Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
-              <div class="set-btn-row">
-                <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent">▶ Process Queue</button>
-                <button id="btnTestNotify" type="button" class="btn btn-sm">🔔 Test Notify</button>
+            <div class="cp-subpane hidden" data-cp-subpane="curiosity">
+              <div class="cp-card">
+                <div class="cp-card-title">Proactive Curiosity</div>
+                <div id="paneSetCuriosity" class="set-pane">
+                  <div class="set-row"><span>Enable Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
+                  <div class="set-row"><span>Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
+                  <div class="set-row"><span>Max Runs / Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
+                  <div class="set-row"><span>Max Follow-Up Depth</span><input id="setCuriosityMaxHop" type="number" min="1" max="5" step="1" /></div>
+                  <div class="set-row"><span>Score Cap (<span id="valCuriosityScoreCap">0.62</span>)</span><input id="setCuriosityScoreCap" type="range" min="0.2" max="1.0" step="0.02" /></div>
+                  <div class="set-row"><span>Min Importance (<span id="valCuriosityMinSal">0.45</span>)</span><input id="setCuriosityMinSalience" type="range" min="0.0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Max Thin-Stub Edges</span><input id="setCuriosityMaxStubEdges" type="number" min="0" max="10" step="1" /></div>
+                  <div class="set-row"><span>Initial Trust (<span id="valCuriosityInitTrust">0.65</span>)</span><input id="setCuriosityInitTrust" type="range" min="0.1" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Run Only When Idle</span><input id="setCuriosityIdleOnly" type="checkbox" /></div>
+                  <div class="set-row"><span>Dream Questions in Sleep</span><input id="setCuriosityDreamInSleep" type="checkbox" /></div>
+                  <div class="set-row"><span>Autonomy</span><select id="setCuriosityAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose Research</option><option value="auto_act">Auto Act</option></select></div>
+                  <div class="set-row"><span>Temperament</span><select id="setCuriosityTemperament"><option value="curious">Curious</option><option value="craftsman">Craftsman</option><option value="synthesizer">Synthesizer</option><option value="blank_slate">Blank Slate</option></select></div>
+                  <div class="set-row"><span>Self-Model Enabled</span><input id="setSelfModelEnabled" type="checkbox" /></div>
+                </div>
               </div>
-              <div id="attNotifyStatus" class="set-status"></div>
             </div>
 
-            <div id="paneSetSystem" class="set-pane hidden">
-              <div class="set-sec">// MASTERY GATE &amp; SYSTEM</div>
-              <div class="set-row"><span>Min Successful Uses</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
-              <div class="set-row"><span>Min Separate Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
-              <div class="set-row"><span>Min Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
-              <div class="set-row"><span>Max Fail Ratio (<span id="valMaxFailRatio">0.20</span>)</span><input id="setMaxFailRatio" type="range" min="0.05" max="0.95" step="0.05" /></div>
-              <div class="set-row"><span>Quarantine Trust</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
-              <div class="set-row"><span>Session Watcher</span><input id="setAmbEnabled" type="checkbox" /></div>
-              <div class="set-row"><span>Watcher Poll (s)</span><input id="setAmbPoll" type="number" min="3" max="3600" step="5" /></div>
-              <div class="set-row"><span>Min Importance (<span id="valAmbSalience">0.55</span>)</span><input id="setAmbSalience" type="range" min="0" max="1.0" step="0.05" /></div>
-              <div class="set-row"><span>Auto Extract Lessons</span><input id="setAmbExtractLessons" type="checkbox" checked /></div>
-              <div class="set-row"><span>Auto Extract Alerts</span><input id="setAmbExtractPokes" type="checkbox" checked /></div>
-              <div class="set-row"><span>Auto Extract Failures</span><input id="setAmbExtractSim" type="checkbox" checked /></div>
-              <div class="set-row"><span>Enable Optimizer</span><input id="setRsiEnabled" type="checkbox" /></div>
-              <div class="set-row"><span>Tune During Sleep</span><input id="setRsiAutoSleep" type="checkbox" /></div>
-              <div class="set-row"><span>Auto-Apply Weights</span><input id="setRsiAutoApply" type="checkbox" /></div>
-              <div class="set-row"><span>Max Held-Out Drop (<span id="valRsiMaxDrop">0.01</span>)</span><input id="setRsiMaxDrop" type="range" min="0" max="0.2" step="0.005" /></div>
-              <div class="set-row"><span>Latency Budget (ms)</span><input id="setRsiLatency" type="number" min="5" max="500" step="5" /></div>
-              <div class="set-row"><span>Allow Prompt Evo</span><input id="setRsiPromptEvo" type="checkbox" checked /></div>
-              <div class="set-row"><span>Allow Verifier Synth</span><input id="setRsiVerifierSynth" type="checkbox" checked /></div>
-              <div class="set-row"><span>Inference Provider</span><select id="setInferProvider"><option value="cpu_builtin">CPU Built-In</option><option value="switchgear">Switchgear</option><option value="ollama">Ollama</option><option value="openai_compatible">OpenAI-Compat</option><option value="openai">OpenAI</option></select></div>
-              <div class="set-row"><span>Embedding Model</span><input id="setInferEmbedModel" type="text" /></div>
-              <div class="set-row"><span>Reranker Model</span><input id="setInferRerankModel" type="text" /></div>
-              <div class="set-row"><span>Inference API Base</span><input id="setInferApiBase" type="text" /></div>
-              <div class="set-row"><span>Inference Timeout (s)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
-              <div class="set-row"><span>Deadline Grace (h)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
-              <div class="set-row"><span>Archive Period (yr)</span><input id="setRetYears" type="number" min="1" max="20" step="1" /></div>
-              <div class="set-row"><span>Raw Retention (days)</span><input id="setRetRawDays" type="number" min="1" max="3650" step="5" /></div>
-              <div class="set-row"><span>Min Value Score (<span id="valValueMinScore">0.15</span>)</span><input id="setValueMinScore" type="range" min="0" max="1.0" step="0.05" /></div>
+            <div class="cp-subpane hidden" data-cp-subpane="harnesses">
+              <div class="cp-card">
+                <div class="cp-card-title">Agent Harnesses</div>
+                <div id="paneSetHarnesses" class="set-pane">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <div class="set-sec" style="margin:4px 0;">// HARNESSES</div>
+                    <button id="btnRefreshHarnesses" type="button" class="btn btn-sm">↻ Rescan</button>
+                  </div>
+                  <div id="harnessGrid" class="harness-grid"></div>
+                  <div class="set-row"><span>Executor</span><select id="setAttExecutor"><option value="none">None</option><option value="hermes">Hermes</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="gemini-cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="pi">Pi</option><option value="antigravity">Antigravity</option><option value="openclaw">OpenClaw</option><option value="webhook">Webhook</option><option value="custom">Custom</option></select></div>
+                  <div class="set-row"><span>Hermes Profile</span><select id="setAttHermesProfile"><option value="">Default</option></select></div>
+                  <div class="set-row"><span>Stream Hermes Desktop</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Hermes --yolo</span><input id="setAttHermesYolo" type="checkbox" /></div>
+                  <div class="set-row"><span>Desktop Chat Target</span><select id="setAttHermesSessionMode"><option value="per_poke">Per Poke</option><option value="bot_chat">Bot Chat</option></select></div>
+                  <div class="set-row"><span>Binary Path</span><input id="setAttBin" type="text" /></div>
+                  <div class="set-row"><span>Model Override</span><input id="setAttModel" type="text" /></div>
+                  <div class="set-row"><span>Extra Args</span><input id="setAttArgs" type="text" /></div>
+                  <div class="set-row"><span>Webhook URL</span><input id="setAttWebhook" type="text" /></div>
+                  <div class="set-row"><span>Custom Cmd</span><input id="setAttCmd" type="text" /></div>
+                  <div class="set-btn-row">
+                    <button id="btnTestExecDry" type="button" class="btn btn-sm">Preview</button>
+                    <button id="btnTestExecLive" type="button" class="btn btn-sm btn-accent">Live Test</button>
+                    <button id="btnOpenHermesDesktop" type="button" class="btn btn-sm">Desktop</button>
+                    <button id="btnCopyMcpSnippet" type="button" class="btn btn-sm">Copy MCP</button>
+                  </div>
+                  <div id="attTestStatus" class="set-status"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cp-subpane hidden" data-cp-subpane="alerts">
+              <div class="cp-card">
+                <div class="cp-card-title">Attention &amp; Alerts</div>
+                <div id="paneSetAlerts" class="set-pane">
+                  <div class="set-row"><span>Enable Attention Layer</span><input id="setAttEnabled" type="checkbox" /></div>
+                  <div class="set-row"><span>Autonomy</span><select id="setAttAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose First</option><option value="auto_act">Automatic Action</option></select></div>
+                  <div class="set-row"><span>Desktop Notifications</span><input id="setAttDesktopNotify" type="checkbox" /></div>
+                  <div class="set-row"><span>Notify Command</span><input id="setAttNotifyCmd" type="text" /></div>
+                  <div class="set-row"><span>Quiet Start (h)</span><input id="setAttQuietStart" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row"><span>Quiet End (h)</span><input id="setAttQuietEnd" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row"><span>Ignore Quiet Hours</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
+                  <div class="set-row"><span>Check Interval (s)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
+                  <div class="set-row"><span>Max / Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row"><span>Max Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+                  <div class="set-row"><span>Max Agents (Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+                  <div class="set-row"><span>Cooldown (h)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
+                  <div class="set-row"><span>Min Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Max Retries</span><input id="setAttMaxAttempts" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row"><span>Wait Timeout (s)</span><input id="setAttTimeoutSecs" type="number" min="60" max="7200" step="60" /></div>
+                  <div class="set-row"><span>Stall Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
+                  <div class="set-btn-row">
+                    <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent">▶ Process Queue</button>
+                    <button id="btnTestNotify" type="button" class="btn btn-sm">🔔 Test Notify</button>
+                  </div>
+                  <div id="attNotifyStatus" class="set-status"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cp-subpane hidden" data-cp-subpane="system">
+              <div class="cp-card">
+                <div class="cp-card-title">Mastery Gate &amp; System</div>
+                <div id="paneSetSystem" class="set-pane">
+                  <div class="set-row"><span>Min Successful Uses</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
+                  <div class="set-row"><span>Min Separate Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
+                  <div class="set-row"><span>Min Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
+                  <div class="set-row"><span>Max Fail Ratio (<span id="valMaxFailRatio">0.20</span>)</span><input id="setMaxFailRatio" type="range" min="0.05" max="0.95" step="0.05" /></div>
+                  <div class="set-row"><span>Quarantine Trust</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
+                  <div class="set-row"><span>Session Watcher</span><input id="setAmbEnabled" type="checkbox" /></div>
+                  <div class="set-row"><span>Watcher Poll (s)</span><input id="setAmbPoll" type="number" min="3" max="3600" step="5" /></div>
+                  <div class="set-row"><span>Min Importance (<span id="valAmbSalience">0.55</span>)</span><input id="setAmbSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row"><span>Auto Extract Lessons</span><input id="setAmbExtractLessons" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Auto Extract Alerts</span><input id="setAmbExtractPokes" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Auto Extract Failures</span><input id="setAmbExtractSim" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Enable Optimizer</span><input id="setRsiEnabled" type="checkbox" /></div>
+                  <div class="set-row"><span>Tune During Sleep</span><input id="setRsiAutoSleep" type="checkbox" /></div>
+                  <div class="set-row"><span>Auto-Apply Weights</span><input id="setRsiAutoApply" type="checkbox" /></div>
+                  <div class="set-row"><span>Max Held-Out Drop (<span id="valRsiMaxDrop">0.01</span>)</span><input id="setRsiMaxDrop" type="range" min="0" max="0.2" step="0.005" /></div>
+                  <div class="set-row"><span>Latency Budget (ms)</span><input id="setRsiLatency" type="number" min="5" max="500" step="5" /></div>
+                  <div class="set-row"><span>Allow Prompt Evo</span><input id="setRsiPromptEvo" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Allow Verifier Synth</span><input id="setRsiVerifierSynth" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Inference Provider</span><select id="setInferProvider"><option value="cpu_builtin">CPU Built-In</option><option value="switchgear">Switchgear</option><option value="ollama">Ollama</option><option value="openai_compatible">OpenAI-Compat</option><option value="openai">OpenAI</option></select></div>
+                  <div class="set-row"><span>Embedding Model</span><input id="setInferEmbedModel" type="text" /></div>
+                  <div class="set-row"><span>Reranker Model</span><input id="setInferRerankModel" type="text" /></div>
+                  <div class="set-row"><span>Inference API Base</span><input id="setInferApiBase" type="text" /></div>
+                  <div class="set-row"><span>Inference Timeout (s)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
+                  <div class="set-row"><span>Deadline Grace (h)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
+                  <div class="set-row"><span>Archive Period (yr)</span><input id="setRetYears" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row"><span>Raw Retention (days)</span><input id="setRetRawDays" type="number" min="1" max="3650" step="5" /></div>
+                  <div class="set-row"><span>Min Value Score (<span id="valValueMinScore">0.15</span>)</span><input id="setValueMinScore" type="range" min="0" max="1.0" step="0.05" /></div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -464,18 +646,35 @@
         </div>
       </section>
 
-      <!-- TAB 5: DREAM LAB (ADVANCED) -->
+      <!-- TAB 2: DREAM LAB & LIVE LOGS -->
       <section class="cp-pane hidden" data-cp-pane="dreamlab">
-        <div class="cp-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="cp-card-title">Dream Runs &amp; Rollback</span>
-            <div style="display:flex;gap:6px;">
-              <button id="btnDreamLabAudit" class="btn btn-sm btn-accent">Run Collision Audit</button>
-              <button id="btnRefreshDreamRuns" class="btn btn-sm">↻</button>
+        <div class="cp-subpane" data-cp-subpane="runs">
+          <div class="cp-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="cp-card-title">Dream Runs &amp; Rollback</span>
+              <button id="btnRefreshDreamRuns" class="btn btn-sm">↻ Refresh</button>
+            </div>
+            <div id="dreamLabStatus" class="set-status"></div>
+            <div id="dreamRunsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </div>
+
+        <div class="cp-subpane hidden" data-cp-subpane="sleeplog">
+          <div class="cp-card">
+            <div class="cp-card-title">Live Sleep Consolidation Log</div>
+            <div id="sleepStatus" class="set-status"></div>
+            <div id="sleepLogWrap" class="poke-term-wrap hidden">
+              <div class="poke-term-head">
+                <span><span id="sleepLogDot" class="poke-live-dot hidden"></span>Live Sleep Log</span>
+                <span class="poke-term-btns">
+                  <button id="btnExpandSleepLog" type="button" class="btn btn-sm">⤢ Expand</button>
+                  <button id="btnPopoutSleepLog" type="button" class="btn btn-sm">↗ Pop Out</button>
+                  <button id="btnToggleSleepLog" type="button" class="btn btn-sm">Hide</button>
+                </span>
+              </div>
+              <pre id="sleepLogBox" class="poke-term"></pre>
             </div>
           </div>
-          <div id="dreamLabStatus" class="set-status"></div>
-          <div id="dreamRunsList" style="display:flex;flex-direction:column;gap:8px;"></div>
         </div>
       </section>
 
@@ -486,140 +685,129 @@
 
       <!-- TAB 7: RETRACE & SIGNALS (ADVANCED) -->
       <section class="cp-pane hidden" data-cp-pane="retrace">
-        <div class="cp-subpills">
-          <button id="subRtCalls" class="btn btn-sm btn-accent">Recall Calls</button>
-          <button id="subRtSelf" class="btn btn-sm">Self-Model</button>
-          <button id="subRtSim" class="btn btn-sm">Failure Memory</button>
-          <button id="subRtRsi" class="btn btn-sm">Optimizer</button>
+        <div class="cp-subpane" data-cp-subpane="calls">
+          <div id="rtDrawerHost" class="cp-pane">
+            <aside id="retraceDrawer" class="glass" aria-label="Retrace Calls">
+              <div class="ops-head">
+                <div>
+                  <div id="rtCount" class="rt-sub">Select a call to fly its path</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button id="btnRetraceDrawer" class="btn btn-sm hidden"></button>
+                  <button id="btnRefreshTraces" class="btn btn-sm">↻</button>
+                  <button id="btnCloseRetrace" class="btn btn-sm cp-inline-hide">✕</button>
+                </div>
+              </div>
+              <div id="rtListView" class="rt-view">
+                <div id="rtActiveBanner" class="rt-active-banner hidden">
+                  <span id="rtActiveTitle" class="rt-active-title">Active Trace</span>
+                  <button id="btnRetraceResumeDetail" class="btn btn-sm btn-accent">Stops →</button>
+                </div>
+                <input id="rtFilter" class="rt-filter" type="search" placeholder="Filter calls…" autocomplete="off" />
+                <div id="rtCallList" class="rt-call-list"></div>
+              </div>
+              <div id="rtDetailView" class="rt-view hidden">
+                <div class="rt-detail-nav">
+                  <button id="btnRetraceBack" class="btn btn-sm">← All Calls</button>
+                  <button id="btnRetraceClear" class="btn btn-sm">✕ Exit Trace</button>
+                </div>
+                <div class="rt-summary-card">
+                  <div id="rtDetailQuery" class="rt-detail-query"></div>
+                  <div id="rtDetailMeta" class="ops-card-meta"></div>
+                </div>
+                <div class="rt-sec-label">BRAIN REGION SIGNALS</div>
+                <div id="rtInternLegend" class="rt-path-pills"></div>
+                <div class="rt-sec-label">PREFRONTAL FINALISTS</div>
+                <div id="rtMemories" class="rt-memories"></div>
+              </div>
+            </aside>
+          </div>
         </div>
-        <div id="rtDrawerHost" class="cp-pane">
-          <aside id="retraceDrawer" class="glass" aria-label="Retrace Calls">
-            <div class="ops-head">
-              <div>
-                <div class="rt-title">Recall Calls (Last 50)</div>
-                <div id="rtCount" class="rt-sub">Select a call to fly its path</div>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <button id="btnRetraceDrawer" class="btn btn-sm hidden"></button>
-                <button id="btnRefreshTraces" class="btn btn-sm">↻</button>
-                <button id="btnCloseRetrace" class="btn btn-sm cp-inline-hide">✕</button>
-              </div>
-            </div>
-            <div id="rtListView" class="rt-view">
-              <div id="rtActiveBanner" class="rt-active-banner hidden">
-                <span id="rtActiveTitle" class="rt-active-title">Active Trace</span>
-                <button id="btnRetraceResumeDetail" class="btn btn-sm btn-accent">Stops →</button>
-              </div>
-              <input id="rtFilter" class="rt-filter" type="search" placeholder="Filter calls…" autocomplete="off" />
-              <div id="rtCallList" class="rt-call-list"></div>
-            </div>
-            <div id="rtDetailView" class="rt-view hidden">
-              <div class="rt-detail-nav">
-                <button id="btnRetraceBack" class="btn btn-sm">← All Calls</button>
-                <button id="btnRetraceClear" class="btn btn-sm">✕ Exit Trace</button>
-              </div>
-              <div class="rt-summary-card">
-                <div id="rtDetailQuery" class="rt-detail-query"></div>
-                <div id="rtDetailMeta" class="ops-card-meta"></div>
-              </div>
-              <div class="rt-sec-label">BRAIN REGION SIGNALS</div>
-              <div id="rtInternLegend" class="rt-path-pills"></div>
-              <div class="rt-sec-label">PREFRONTAL FINALISTS</div>
-              <div id="rtMemories" class="rt-memories"></div>
-            </div>
-          </aside>
-        </div>
-        <div id="opsHostRetrace" class="cp-pane hidden"></div>
+
+        <div class="cp-subpane hidden" data-cp-subpane="self"><div id="opsHostRtSelf" class="cp-pane"></div></div>
+        <div class="cp-subpane hidden" data-cp-subpane="sim"><div id="opsHostRtSim" class="cp-pane"></div></div>
+        <div class="cp-subpane hidden" data-cp-subpane="rsi"><div id="opsHostRtRsi" class="cp-pane"></div></div>
       </section>
 
       <!-- TAB 8: BRAINS & HELP (ADVANCED) -->
       <section class="cp-pane hidden" data-cp-pane="brains">
-        <div class="cp-subpills">
-          <button id="subBrManage" class="btn btn-sm btn-accent">Brains &amp; Packs</button>
-          <button id="subBrHelp" class="btn btn-sm">Help Guide</button>
-        </div>
         <div id="brainsHostPane" class="cp-pane">
           <div id="brainsModal" class="glass" role="dialog" aria-label="Manage Agent Brains">
             <div class="cp-inline-hide">
               <button id="btnBrainsModal" class="btn btn-sm"></button>
               <button id="btnCloseBrainsModal" class="btn btn-sm"></button>
             </div>
-            <div class="set-row" style="margin-bottom:6px;">
-              <span>Active Brain Profile</span>
-              <select id="brainSelect"><option value="core">Shared Core</option></select>
-            </div>
-            <div id="brainsModalStatus" class="set-status"></div>
-            <div class="set-sec">// REGISTERED BRAINS</div>
-            <div id="brainsList" class="brains-list"></div>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
-              <div class="set-sec" style="margin:0;">// PROJECT BRAINS</div>
-              <button id="btnSleepAllProjects" class="btn btn-sm">Sleep All Projects</button>
-            </div>
-            <div id="projectsList" class="brains-list"></div>
-            <div class="brain-create-box" style="margin-bottom:10px;">
-              <div class="brain-form-grid">
-                <label class="brain-field brain-field-wide"><span>Project Folder Path</span><input id="newProjectPath" type="text" placeholder="/path/to/project" /></label>
-                <label class="brain-field brain-field-wide"><span>Project Name (Optional)</span><input id="newProjectName" type="text" placeholder="Auto-detect" /></label>
-              </div>
-              <div class="brain-form-foot"><button id="btnAddProject" class="btn btn-accent">Attach / Init Project</button></div>
-            </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
-              <div class="set-sec" style="margin:0;">// .CTXPACK PLUGINS</div>
-              <button id="btnExportPack" class="btn btn-sm">⬇ Export .ctxpack</button>
-            </div>
-            <div class="brain-create-box" style="margin-bottom:10px;">
-              <div class="brain-form-grid">
-                <label class="brain-field brain-field-wide"><span>Pack Path or URL</span><input id="packSourceInput" type="text" /></label>
-                <label class="brain-field"><span>Upload File</span><input id="packFileInput" type="file" accept=".ctxpack,.gz" /></label>
-                <label class="brain-field"><span>Mode</span><select id="packInstallMode"><option value="sub-brain">Sub-Brain</option><option value="merge">Merge</option></select></label>
-                <label class="brain-field"><span>Name</span><input id="packInstallName" type="text" /></label>
-                <label class="brain-field"><span>Tags (CSV)</span><input id="packInstallTags" type="text" /></label>
-              </div>
-              <div class="brain-form-foot">
-                <label class="brain-chk"><input id="packTrustGraduated" type="checkbox" checked /><span>Trust Graduated</span></label>
-                <button id="btnInstallPack" class="btn btn-accent">⬆ Install Pack</button>
-              </div>
-            </div>
-            <div class="set-sec">// CREATE AGENT BRAIN</div>
-            <div class="brain-create-box">
-              <div class="brain-form-grid">
-                <label class="brain-field"><span>Name</span><input id="newBrainName" type="text" /></label>
-                <label class="brain-field"><span>Description</span><input id="newBrainDesc" type="text" /></label>
-                <label class="brain-field brain-field-wide"><span>Folder (Optional)</span><input id="newBrainPath" type="text" /></label>
-              </div>
-              <div class="brain-sublabel">Connect Hermes Profiles</div>
-              <div id="newBrainProfiles" class="brain-profile-grid"></div>
-              <div class="brain-form-foot">
-                <div class="brain-toggles">
-                  <label class="brain-chk"><input id="newBrainIsolated" type="checkbox" checked /><span>0700 Private</span></label>
-                  <label class="brain-chk"><input id="newBrainSyncTurns" type="checkbox" checked /><span>Sync Turns</span></label>
+
+            <div class="cp-subpane" data-cp-subpane="list">
+              <div id="brainsModalStatus" class="set-status"></div>
+              <div class="set-sec">// REGISTERED BRAINS</div>
+              <div id="brainsList" class="brains-list"></div>
+              <div class="set-sec" style="margin-top:8px;">// PROJECT BRAINS</div>
+              <div id="projectsList" class="brains-list"></div>
+              <div class="brain-create-box">
+                <div class="brain-form-grid">
+                  <label class="brain-field brain-field-wide"><span>Project Folder Path</span><input id="newProjectPath" type="text" placeholder="/path/to/project" /></label>
+                  <label class="brain-field brain-field-wide"><span>Project Name (Optional)</span><input id="newProjectName" type="text" placeholder="Auto-detect" /></label>
                 </div>
-                <button id="btnCreateBrain" class="btn btn-accent">Create Brain</button>
+                <div class="brain-form-foot"><button id="btnAddProject" class="btn btn-accent">Attach / Init Project</button></div>
               </div>
             </div>
-          </div>
-        </div>
-        <div id="helpHostPane" class="cp-pane hidden">
-          <div id="helpModal" class="glass" role="dialog" aria-label="Locira Help Guide">
-            <div class="cp-inline-hide">
-              <button id="btnHelpModal" class="btn btn-sm"></button>
-              <button id="btnCloseHelp" class="btn btn-sm"></button>
+
+            <div class="cp-subpane hidden" data-cp-subpane="packs">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div class="set-sec" style="margin:0;">// .CTXPACK PLUGINS</div>
+                <button id="btnExportPack" class="btn btn-sm">⬇ Export .ctxpack</button>
+              </div>
+              <div class="brain-create-box">
+                <div class="brain-form-grid">
+                  <label class="brain-field brain-field-wide"><span>Pack Path or URL</span><input id="packSourceInput" type="text" /></label>
+                  <label class="brain-field"><span>Upload File</span><input id="packFileInput" type="file" accept=".ctxpack,.gz" /></label>
+                  <label class="brain-field"><span>Mode</span><select id="packInstallMode"><option value="sub-brain">Sub-Brain</option><option value="merge">Merge</option></select></label>
+                  <label class="brain-field"><span>Name</span><input id="packInstallName" type="text" /></label>
+                  <label class="brain-field"><span>Tags (CSV)</span><input id="packInstallTags" type="text" /></label>
+                </div>
+                <div class="brain-form-foot">
+                  <label class="brain-chk"><input id="packTrustGraduated" type="checkbox" checked /><span>Trust Graduated</span></label>
+                  <button id="btnInstallPack" class="btn btn-accent">⬆ Install Pack</button>
+                </div>
+              </div>
             </div>
-            <div class="help-tabs">
-              <button id="tabHelpOverview" class="btn btn-sm btn-accent">Brain Map</button>
-              <button id="tabHelpControls" class="btn btn-sm">Controls</button>
-              <button id="tabHelpAttention" class="btn btn-sm">Attention</button>
-              <button id="tabHelpSleep" class="btn btn-sm">Sleep</button>
-              <button id="tabHelpLearning" class="btn btn-sm">Learning</button>
-              <button id="tabHelpHarnesses" class="btn btn-sm">Harnesses</button>
+
+            <div class="cp-subpane hidden" data-cp-subpane="create">
+              <div class="set-sec">// CREATE AGENT BRAIN</div>
+              <div class="brain-create-box">
+                <div class="brain-form-grid">
+                  <label class="brain-field"><span>Name</span><input id="newBrainName" type="text" /></label>
+                  <label class="brain-field"><span>Description</span><input id="newBrainDesc" type="text" /></label>
+                  <label class="brain-field brain-field-wide"><span>Folder (Optional)</span><input id="newBrainPath" type="text" /></label>
+                </div>
+                <div class="brain-sublabel">Connect Hermes Profiles</div>
+                <div id="newBrainProfiles" class="brain-profile-grid"></div>
+                <div class="brain-form-foot">
+                  <div class="brain-toggles">
+                    <label class="brain-chk"><input id="newBrainIsolated" type="checkbox" checked /><span>0700 Private</span></label>
+                    <label class="brain-chk"><input id="newBrainSyncTurns" type="checkbox" checked /><span>Sync Turns</span></label>
+                  </div>
+                  <button id="btnCreateBrain" class="btn btn-accent">Create Brain</button>
+                </div>
+              </div>
             </div>
-            <div class="help-body">
-              <div id="paneHelpOverview" class="help-pane"><div class="help-card"><h4>Dual Brain &amp; 8 Regions</h4><p>Permanent Memory (~/.locira/permanent/) + Project Memory (.locira/) across Prefrontal Cortex, Neocortex, Hippocampus, Basal Ganglia, Occipital, Temporal, Corpus Callosum, and Amygdala.</p></div></div>
-              <div id="paneHelpControls" class="help-pane hidden"><div class="help-card"><h4>3D Controls &amp; Bolts</h4><p>Left-drag to orbit, right-drag to pan, scroll to zoom. Clicking any neuron or running Recall sends a 2s electric bolt down its path (2s fade) without freezing the 3D brain.</p></div></div>
-              <div id="paneHelpAttention" class="help-pane hidden"><div class="help-card"><h4>Attention &amp; Autonomy</h4><p>Notify Only, Propose First (read-only), or Automatic Action.</p></div></div>
-              <div id="paneHelpSleep" class="help-pane hidden"><div class="help-card"><h4>Sleep &amp; Collision Audit</h4><p>Deduplicates, graduates 3/3 lessons, and runs the revolving topic-clustered collision audit.</p></div></div>
-              <div id="paneHelpLearning" class="help-pane hidden"><div class="help-card"><h4>Mastery Gate &amp; Quarantine</h4><p>3+ wins across 2+ sessions graduate to Basal Ganglia; repeated failures quarantine in Amygdala.</p></div></div>
-              <div id="paneHelpHarnesses" class="help-pane hidden"><div class="help-card"><h4>Harnesses &amp; Backups</h4><p>Auto-detects Hermes, Claude, Codex, Gemini, and others; full tar.gz backup &amp; restore supported.</p></div></div>
+
+            <div class="cp-subpane hidden" data-cp-subpane="help">
+              <div id="helpModal" class="glass" role="dialog" aria-label="Locira Help Guide">
+                <div class="cp-inline-hide">
+                  <button id="btnHelpModal" class="btn btn-sm"></button>
+                  <button id="btnCloseHelp" class="btn btn-sm"></button>
+                </div>
+                <div class="help-body">
+                  <div class="help-card"><h4>Dual Brain &amp; 8 Regions</h4><p>Permanent Memory (~/.locira/permanent/) + Project Memory (.locira/) across Prefrontal Cortex, Neocortex, Hippocampus, Basal Ganglia, Occipital, Temporal, Corpus Callosum, and Amygdala.</p></div>
+                  <div class="help-card"><h4>3D Controls &amp; 5s Bolts</h4><p>Left-drag to orbit, right-drag to pan, scroll to zoom. Clicking a neuron or running Recall fires a 2s electric bolt + 2s fade and resets cleanly after 5s without freezing. Use the bottom-left Legend to toggle individual regions, string types, or Solid strings.</p></div>
+                  <div class="help-card"><h4>Attention &amp; Autonomy</h4><p>Notify Only, Propose First (read-only), or Automatic Action.</p></div>
+                  <div class="help-card"><h4>Sleep &amp; Collision Audit</h4><p>Deduplicates, graduates 3/3 lessons, and runs the revolving topic-clustered collision audit.</p></div>
+                  <div class="help-card"><h4>Mastery Gate &amp; Quarantine</h4><p>3+ wins across 2+ sessions graduate to Basal Ganglia; repeated failures quarantine in Amygdala.</p></div>
+                  <div class="help-card"><h4>Harnesses &amp; Backups</h4><p>Auto-detects Hermes, Claude, Codex, Gemini, and others; full tar.gz backup &amp; restore supported.</p></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

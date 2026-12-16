@@ -902,6 +902,74 @@ pub struct ResearchBrief {
     pub as_of: Option<i64>,
 }
 
+impl ResearchBrief {
+    /// Format a compact, human-readable preview of what is returned to the LLM.
+    pub fn format_llm_brief_preview(&self, max_chars: usize) -> String {
+        let mut sections: Vec<String> = Vec::new();
+
+        if !self.playbooks_and_rules.is_empty() {
+            let mut lines = vec!["## Playbooks & Rules".to_string()];
+            for pb in &self.playbooks_and_rules {
+                lines.push(format!(
+                    "- **{}** [{} · {:?}]",
+                    pb.title,
+                    pb.brain_region.as_str(),
+                    pb.stage
+                ));
+                if !pb.procedure_text.trim().is_empty() {
+                    lines.push(format!("  {}", pb.procedure_text.trim()));
+                }
+                if let Some(ref anti) = pb.anti_pattern {
+                    if !anti.trim().is_empty() {
+                        lines.push(format!("  Avoid: {}", anti.trim()));
+                    }
+                }
+                if let Some(ref verify) = pb.verification_check {
+                    if !verify.trim().is_empty() {
+                        lines.push(format!("  Verify: {}", verify.trim()));
+                    }
+                }
+            }
+            sections.push(lines.join("\n"));
+        }
+
+        if !self.memories.is_empty() {
+            let mut lines = vec!["## Memories".to_string()];
+            for m in &self.memories {
+                lines.push(format!(
+                    "- **{}** [{} · score {:.2}]",
+                    m.title,
+                    m.brain_region.as_str(),
+                    m.score
+                ));
+                if !m.content.trim().is_empty() {
+                    lines.push(format!("  {}", m.content.trim()));
+                }
+            }
+            sections.push(lines.join("\n"));
+        }
+
+        if !self.warnings.is_empty() {
+            let mut lines = vec!["## Warnings".to_string()];
+            for w in &self.warnings {
+                lines.push(format!("- **{}**", w.title));
+                if !w.content.trim().is_empty() {
+                    lines.push(format!("  {}", w.content.trim()));
+                }
+            }
+            sections.push(lines.join("\n"));
+        }
+
+        let joined = sections.join("\n\n");
+        if max_chars == 0 || joined.chars().count() <= max_chars {
+            return joined;
+        }
+        let mut out: String = joined.chars().take(max_chars.saturating_sub(14)).collect();
+        out.push_str("\n… (truncated)");
+        out
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SelfTrait {
     pub id: i64,
@@ -1351,6 +1419,10 @@ pub enum TelemetryEvent {
         recall_id: String,
         total_ms: f64,
         item_count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        brief_text: Option<String>,
     },
     MemoryCreated {
         item_id: i64,
@@ -1432,6 +1504,8 @@ pub struct RecallTraceRecord {
     pub convergence_ids: Vec<i64>,
     pub selected_ids: Vec<i64>,
     pub scores: HashMap<i64, ScoreBreakdown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -61,8 +61,14 @@ enum DreamCmd {
         #[arg(long)]
         all: bool,
     },
-    /// Reject a pending Dream proposal
-    Reject { id: i64 },
+    /// Reject a pending Dream proposal (or --all)
+    Reject {
+        id: Option<i64>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        kind: Option<String>,
+    },
     /// Apply a tested repo_patch proposal
     ApplyPatch { id: i64 },
     /// Rollback a Dream run by ID
@@ -825,9 +831,16 @@ async fn main() -> Result<()> {
                         anyhow::bail!("Provide proposal <id> or --all");
                     }
                 }
-                DreamCmd::Reject { id } => {
-                    let res = store.reject_dream_proposal(id)?;
-                    println!("{}", serde_json::to_string_pretty(&res)?);
+                DreamCmd::Reject { id, all, kind } => {
+                    if all {
+                        let count = store.reject_all_pending_dream_proposals(kind.as_deref())?;
+                        println!("Rejected {} pending proposal(s)", count);
+                    } else if let Some(pid) = id {
+                        let res = store.reject_dream_proposal(pid)?;
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else {
+                        anyhow::bail!("Provide proposal <id> or --all");
+                    }
                 }
                 DreamCmd::ApplyPatch { id } => {
                     let res = store.apply_dream_repo_patch(id)?;

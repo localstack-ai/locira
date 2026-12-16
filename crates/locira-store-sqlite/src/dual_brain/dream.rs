@@ -664,6 +664,11 @@ impl DualBrainStore {
                 params![dream_run_id],
             )?;
 
+            count += tx.execute(
+                "UPDATE dream_proposals SET status = 'rejected' WHERE dream_run_id = ?1 AND status = 'pending'",
+                params![dream_run_id],
+            )?;
+
             tx.execute(
                 "UPDATE dream_runs SET status = 'rolled_back', finished_at = COALESCE(finished_at, ?1) WHERE id = ?2",
                 params![now, dream_run_id],
@@ -865,6 +870,31 @@ impl DualBrainStore {
         })?;
         rec.status = "rejected".to_string();
         Ok(rec)
+    }
+
+    pub fn reject_all_pending_dream_proposals(&self, kind_filter: Option<&str>) -> Result<usize> {
+        let mut total = 0usize;
+        let kind_clean = kind_filter.map(str::trim).filter(|s| !s.is_empty());
+        for target in [StoreTarget::Project, StoreTarget::Permanent] {
+            if let Ok(db) = self.dream_db(target) {
+                let n = db.write(|conn| {
+                    let count = if let Some(kind) = kind_clean {
+                        conn.execute(
+                            "UPDATE dream_proposals SET status = 'rejected' WHERE status = 'pending' AND kind = ?1",
+                            params![kind],
+                        )?
+                    } else {
+                        conn.execute(
+                            "UPDATE dream_proposals SET status = 'rejected' WHERE status = 'pending'",
+                            [],
+                        )?
+                    };
+                    Ok(count)
+                })?;
+                total += n;
+            }
+        }
+        Ok(total)
     }
 
     pub fn apply_dream_repo_patch(&self, proposal_id: i64) -> Result<DreamProposalRecord> {
@@ -1261,18 +1291,71 @@ mod tests {
             panic!("expected Applied");
         };
 
-        let affected = store.rollback_dream_run(StoreTarget::Permanent, run_id).unwrap();
-        assert!(affected >= 3);
-
         let db = store.dream_db(StoreTarget::Permanent).unwrap();
+        let staged_id = db
+            .write(|conn| {
+                conn.execute(
+                    "INSERT INTO dream_proposals (dream_run_id, kind, target_store, source_ids_json, proposed_item_json, reason, status, created_at)
+                     VALUES (?1, 'demote_playbook', 'permanent', '[]', '{}', 'noisy demote', 'pending', 1000)",
+                    params![run_id],
+                )?;
+                Ok(conn.last_insert_rowid())
+            })
+            .unwrap();
+
+        let affected = store.rollback_dream_run(StoreTarget::Permanent, run_id).unwrap();
+        assert!(affected >= 4);
+
         db.read(|conn| {
             let del: Option<i64> = conn.query_row("SELECT deleted_at FROM items WHERE id = ?1", params![merged_id], |r| r.get(0))?;
             assert!(del.is_some());
             let tier_a: String = conn.query_row("SELECT tier FROM items WHERE id = ?1", params![id_a], |r| r.get(0))?;
             assert_eq!(tier_a, "warm");
+            let prop_status: String = conn.query_row("SELECT status FROM dream_proposals WHERE id = ?1", params![staged_id], |r| r.get(0))?;
+            assert_eq!(prop_status, "rejected");
             Ok(())
         })
         .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_reject_all_pending_dream_proposals() {
+        let dir = std::env::temp_dir().join(format!("locira_dream_rejall_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = std::sync::Arc::new(DualBrainStore::open(&dir, None).unwrap());
+        let run_id = store.start_dream_run(StoreTarget::Permanent, "test-model").unwrap();
+        let db = store.dream_db(StoreTarget::Permanent).unwrap();
+        db.write(|conn| {
+            conn.execute(
+                "INSERT INTO dream_proposals (dream_run_id, kind, target_store, source_ids_json, proposed_item_json, reason, status, created_at)
+                 VALUES (?1, 'demote_playbook', 'permanent', '[]', '{}', 'noisy 1', 'pending', 1000)",
+                params![run_id],
+            )?;
+            conn.execute(
+                "INSERT INTO dream_proposals (dream_run_id, kind, target_store, source_ids_json, proposed_item_json, reason, status, created_at)
+                 VALUES (?1, 'supersede', 'permanent', '[]', '{}', 'real supersede', 'pending', 1001)",
+                params![run_id],
+            )?;
+            conn.execute(
+                "INSERT INTO dream_proposals (dream_run_id, kind, target_store, source_ids_json, proposed_item_json, reason, status, created_at)
+                 VALUES (?1, 'demote_playbook', 'permanent', '[]', '{}', 'already approved', 'approved', 1002)",
+                params![run_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let rejected_demotes = store.reject_all_pending_dream_proposals(Some("demote_playbook")).unwrap();
+        assert_eq!(rejected_demotes, 1);
+        assert_eq!(store.list_dream_proposals(Some("pending")).unwrap().len(), 1);
+        assert_eq!(store.list_dream_proposals(Some("approved")).unwrap().len(), 1);
+
+        let rejected_rest = store.reject_all_pending_dream_proposals(None).unwrap();
+        assert_eq!(rejected_rest, 1);
+        assert_eq!(store.list_dream_proposals(Some("pending")).unwrap().len(), 0);
+        assert_eq!(store.list_dream_proposals(Some("rejected")).unwrap().len(), 2);
+        assert_eq!(store.list_dream_proposals(Some("approved")).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

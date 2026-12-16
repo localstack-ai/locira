@@ -731,6 +731,41 @@ pub fn assign_hermes_profiles_in(
         .ok_or_else(|| anyhow::anyhow!("Brain '{brain_id}' missing after assignment"))
 }
 
+pub fn rename_brain(
+    primary_home: &Path,
+    brain_id: &str,
+    new_name: &str,
+    new_description: Option<&str>,
+) -> Result<BrainEntry> {
+    rename_brain_in(primary_home, &user_home_dir(), brain_id, new_name, new_description)
+}
+
+pub fn rename_brain_in(
+    primary_home: &Path,
+    user_home: &Path,
+    brain_id: &str,
+    new_name: &str,
+    new_description: Option<&str>,
+) -> Result<BrainEntry> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 80 {
+        bail!("Brain name must be between 1 and 80 characters");
+    }
+    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+    let entry = reg
+        .brains
+        .iter_mut()
+        .find(|b| b.id == brain_id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
+    entry.name = trimmed.to_string();
+    if let Some(desc) = new_description {
+        entry.description = desc.trim().to_string();
+    }
+    let updated = entry.clone();
+    save_registry(primary_home, &reg)?;
+    Ok(updated)
+}
+
 pub fn unregister_brain(primary_home: &Path, brain_id: &str) -> Result<BrainEntry> {
     unregister_brain_in(primary_home, &user_home_dir(), brain_id)
 }
@@ -850,6 +885,48 @@ mod tests {
         let removed = unregister_brain_in(&primary, &user_home, "legal").unwrap();
         assert_eq!(removed.id, "legal");
         assert!(user_home.join(".locira-legal").is_dir());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rename_brain_updates_display_name_in_registry() {
+        let base = std::env::temp_dir().join(format!("locira_rename_brain_{}", uuid::Uuid::now_v7()));
+        let user_home = base.join("home");
+        let primary = user_home.join(".locira");
+        std::fs::create_dir_all(&primary).unwrap();
+
+        let _ = create_brain_in(
+            &primary,
+            &user_home,
+            CreateBrainRequest {
+                id: "physics".to_string(),
+                name: Some("Physics".to_string()),
+                description: Some("Old desc".to_string()),
+                path: None,
+                isolated: Some(true),
+                hermes_profiles: Vec::new(),
+                sync_turns: None,
+            },
+        )
+        .unwrap();
+
+        assert!(rename_brain_in(&primary, &user_home, "physics", "   ", None).is_err());
+
+        let renamed = rename_brain_in(
+            &primary,
+            &user_home,
+            "physics",
+            "Quantum & Relativity",
+            Some("Updated research vault"),
+        )
+        .unwrap();
+        assert_eq!(renamed.name, "Quantum & Relativity");
+        assert_eq!(renamed.description, "Updated research vault");
+
+        let reloaded = load_or_init_registry_in(&primary, &user_home).unwrap();
+        let entry = reloaded.brains.iter().find(|b| b.id == "physics").unwrap();
+        assert_eq!(entry.name, "Quantum & Relativity");
 
         let _ = std::fs::remove_dir_all(&base);
     }

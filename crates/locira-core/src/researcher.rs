@@ -1036,39 +1036,8 @@ impl LeadResearcher {
         let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
 
         let trace_scores = score_map.clone();
-        self.telemetry
-            .emit(TelemetryEvent::RerankDone {
-                recall_id: brief_id.clone(),
-                selected_ids: selected_ids.clone(),
-                scores: score_map,
-            })
-            .await;
-        self.telemetry
-            .emit(TelemetryEvent::BriefReady {
-                recall_id: brief_id.clone(),
-                total_ms,
-                item_count: selected_ids.len(),
-            })
-            .await;
-
-        let trace_rec = RecallTraceRecord {
-            recall_id: brief_id.clone(),
-            query: req.query.clone(),
-            intent: plan.intent.as_str().to_string(),
-            source: source_str,
-            created_at: now_ts,
-            total_ms,
-            item_count: selected_ids.len(),
-            intern_hits: trace_intern_hits,
-            spreading_edges: trace_edges,
-            convergence_ids: conv_nodes,
-            selected_ids: selected_ids.clone(),
-            scores: trace_scores,
-        };
-        let _ = self.storage.record_recall_trace(&trace_rec).await;
-
-        Ok(ResearchBrief {
-            brief_id,
+        let brief = ResearchBrief {
+            brief_id: brief_id.clone(),
             intent: plan.intent.as_str().to_string(),
             rerank_skipped,
             timing_ms: BriefTiming {
@@ -1096,7 +1065,45 @@ impl LeadResearcher {
             self_context,
             active_profile: None,
             as_of: req.as_of,
-        })
+        };
+        let brief_preview = brief.format_llm_brief_preview(6000);
+        let brief_text = (!brief_preview.is_empty()).then_some(brief_preview);
+
+        self.telemetry
+            .emit(TelemetryEvent::RerankDone {
+                recall_id: brief_id.clone(),
+                selected_ids: selected_ids.clone(),
+                scores: score_map,
+            })
+            .await;
+        self.telemetry
+            .emit(TelemetryEvent::BriefReady {
+                recall_id: brief_id.clone(),
+                total_ms,
+                item_count: selected_ids.len(),
+                query: Some(req.query.clone()),
+                brief_text: brief_text.clone(),
+            })
+            .await;
+
+        let trace_rec = RecallTraceRecord {
+            recall_id: brief_id,
+            query: req.query.clone(),
+            intent: plan.intent.as_str().to_string(),
+            source: source_str,
+            created_at: now_ts,
+            total_ms,
+            item_count: selected_ids.len(),
+            intern_hits: trace_intern_hits,
+            spreading_edges: trace_edges,
+            convergence_ids: conv_nodes,
+            selected_ids,
+            scores: trace_scores,
+            brief_text,
+        };
+        let _ = self.storage.record_recall_trace(&trace_rec).await;
+
+        Ok(brief)
     }
 
     async fn match_semantic_projects(
