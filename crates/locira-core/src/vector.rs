@@ -26,13 +26,15 @@ pub fn quantize_f32_to_i8(vec: &[f32]) -> Vec<i8> {
         .collect()
 }
 
+pub fn quantize_vec(vec: &[f32]) -> Vec<i8> {
+    quantize_f32_to_i8(vec)
+}
+
 pub fn quantize_384(vec: &[f32]) -> QuantizedVec384 {
-    debug_assert_eq!(vec.len(), 384);
     QuantizedVec384(quantize_f32_to_i8(vec))
 }
 
 pub fn quantize_512(vec: &[f32]) -> QuantizedVec512 {
-    debug_assert_eq!(vec.len(), 512);
     QuantizedVec512(quantize_f32_to_i8(vec))
 }
 

@@ -827,6 +827,11 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/remember", post(post_remember))
         .route("/v1/remember/batch", post(post_remember_batch))
         .route("/v1/recall", post(post_recall))
+        .route("/v1/memory/trash", get(get_memory_trash))
+        .route("/v1/memory/purge", post(post_memory_purge))
+        .route("/v1/memory/{id}", axum::routing::delete(delete_memory_item))
+        .route("/v1/memory/{id}/restore", post(post_memory_restore))
+        .route("/v1/models/recommend", get(get_models_recommend))
         .route("/v1/attention/pokes", get(get_attention_pokes))
         .route("/v1/attention/scan", post(post_attention_scan))
         .route("/v1/attention/pokes/{id}/resolve", post(post_attention_resolve))
@@ -6049,6 +6054,183 @@ fn build_remember_request(body: HttpRememberBody) -> RememberRequest {
         region_override: None,
         metadata_json: body.metadata_json.map(|v| v.to_string()),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ForgetQuery {
+    #[serde(default)]
+    hard: bool,
+    permanent: Option<bool>,
+    brain: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TrashQuery {
+    #[serde(default = "default_trash_limit")]
+    limit: usize,
+    permanent: Option<bool>,
+    brain: Option<String>,
+}
+
+fn default_trash_limit() -> usize {
+    50
+}
+
+#[derive(Debug, Deserialize)]
+struct PurgeBody {
+    #[serde(default = "default_purge_days")]
+    older_than_days: u64,
+    permanent: Option<bool>,
+    brain: Option<String>,
+}
+
+fn default_purge_days() -> u64 {
+    30
+}
+
+async fn delete_memory_item(
+    State(st): State<ServerState>,
+    Path(id_or_uid): Path<String>,
+    Query(q): Query<ForgetQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (store, _researcher) = match st.resolve(&headers, q.brain.as_deref()) {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    let targets = match q.permanent {
+        Some(true) => vec![StoreTarget::Permanent],
+        Some(false) => vec![StoreTarget::Project],
+        None if store.project_db.is_some() => vec![StoreTarget::Project, StoreTarget::Permanent],
+        None => vec![StoreTarget::Permanent],
+    };
+    for t in targets {
+        match store.forget_item(t, &id_or_uid, q.hard) {
+            Ok(Some(rep)) => {
+                return Json(json!({ "ok": true, "report": rep })).into_response();
+            }
+            Ok(None) => continue,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": format!("Memory '{id_or_uid}' not found") })),
+    )
+        .into_response()
+}
+
+async fn get_memory_trash(
+    State(st): State<ServerState>,
+    Query(q): Query<TrashQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (store, _researcher) = match st.resolve(&headers, q.brain.as_deref()) {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    let target = q.permanent.map(|p| {
+        if p {
+            StoreTarget::Permanent
+        } else {
+            StoreTarget::Project
+        }
+    });
+    match store.list_trash(target, q.limit.clamp(1, 500)) {
+        Ok(items) => Json(json!({ "items": items })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_memory_restore(
+    State(st): State<ServerState>,
+    Path(id_or_uid): Path<String>,
+    Query(q): Query<ForgetQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let (store, _researcher) = match st.resolve(&headers, q.brain.as_deref()) {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    let targets = match q.permanent {
+        Some(true) => vec![StoreTarget::Permanent],
+        Some(false) => vec![StoreTarget::Project],
+        None if store.project_db.is_some() => vec![StoreTarget::Project, StoreTarget::Permanent],
+        None => vec![StoreTarget::Permanent],
+    };
+    for t in targets {
+        match store.restore_item(t, &id_or_uid) {
+            Ok(true) => {
+                return Json(json!({ "ok": true, "store": t.as_str(), "id": id_or_uid }))
+                    .into_response();
+            }
+            Ok(false) => continue,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": format!("Trashed memory '{id_or_uid}' not found") })),
+    )
+        .into_response()
+}
+
+async fn post_memory_purge(
+    State(st): State<ServerState>,
+    headers: HeaderMap,
+    Json(body): Json<PurgeBody>,
+) -> impl IntoResponse {
+    let (store, _researcher) = match st.resolve(&headers, body.brain.as_deref()) {
+        Ok(pair) => pair,
+        Err(resp) => return resp,
+    };
+    let target = if body.permanent.unwrap_or(false) || store.project_db.is_none() {
+        StoreTarget::Permanent
+    } else {
+        StoreTarget::Project
+    };
+    match store.purge_trash(target, body.older_than_days) {
+        Ok(purged) => Json(json!({
+            "ok": true,
+            "store": target.as_str(),
+            "purged": purged,
+            "older_than_days": body.older_than_days,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_models_recommend(State(st): State<ServerState>) -> impl IntoResponse {
+    let models_dir = st.primary_home.join("models");
+    let rec = locira_infer_onnx::recommend_hardware_profile(&models_dir);
+    let profiles = locira_infer_onnx::hardware_profiles();
+    let catalog = locira_infer_onnx::vetted_custom_models();
+    Json(json!({
+        "recommendation": rec,
+        "profiles": profiles,
+        "catalog": catalog,
+    }))
 }
 
 async fn post_remember(

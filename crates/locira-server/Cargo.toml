@@ -10,6 +10,7 @@ axum.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 locira-core = { path = "../locira-core" }
+locira-infer-onnx = { path = "../locira-infer-onnx" }
 locira-mcp = { path = "../locira-mcp" }
 locira-store-sqlite = { path = "../locira-store-sqlite" }
 mime_guess.workspace = true

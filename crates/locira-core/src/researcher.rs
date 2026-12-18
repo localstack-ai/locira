@@ -89,9 +89,12 @@ impl LeadResearcher {
             None
         };
 
+        // Only query the visual vector slab for text queries when a genuine semantic visual
+        // dual-encoder (e.g. SigLIP 2) is loaded, never against raw RGB color histograms.
         let visual_vec = if self.infer.model_ready()
             && (req.image_path.is_some()
-                || matches!(plan.intent, Intent::VisualMedia | Intent::BroadRecall))
+                || (self.infer.semantic_visual_ready()
+                    && matches!(plan.intent, Intent::VisualMedia | Intent::BroadRecall)))
         {
             self.infer.embed_visual_text(&req.query).await.ok()
         } else {

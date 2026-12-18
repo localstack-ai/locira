@@ -128,6 +128,58 @@ pub struct ReindexReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgetReport {
+    pub store: String,
+    pub item_id: i64,
+    pub uid: String,
+    pub title: String,
+    pub hard: bool,
+    pub thumbs_removed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrashItemDto {
+    pub id: i64,
+    pub uid: String,
+    pub store: String,
+    pub kind: String,
+    pub title: String,
+    pub brain_region: String,
+    pub deleted_at: i64,
+    pub updated_at: i64,
+}
+
+pub(crate) fn write_vec_text_tx(
+    conn: &Connection,
+    item_id: i64,
+    vec_i8: &[i8],
+    model_id: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO vec_text(item_id, embedding, model_id, dims) VALUES (?1, ?2, ?3, ?4)",
+        params![item_id, i8_slice_to_bytes(vec_i8), model_id, vec_i8.len() as i64],
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
+        params![item_id, quantize_i8_to_bits(vec_i8)],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_vec_visual_tx(
+    conn: &Connection,
+    item_id: i64,
+    vec_i8: &[i8],
+    model_id: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO vec_visual(item_id, embedding, model_id, dims) VALUES (?1, ?2, ?3, ?4)",
+        params![item_id, i8_slice_to_bytes(vec_i8), model_id, vec_i8.len() as i64],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ViewerEdgeDto {
     pub src: i64,
     pub dst: i64,
@@ -433,6 +485,34 @@ impl DualBrainStore {
                 let guard = self.cross_dbs.read();
                 guard.get(slot as usize).map(|(_, db)| db.clone())
             }
+        }
+    }
+
+    pub fn configured_text_model_id(&self) -> String {
+        let cfg = self.config.read();
+        if cfg.inference.provider != "cpu_builtin" && !cfg.inference.effective_api_base().is_empty() {
+            return cfg.inference.embed_model.clone();
+        }
+        if cfg.inference.embed_model != "BAAI/bge-small-en-v1.5" {
+            return cfg.inference.embed_model.clone();
+        }
+        if cfg.inference.profile.eq_ignore_ascii_case("max") {
+            return "Snowflake/snowflake-arctic-embed-l-v2.0".into();
+        }
+        "BAAI/bge-small-en-v1.5-int8".into()
+    }
+
+    pub fn configured_visual_model_id(&self) -> String {
+        let cfg = self.config.read();
+        if cfg.inference.visual_model != "color_hist"
+            && self
+                .locira_home
+                .join("models/siglip2-base-patch16-224/vision_model.onnx")
+                .exists()
+        {
+            "google/siglip2-base-patch16-224".into()
+        } else {
+            "color-layout-512-v1".into()
         }
     }
 
@@ -800,14 +880,8 @@ impl DualBrainStore {
                             .optional()?
                             .unwrap_or(false);
                         if !has_vec {
-                            tx.execute(
-                                "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                                params![eid, i8_slice_to_bytes(&vt.0)],
-                            )?;
-                            tx.execute(
-                                "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                                params![eid, quantize_i8_to_bits(&vt.0)],
-                            )?;
+                            let text_model = self.configured_text_model_id();
+                            write_vec_text_tx(&tx, eid, &vt.0, &text_model)?;
                         }
                     }
                     tx.commit()?;
@@ -884,24 +958,13 @@ impl DualBrainStore {
             )?;
 
             if let Some(vt) = vec_text {
-                let b_i8 = i8_slice_to_bytes(&vt.0);
-                let b_bin = quantize_i8_to_bits(&vt.0);
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, b_i8],
-                )?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, b_bin],
-                )?;
+                let text_model = self.configured_text_model_id();
+                write_vec_text_tx(&tx, id, &vt.0, &text_model)?;
             }
 
             if let Some(vv) = vec_visual {
-                let b_vis = i8_slice_to_bytes(&vv.0);
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, b_vis],
-                )?;
+                let vis_model = self.configured_visual_model_id();
+                write_vec_visual_tx(&tx, id, &vv.0, &vis_model)?;
             }
 
             for anchor_path in &req.file_anchors {
@@ -970,11 +1033,13 @@ impl DualBrainStore {
             Ok((id, superseded_uids))
         })?;
 
+        let text_model = self.configured_text_model_id();
+        let vis_model = self.configured_visual_model_id();
         if let Some(vt) = vec_text {
-            db.slab_upsert_text(item_id, &vt.0, req.sensitivity != Sensitivity::Normal, "");
+            db.slab_upsert_text(item_id, &vt.0, req.sensitivity != Sensitivity::Normal, &text_model);
         }
         if let Some(vv) = vec_visual {
-            db.slab_upsert_visual(item_id, &vv.0, req.sensitivity != Sensitivity::Normal, "");
+            db.slab_upsert_visual(item_id, &vv.0, req.sensitivity != Sensitivity::Normal, &vis_model);
         }
         if !superseded_uids.is_empty() {
             db.invalidate_slabs();
@@ -1206,21 +1271,13 @@ impl DualBrainStore {
             )?;
 
             if let Some(vt) = vec_text {
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, i8_slice_to_bytes(&vt.0)],
-                )?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, quantize_i8_to_bits(&vt.0)],
-                )?;
+                let text_model = self.configured_text_model_id();
+                write_vec_text_tx(&tx, id, &vt.0, &text_model)?;
             }
 
             if let Some(vv) = vec_visual {
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, i8_slice_to_bytes(&vv.0)],
-                )?;
+                let vis_model = self.configured_visual_model_id();
+                write_vec_visual_tx(&tx, id, &vv.0, &vis_model)?;
             }
 
             tx.commit()?;
@@ -1278,8 +1335,9 @@ impl DualBrainStore {
             metadata_json: req.metadata_json.clone().unwrap_or_else(|| "{}".to_string()),
         };
         if !quarantined {
+            let text_model = self.configured_text_model_id();
             if let Some(vt) = vec_text {
-                db.slab_upsert_text(item_id, &vt.0, false, "");
+                db.slab_upsert_text(item_id, &vt.0, false, &text_model);
             }
         }
         self.mirror_jsonl_if_enabled(target, &rec);
@@ -1371,14 +1429,8 @@ impl DualBrainStore {
                         .optional()?
                         .unwrap_or(false);
                     if !has_vec {
-                        tx.execute(
-                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                            params![eid, i8_slice_to_bytes(&vt.0)],
-                        )?;
-                        tx.execute(
-                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                            params![eid, quantize_i8_to_bits(&vt.0)],
-                        )?;
+                        let text_model = self.configured_text_model_id();
+                        write_vec_text_tx(&tx, eid, &vt.0, &text_model)?;
                     }
                 }
                 tx.commit()?;
@@ -1487,14 +1539,8 @@ impl DualBrainStore {
             )?;
 
             if let Some(vt) = vec_text {
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, i8_slice_to_bytes(&vt.0)],
-                )?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                    params![id, quantize_i8_to_bits(&vt.0)],
-                )?;
+                let text_model = self.configured_text_model_id();
+                write_vec_text_tx(&tx, id, &vt.0, &text_model)?;
             }
 
             tx.commit()?;
@@ -1546,8 +1592,9 @@ impl DualBrainStore {
             metadata_json: "{}".to_string(),
         };
         if !quarantined {
+            let text_model = self.configured_text_model_id();
             if let Some(vt) = vec_text {
-                db.slab_upsert_text(item_id, &vt.0, false, "");
+                db.slab_upsert_text(item_id, &vt.0, false, &text_model);
             }
         }
         self.mirror_jsonl_if_enabled(target, &rec);
@@ -1696,14 +1743,15 @@ impl DualBrainStore {
             })
             .map(|s| s != "normal")
             .unwrap_or(false);
+        let vis_model = self.configured_visual_model_id();
         db.write(|conn| {
             conn.execute(
-                "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
-                params![item_id, blob],
+                "INSERT OR REPLACE INTO vec_visual(item_id, embedding, model_id, dims) VALUES (?1, ?2, ?3, ?4)",
+                params![item_id, blob, vis_model, vec.0.len() as i64],
             )?;
             Ok(())
         })?;
-        db.slab_upsert_visual(item_id, &vec.0, is_priv, "");
+        db.slab_upsert_visual(item_id, &vec.0, is_priv, &vis_model);
         Ok(())
     }
 
@@ -2816,11 +2864,13 @@ impl DualBrainStore {
                                     })
                                     .collect();
                                 let _ = db.write(|conn| {
+                                    let text_model = self.configured_text_model_id();
                                     let tx = conn.transaction()?;
                                     for (id, b_i8, b_bin) in pairs {
+                                        let dims = b_i8.len() as i64;
                                         tx.execute(
-                                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                                            params![id, b_i8],
+                                            "INSERT OR REPLACE INTO vec_text(item_id, embedding, model_id, dims) VALUES (?1, ?2, ?3, ?4)",
+                                            params![id, b_i8, text_model, dims],
                                         )?;
                                         tx.execute(
                                             "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
@@ -3732,16 +3782,9 @@ impl DualBrainStore {
                             let txt = format!("{nt}\n{nc}");
                             if let Ok(mut vecs) = inf.embed_text_batch(&[txt.as_str()]).await {
                                 if let Some(v) = vecs.pop() {
+                                    let text_model = self.configured_text_model_id();
                                     let _ = db.write(|conn| {
-                                        conn.execute(
-                                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                                            params![dec.keep_id, i8_slice_to_bytes(&v.0)],
-                                        )?;
-                                        conn.execute(
-                                            "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                                            params![dec.keep_id, quantize_i8_to_bits(&v.0)],
-                                        )?;
-                                        Ok(())
+                                        write_vec_text_tx(conn, dec.keep_id, &v.0, &text_model)
                                     });
                                 }
                             }
@@ -3918,15 +3961,9 @@ impl DualBrainStore {
                 )?;
 
                 if let Some(ref blob) = vt {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                        params![perm_id, blob],
-                    )?;
-                    let bits = quantize_i8_to_bits(&bytes_to_i8_vec(blob));
-                    tx.execute(
-                        "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
-                        params![perm_id, bits],
-                    )?;
+                    let vec_i8 = bytes_to_i8_vec(blob);
+                    let text_model = self.configured_text_model_id();
+                    write_vec_text_tx(&tx, perm_id, &vec_i8, &text_model)?;
                 }
                 tx.commit()?;
                 Ok(())
@@ -5478,9 +5515,10 @@ impl DualBrainStore {
                 db.write(|conn| {
                     let tx = conn.transaction()?;
                     for (id, b_i8, b_bin) in pairs {
+                        let dims = b_i8.len() as i64;
                         tx.execute(
-                            "INSERT OR REPLACE INTO vec_text(item_id, embedding) VALUES (?1, ?2)",
-                            params![id, b_i8],
+                            "INSERT OR REPLACE INTO vec_text(item_id, embedding, model_id, dims) VALUES (?1, ?2, ?3, ?4)",
+                            params![id, b_i8, model_tag, dims],
                         )?;
                         tx.execute(
                             "INSERT OR REPLACE INTO vec_text_bin(item_id, embedding) VALUES (?1, ?2)",
@@ -5494,6 +5532,7 @@ impl DualBrainStore {
                     tx.commit()?;
                     Ok(())
                 })?;
+                db.invalidate_slabs();
 
                 match t {
                     StoreTarget::Permanent => perm_count += batch_n,
@@ -6196,6 +6235,322 @@ impl DualBrainStore {
 
         Ok(matches)
     }
+
+    fn is_safe_thumb_path(&self, raw_path: &str) -> Option<PathBuf> {
+        let p = PathBuf::from(raw_path);
+        let perm_thumbs = self.permanent_dir.join("thumbs");
+        let home_thumbs = self.locira_home.join("media");
+        let proj_thumbs = self.project_dir.as_ref().map(|d| d.join("thumbs"));
+        let proj_media = self.project_dir.as_ref().map(|d| d.join("media"));
+        let allowed = p.starts_with(&perm_thumbs)
+            || p.starts_with(&home_thumbs)
+            || proj_thumbs.as_ref().map(|b| p.starts_with(b)).unwrap_or(false)
+            || proj_media.as_ref().map(|b| p.starts_with(b)).unwrap_or(false);
+        if allowed && p.is_file() {
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    fn hard_delete_item_tx(conn: &Connection, item_id: i64) -> Result<()> {
+        let _ = conn.execute("DELETE FROM items_fts WHERE rowid = ?1", params![item_id]);
+        conn.execute("DELETE FROM vec_text WHERE item_id = ?1", params![item_id])?;
+        conn.execute("DELETE FROM vec_text_bin WHERE item_id = ?1", params![item_id])?;
+        conn.execute("DELETE FROM vec_visual WHERE item_id = ?1", params![item_id])?;
+        conn.execute(
+            "DELETE FROM edges WHERE src_id = ?1 OR dst_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute(
+            "DELETE FROM belief_triples WHERE item_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute(
+            "DELETE FROM evidence_log WHERE lesson_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute("DELETE FROM lessons WHERE item_id = ?1", params![item_id])?;
+        conn.execute(
+            "DELETE FROM file_anchors WHERE item_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute(
+            "DELETE FROM session_deliveries WHERE item_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute(
+            "DELETE FROM feedback_events WHERE item_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute(
+            "DELETE FROM media_assets WHERE item_id = ?1",
+            params![item_id],
+        )?;
+        conn.execute("DELETE FROM items WHERE id = ?1", params![item_id])?;
+        Ok(())
+    }
+
+    /// Resolve an item by numeric ID or UID string in a store, even if soft-deleted.
+    pub fn resolve_item_any_state(
+        &self,
+        target: StoreTarget,
+        id_or_uid: &str,
+    ) -> Result<Option<(i64, String, String, Option<i64>)>> {
+        let db = self.target_db(target)?;
+        let trimmed = id_or_uid.trim();
+        let numeric_id = trimmed.parse::<i64>().ok();
+        db.read(|conn| {
+            let row = if let Some(nid) = numeric_id {
+                conn.query_row(
+                    "SELECT id, uid, title, deleted_at FROM items WHERE id = ?1 OR uid = ?2 LIMIT 1",
+                    params![nid, trimmed],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+            } else {
+                conn.query_row(
+                    "SELECT id, uid, title, deleted_at FROM items WHERE uid = ?1 LIMIT 1",
+                    params![trimmed],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+            };
+            Ok(row)
+        })
+    }
+
+    /// Forget (soft-delete or hard-purge) a memory item by ID or UID.
+    pub fn forget_item(
+        &self,
+        target: StoreTarget,
+        id_or_uid: &str,
+        hard: bool,
+    ) -> Result<Option<ForgetReport>> {
+        let Some((item_id, uid, title, _deleted_at)) =
+            self.resolve_item_any_state(target, id_or_uid)?
+        else {
+            return Ok(None);
+        };
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp_millis();
+        let mut thumbs_removed = 0usize;
+
+        if !hard {
+            db.write(|conn| {
+                let tx = conn.transaction()?;
+                tx.execute(
+                    "UPDATE items SET deleted_at = COALESCE(deleted_at, ?1), updated_at = ?1 WHERE id = ?2",
+                    params![now, item_id],
+                )?;
+                let _ = tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![item_id]);
+                tx.commit()?;
+                Ok(())
+            })?;
+            db.slab_remove_text(item_id);
+            db.slab_remove_visual(item_id);
+        } else {
+            let thumb_paths: Vec<String> = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT COALESCE(thumb_path, '') FROM media_assets WHERE item_id = ?1",
+                )?;
+                let rows = stmt.query_map(params![item_id], |r| r.get::<_, String>(0))?;
+                Ok(rows.filter_map(|r| r.ok()).filter(|s| !s.is_empty()).collect())
+            })?;
+
+            db.write(|conn| {
+                let tx = conn.transaction()?;
+                Self::hard_delete_item_tx(&tx, item_id)?;
+                tx.commit()?;
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                Ok(())
+            })?;
+            db.slab_remove_text(item_id);
+            db.slab_remove_visual(item_id);
+
+            for tp in thumb_paths {
+                if let Some(safe) = self.is_safe_thumb_path(&tp) {
+                    if std::fs::remove_file(&safe).is_ok() {
+                        thumbs_removed += 1;
+                    }
+                }
+            }
+        }
+
+        Ok(Some(ForgetReport {
+            store: target.as_str().into(),
+            item_id,
+            uid,
+            title,
+            hard,
+            thumbs_removed,
+        }))
+    }
+
+    /// Restore a soft-deleted memory back into active FTS + vector slabs.
+    pub fn restore_item(&self, target: StoreTarget, id_or_uid: &str) -> Result<bool> {
+        let Some((item_id, _uid, _title, deleted_at)) =
+            self.resolve_item_any_state(target, id_or_uid)?
+        else {
+            return Ok(false);
+        };
+        if deleted_at.is_none() {
+            return Ok(true);
+        }
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp_millis();
+        let (sens, text_opt, vis_opt): (String, Option<(Vec<i8>, String)>, Option<(Vec<i8>, String)>) =
+            db.write(|conn| {
+                let tx = conn.transaction()?;
+                tx.execute(
+                    "UPDATE items SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
+                    params![now, item_id],
+                )?;
+                let (title, content, summary_l1, sens): (String, String, String, String) = tx
+                    .query_row(
+                        "SELECT title, COALESCE(content, ''), COALESCE(summary_l1, ''), sensitivity
+                         FROM items WHERE id = ?1",
+                        params![item_id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )?;
+                let (ocr, tr): (String, String) = tx
+                    .query_row(
+                        "SELECT COALESCE(ocr_text, ''), COALESCE(transcript_text, '')
+                         FROM media_assets WHERE item_id = ?1 LIMIT 1",
+                        params![item_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?
+                    .unwrap_or_default();
+                tx.execute(
+                    "INSERT OR REPLACE INTO items_fts(rowid, title, content, summary_l1, ocr_text, transcript_text)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![item_id, title, content, summary_l1, ocr, tr],
+                )?;
+                let vt: Option<(Vec<u8>, String)> = tx
+                    .query_row(
+                        "SELECT embedding, COALESCE(model_id, '') FROM vec_text WHERE item_id = ?1",
+                        params![item_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let vv: Option<(Vec<u8>, String)> = tx
+                    .query_row(
+                        "SELECT embedding, COALESCE(model_id, '') FROM vec_visual WHERE item_id = ?1",
+                        params![item_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                tx.commit()?;
+                Ok((
+                    sens,
+                    vt.map(|(b, m)| (bytes_to_i8_vec(&b), m)),
+                    vv.map(|(b, m)| (bytes_to_i8_vec(&b), m)),
+                ))
+            })?;
+        let is_priv = sens != "normal";
+        if let Some((v, m)) = text_opt {
+            db.slab_upsert_text(item_id, &v, is_priv, &m);
+        }
+        if let Some((v, m)) = vis_opt {
+            db.slab_upsert_visual(item_id, &v, is_priv, &m);
+        }
+        Ok(true)
+    }
+
+    pub fn list_trash(
+        &self,
+        target: Option<StoreTarget>,
+        limit: usize,
+    ) -> Result<Vec<TrashItemDto>> {
+        let targets = match target {
+            Some(t) => vec![t],
+            None => {
+                if self.project_db.is_some() {
+                    vec![StoreTarget::Project, StoreTarget::Permanent]
+                } else {
+                    vec![StoreTarget::Permanent]
+                }
+            }
+        };
+        let mut out = Vec::new();
+        for t in targets {
+            let Ok(db) = self.target_db(t) else {
+                continue;
+            };
+            let store_lbl = t.as_str().to_string();
+            let rows = db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, uid, kind, title, brain_region, deleted_at, updated_at
+                     FROM items
+                     WHERE deleted_at IS NOT NULL
+                     ORDER BY deleted_at DESC
+                     LIMIT ?1",
+                )?;
+                let mapped = stmt.query_map(params![limit as i64], |r| {
+                    Ok(TrashItemDto {
+                        id: r.get(0)?,
+                        uid: r.get(1)?,
+                        store: store_lbl.clone(),
+                        kind: r.get(2)?,
+                        title: r.get(3)?,
+                        brain_region: r.get(4)?,
+                        deleted_at: r.get(5)?,
+                        updated_at: r.get(6)?,
+                    })
+                })?;
+                Ok(mapped.filter_map(|r| r.ok()).collect::<Vec<_>>())
+            })?;
+            out.extend(rows);
+        }
+        out.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    pub fn purge_trash(&self, target: StoreTarget, older_than_days: u64) -> Result<usize> {
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp_millis();
+        let cutoff = if older_than_days == 0 {
+            i64::MAX
+        } else {
+            now.saturating_sub((older_than_days as i64).saturating_mul(86_400_000))
+        };
+        let targets: Vec<(i64, Option<String>)> = db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT i.id, m.thumb_path
+                 FROM items i
+                 LEFT JOIN media_assets m ON m.item_id = i.id
+                 WHERE i.deleted_at IS NOT NULL AND i.deleted_at <= ?1",
+            )?;
+            let mapped = stmt.query_map(params![cutoff], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(mapped.filter_map(|r| r.ok()).collect())
+        })?;
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = targets.iter().map(|(id, _)| *id).collect();
+        let count = ids.len();
+        db.write(|conn| {
+            let tx = conn.transaction()?;
+            for &id in &ids {
+                Self::hard_delete_item_tx(&tx, id)?;
+            }
+            tx.commit()?;
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            Ok(())
+        })?;
+        for (id, tp_opt) in targets {
+            db.slab_remove_text(id);
+            db.slab_remove_visual(id);
+            if let Some(tp) = tp_opt {
+                if let Some(safe) = self.is_safe_thumb_path(&tp) {
+                    let _ = std::fs::remove_file(&safe);
+                }
+            }
+        }
+        Ok(count)
+    }
 }
 
 #[async_trait]
@@ -6315,13 +6670,39 @@ impl StorageBackend for DualBrainStore {
             return Ok(Vec::new());
         };
         let q_vec = vec_i8.to_vec();
+        let fallback_model = self.configured_text_model_id();
         let intern_bit = match store {
             StoreKind::Permanent => InternId::Permanent.bit(),
             _ => InternId::Associator.bit(),
         };
 
         tokio::task::spawn_blocking(move || {
-            let raw_hits = db.search_text_slab(&q_vec, limit, include_private, None)?;
+            let meta_model: Option<String> = db
+                .read(|c| {
+                    c.query_row(
+                        "SELECT value FROM meta WHERE key = 'embed_model_id'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(Into::into)
+                })
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty());
+            let model_filter_owned = if let Some(m) = meta_model {
+                Some(m)
+            } else if q_vec.len() != 384 {
+                Some(fallback_model)
+            } else {
+                None
+            };
+            let raw_hits = db.search_text_slab(
+                &q_vec,
+                limit,
+                include_private,
+                model_filter_owned.as_deref(),
+            )?;
             Ok(raw_hits
                 .into_iter()
                 .map(|(item_id, score)| CandidateHit {
@@ -6347,8 +6728,14 @@ impl StorageBackend for DualBrainStore {
             return Ok(Vec::new());
         };
         let q_vec = vec_i8.to_vec();
+        let fallback_vis_model = self.configured_visual_model_id();
         tokio::task::spawn_blocking(move || {
-            let raw_hits = db.search_visual_slab(&q_vec, limit, include_private, None)?;
+            let model_filter = if q_vec.len() != 512 {
+                Some(fallback_vis_model.as_str())
+            } else {
+                None
+            };
+            let raw_hits = db.search_visual_slab(&q_vec, limit, include_private, model_filter)?;
             Ok(raw_hits
                 .into_iter()
                 .map(|(item_id, score)| CandidateHit {
@@ -11534,6 +11921,193 @@ mod tests {
         assert_eq!(snap_uid, uid);
         assert_eq!(snap_reg, region);
         assert_eq!(snap_title, "Project Snap Fact");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn forget_soft_restore_and_hard_purge_clean_all_tables_and_thumbs() {
+        let base = std::env::temp_dir().join(format!("locira_forget_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let orig_dir = base.join("user_originals");
+        std::fs::create_dir_all(&orig_dir).unwrap();
+        let user_orig = orig_dir.join("screenshot.png");
+        std::fs::write(&user_orig, b"user-original-bytes").unwrap();
+
+        let store = DualBrainStore::open(&home, None).unwrap();
+        let thumb_file = store.permanent_dir.join("thumbs/item1_thumb.jpg");
+        std::fs::create_dir_all(thumb_file.parent().unwrap()).unwrap();
+        std::fs::write(&thumb_file, b"thumb-bytes").unwrap();
+
+        let vec_t = QuantizedVec384(vec![15i8; 384]);
+        let vec_v = QuantizedVec512(vec![12i8; 512]);
+        let (target, id, uid, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Image,
+                    origin: Origin::UserExplicit,
+                    title: "Forgettable Screenshot".into(),
+                    content: "Contains temporary deployment debug token".into(),
+                    permanent: true,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                Some(&vec_t),
+                Some(&vec_v),
+            )
+            .unwrap();
+        store
+            .register_media_asset(
+                target,
+                id,
+                "image",
+                "image/png",
+                &user_orig.display().to_string(),
+                "deadbeef",
+                None,
+                Some(100),
+                Some(100),
+                None,
+                Some(&thumb_file.display().to_string()),
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Verify model_id & dims tagged on vec_text and vec_visual
+        let (t_model, t_dims, v_dims): (String, i64, i64) = store
+            .permanent_db
+            .read(|c| {
+                let (tm, td): (String, i64) = c.query_row(
+                    "SELECT model_id, dims FROM vec_text WHERE item_id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let vd: i64 = c.query_row(
+                    "SELECT dims FROM vec_visual WHERE item_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                Ok((tm, td, vd))
+            })
+            .unwrap();
+        assert!(!t_model.is_empty());
+        assert_eq!(t_dims, 384);
+        assert_eq!(v_dims, 512);
+
+        // Soft delete hides from FTS/slabs and moves to trash
+        let soft_rep = store.forget_item(target, &uid, false).unwrap().unwrap();
+        assert!(!soft_rep.hard);
+        assert!(store
+            .query_fts(StoreKind::Permanent, "Forgettable", 10, true)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .query_vec_text(StoreKind::Permanent, &vec_t.0, 10, true)
+            .await
+            .unwrap()
+            .is_empty());
+        let trash = store.list_trash(Some(target), 20).unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].id, id);
+
+        // Restore makes it searchable again
+        assert!(store.restore_item(target, &id.to_string()).unwrap());
+        assert!(store.list_trash(Some(target), 20).unwrap().is_empty());
+        assert_eq!(
+            store
+                .query_fts(StoreKind::Permanent, "Forgettable", 10, true)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .query_vec_text(StoreKind::Permanent, &vec_t.0, 10, true)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Hard delete removes all rows + Locira thumb while never deleting user's original image
+        let hard_rep = store.forget_item(target, &id.to_string(), true).unwrap().unwrap();
+        assert!(hard_rep.hard);
+        assert_eq!(hard_rep.thumbs_removed, 1);
+        assert!(!thumb_file.exists());
+        assert!(user_orig.exists(), "User original file must NEVER be deleted");
+
+        let counts: (i64, i64, i64, i64) = store
+            .permanent_db
+            .read(|c| {
+                let c_items: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM items WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                let c_fts: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM items_fts WHERE rowid = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                let c_vt: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM vec_text WHERE item_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                let c_med: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM media_assets WHERE item_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                Ok((c_items, c_fts, c_vt, c_med))
+            })
+            .unwrap();
+        assert_eq!(counts, (0, 0, 0, 0));
+
+        // Soft-delete another item and test purge_trash(days = 0)
+        let (_, id2, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Purge Me Later".into(),
+                    content: "Trash item".into(),
+                    permanent: true,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        store.forget_item(target, &id2.to_string(), false).unwrap();
+        assert_eq!(store.purge_trash(target, 0).unwrap(), 1);
+        assert!(store.list_trash(Some(target), 20).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }

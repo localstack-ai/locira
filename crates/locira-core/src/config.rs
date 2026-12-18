@@ -319,19 +319,39 @@ impl AttentionSection {
 #[serde(default)]
 pub struct InferenceSection {
     pub provider: String,
+    #[serde(default = "default_inference_profile")]
+    pub profile: String,
     pub embed_model: String,
     pub rerank_model: String,
+    #[serde(default)]
+    pub visual_model: String,
+    #[serde(default = "default_caption_provider")]
+    pub caption_provider: String,
+    #[serde(default)]
+    pub embed_dims: usize,
     pub api_base: String,
     pub api_key: String,
     pub timeout_secs: u64,
+}
+
+fn default_inference_profile() -> String {
+    "lite".into()
+}
+
+fn default_caption_provider() -> String {
+    "off".into()
 }
 
 impl Default for InferenceSection {
     fn default() -> Self {
         Self {
             provider: "cpu_builtin".into(),
+            profile: "lite".into(),
             embed_model: "BAAI/bge-small-en-v1.5".into(),
             rerank_model: "ms-marco-MiniLM-L-6-v2".into(),
+            visual_model: "color-layout-512-v1".into(),
+            caption_provider: "off".into(),
+            embed_dims: 0,
             api_base: String::new(),
             api_key: String::new(),
             timeout_secs: 15,
@@ -1125,12 +1145,28 @@ impl LociraConfig {
             serde_json::json!(self.inference.provider),
         );
         m.insert(
+            "inference.profile".into(),
+            serde_json::json!(self.inference.profile),
+        );
+        m.insert(
             "inference.embed_model".into(),
             serde_json::json!(self.inference.embed_model),
         );
         m.insert(
             "inference.rerank_model".into(),
             serde_json::json!(self.inference.rerank_model),
+        );
+        m.insert(
+            "inference.visual_model".into(),
+            serde_json::json!(self.inference.visual_model),
+        );
+        m.insert(
+            "inference.caption_provider".into(),
+            serde_json::json!(self.inference.caption_provider),
+        );
+        m.insert(
+            "inference.embed_dims".into(),
+            serde_json::json!(self.inference.embed_dims),
         );
         m.insert(
             "inference.api_base".into(),
@@ -1661,6 +1697,14 @@ impl LociraConfig {
                         }
                     }
                 }
+                "inference.profile" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "lite" | "standard" | "max" | "custom") {
+                            self.inference.profile = norm;
+                        }
+                    }
+                }
                 "inference.embed_model" => {
                     if let Some(s) = v.as_str() {
                         self.inference.embed_model = s.trim().to_string();
@@ -1669,6 +1713,24 @@ impl LociraConfig {
                 "inference.rerank_model" => {
                     if let Some(s) = v.as_str() {
                         self.inference.rerank_model = s.trim().to_string();
+                    }
+                }
+                "inference.visual_model" => {
+                    if let Some(s) = v.as_str() {
+                        self.inference.visual_model = s.trim().to_string();
+                    }
+                }
+                "inference.caption_provider" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "off" | "florence2" | "llm") {
+                            self.inference.caption_provider = norm;
+                        }
+                    }
+                }
+                "inference.embed_dims" => {
+                    if let Some(n) = v.as_u64() {
+                        self.inference.embed_dims = (n as usize).clamp(0, 4096);
                     }
                 }
                 "inference.api_base" => {

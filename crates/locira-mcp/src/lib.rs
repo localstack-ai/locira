@@ -348,6 +348,19 @@ pub fn mcp_tool_definitions() -> Value {
                     "type": "object",
                     "properties": {}
                 }
+            },
+            {
+                "name": "locira_forget",
+                "description": "Forget a memory item by ID or UID (soft-delete to Trash by default, or hard=true to permanently purge from all tables & caches).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "Numeric item ID or UID" },
+                        "hard": { "type": "boolean" },
+                        "permanent": { "type": "boolean" }
+                    },
+                    "required": ["id"]
+                }
             }
         ]
     })
@@ -1098,6 +1111,37 @@ async fn call_tool(
             let prof = store.get_self_profile()?;
             serde_json::to_value(prof)?
         }
+        "locira_forget" => {
+            let id_str = args
+                .get("id")
+                .and_then(|v| {
+                    v.as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
+                .ok_or_else(|| anyhow::anyhow!("Missing required field: id"))?;
+            let hard = args.get("hard").and_then(|v| v.as_bool()).unwrap_or(false);
+            let perm = args.get("permanent").and_then(|v| v.as_bool());
+            let target_order = match perm {
+                Some(true) => vec![StoreTarget::Permanent],
+                Some(false) => vec![StoreTarget::Project],
+                None if store.project_db.is_some() => {
+                    vec![StoreTarget::Project, StoreTarget::Permanent]
+                }
+                None => vec![StoreTarget::Permanent],
+            };
+            let mut report = None;
+            for t in target_order {
+                if let Some(r) = store.forget_item(t, &id_str, hard)? {
+                    report = Some(r);
+                    break;
+                }
+            }
+            match report {
+                Some(r) => serde_json::to_value(r)?,
+                None => anyhow::bail!("Memory item '{id_str}' not found"),
+            }
+        }
         _ => anyhow::bail!("Unknown MCP tool: {name}"),
     };
 
@@ -1180,7 +1224,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);

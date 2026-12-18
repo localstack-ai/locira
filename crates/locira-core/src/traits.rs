@@ -105,6 +105,15 @@ pub trait StorageBackend: Send + Sync {
 #[async_trait]
 pub trait InferenceProvider: Send + Sync {
     fn model_ready(&self) -> bool;
+    fn semantic_visual_ready(&self) -> bool {
+        false
+    }
+    fn active_text_model_id(&self) -> &str {
+        "hash-ngram-384-v1"
+    }
+    fn active_visual_model_id(&self) -> &str {
+        "color-layout-512-v1"
+    }
     async fn embed_text_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>>;
     async fn embed_visual_text(&self, text: &str) -> Result<QuantizedVec512>;
     async fn embed_visual_image(&self, rgb_bytes: &[u8], w: u32, h: u32) -> Result<QuantizedVec512>;

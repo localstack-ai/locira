@@ -16,7 +16,8 @@ use locira_core::types::{
 };
 use locira_core::{HttpTelemetrySink, InferenceProvider, LeadResearcher, TelemetrySink};
 use locira_infer_onnx::{
-    list_model_manifest, pull_model_artifact, verify_model_manifest, CpuInferenceProvider,
+    benchmark_local_inference, list_model_manifest, pull_model_artifact,
+    recommend_hardware_profile, verify_model_manifest, vetted_custom_models, CpuInferenceProvider,
 };
 use locira_mcp::run_stdio_server;
 use locira_media::ingest_file;
@@ -262,6 +263,19 @@ enum Commands {
         #[command(subcommand)]
         action: ModelsCmd,
     },
+    /// Forget a memory by ID or UID (moves to Trash by default; --hard/--permanent purges all tables & thumbs)
+    Forget {
+        id: String,
+        #[arg(long, alias = "permanent")]
+        hard: bool,
+        #[arg(long)]
+        permanent_store: bool,
+    },
+    /// Inspect, restore, or purge soft-deleted memories in Trash
+    Trash {
+        #[command(subcommand)]
+        action: TrashCmd,
+    },
     /// Re-embed stored memories with the currently configured embedding provider
     Reindex {
         #[arg(long, default_value = "all")]
@@ -394,11 +408,37 @@ enum SelfCmd {
 enum ModelsCmd {
     List,
     Verify,
+    Recommend,
+    Bench {
+        #[arg(long, default_value_t = 32)]
+        samples: usize,
+    },
     Pull {
         #[arg(long, default_value = "text_embed")]
         role: String,
         #[arg(long)]
         url: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TrashCmd {
+    List {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        permanent: bool,
+    },
+    Restore {
+        id: String,
+        #[arg(long)]
+        permanent: bool,
+    },
+    Purge {
+        #[arg(long, default_value_t = 30)]
+        days: u64,
+        #[arg(long)]
+        permanent: bool,
     },
 }
 
@@ -2147,6 +2187,58 @@ async fn main() -> Result<()> {
                     }
                 }
             }
+            ModelsCmd::Recommend => {
+                let rec = recommend_hardware_profile(&home.join("models"));
+                let catalog = vetted_custom_models();
+                if cli.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "recommendation": rec,
+                            "catalog": catalog,
+                        }))?
+                    );
+                } else {
+                    println!(
+                        "Hardware: {} CPU cores | {} GiB RAM | {} GiB free disk",
+                        rec.cpu_cores, rec.total_ram_gb, rec.free_disk_gb
+                    );
+                    println!(
+                        "Recommended profile: {} ({})",
+                        rec.recommended_profile, rec.reason
+                    );
+                    println!("  text_embed: {}", rec.text_model);
+                    println!("  reranker:   {}", rec.reranker_model);
+                    println!("  visual:     {}", rec.visual_model);
+                    println!(
+                        "  est footprint: ~{} MB RAM, ~{} MB disk",
+                        rec.estimated_ram_mb, rec.estimated_disk_mb
+                    );
+                    println!("Commercial-safe vetted models:");
+                    for m in catalog {
+                        println!("  - {:<42} [{}] ({}d, ~{} MB)", m.id, m.license, m.dims, m.size_mb);
+                    }
+                }
+            }
+            ModelsCmd::Bench { samples } => {
+                let rep = benchmark_local_inference(&home, samples).await?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!(
+                        "Bench ({} samples): text_model={} visual_model={}",
+                        rep.samples, rep.text_model_id, rep.visual_model_id
+                    );
+                    println!(
+                        "  embed:  {:.2} ms total ({:.2} ms/doc)",
+                        rep.embed_total_ms, rep.embed_per_doc_ms
+                    );
+                    println!(
+                        "  rerank: {:.2} ms total ({:.2} ms/doc)",
+                        rep.rerank_total_ms, rep.rerank_per_doc_ms
+                    );
+                }
+            }
             ModelsCmd::Pull { role, url } => {
                 let entry = pull_model_artifact(&home, &role, url.as_deref()).await?;
                 if cli.json {
@@ -2161,6 +2253,95 @@ async fn main() -> Result<()> {
                 }
             }
         },
+        Commands::Forget {
+            id,
+            hard,
+            permanent_store,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let targets = if permanent_store || store.project_db.is_none() {
+                vec![StoreTarget::Permanent]
+            } else {
+                vec![StoreTarget::Project, StoreTarget::Permanent]
+            };
+            let mut forgotten = None;
+            for t in targets {
+                if let Some(rep) = store.forget_item(t, &id, hard)? {
+                    forgotten = Some(rep);
+                    break;
+                }
+            }
+            match forgotten {
+                Some(rep) => {
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!(
+                            "{} item #{} ({}) in {} store (thumbs removed: {})",
+                            if rep.hard { "Purged" } else { "Moved to Trash:" },
+                            rep.item_id,
+                            rep.title,
+                            rep.store,
+                            rep.thumbs_removed
+                        );
+                    }
+                }
+                None => anyhow::bail!("Memory '{id}' not found"),
+            }
+        }
+        Commands::Trash { action } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            match action {
+                TrashCmd::List { limit, permanent } => {
+                    let target = if permanent {
+                        Some(StoreTarget::Permanent)
+                    } else if store.project_db.is_some() {
+                        None
+                    } else {
+                        Some(StoreTarget::Permanent)
+                    };
+                    let items = store.list_trash(target, limit)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&items)?);
+                    } else if items.is_empty() {
+                        println!("Trash is empty.");
+                    } else {
+                        for it in &items {
+                            println!("#{} [{}] {} ({})", it.id, it.store, it.title, it.uid);
+                        }
+                    }
+                }
+                TrashCmd::Restore { id, permanent } => {
+                    let targets = if permanent || store.project_db.is_none() {
+                        vec![StoreTarget::Permanent]
+                    } else {
+                        vec![StoreTarget::Project, StoreTarget::Permanent]
+                    };
+                    let mut restored = None;
+                    for t in targets {
+                        if store.restore_item(t, &id)? {
+                            restored = Some(t);
+                            break;
+                        }
+                    }
+                    match restored {
+                        Some(t) => println!("Restored '{id}' in {} store.", t.as_str()),
+                        None => anyhow::bail!("Trashed memory '{id}' not found"),
+                    }
+                }
+                TrashCmd::Purge { days, permanent } => {
+                    let target = if permanent || store.project_db.is_none() {
+                        StoreTarget::Permanent
+                    } else {
+                        StoreTarget::Project
+                    };
+                    let purged = store.purge_trash(target, days)?;
+                    println!("Purged {purged} item(s) from {} trash.", target.as_str());
+                }
+            }
+        }
         Commands::Reindex { store: store_arg } => {
             let root = find_project_root(cli.project.as_deref());
             let store = DualBrainStore::open(&home, root.as_deref())?;

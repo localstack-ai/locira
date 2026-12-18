@@ -160,7 +160,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
 
 CREATE TABLE IF NOT EXISTS vec_text (
     item_id   INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-    embedding BLOB NOT NULL
+    embedding BLOB NOT NULL,
+    model_id  TEXT NOT NULL DEFAULT 'legacy-384',
+    dims      INTEGER NOT NULL DEFAULT 384
 );
 
 CREATE TABLE IF NOT EXISTS vec_text_bin (
@@ -170,7 +172,9 @@ CREATE TABLE IF NOT EXISTS vec_text_bin (
 
 CREATE TABLE IF NOT EXISTS vec_visual (
     item_id   INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
-    embedding BLOB NOT NULL
+    embedding BLOB NOT NULL,
+    model_id  TEXT NOT NULL DEFAULT 'color-layout-512-v1',
+    dims      INTEGER NOT NULL DEFAULT 512
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
