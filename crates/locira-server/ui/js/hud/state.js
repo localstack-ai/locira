@@ -829,6 +829,7 @@
     if (!box) return;
     var curEl = null;
     var showTimer = null;
+    var lastPointerDownMs = 0;
     var EFFECT_PREFIXES = [
       { key: "up:",      label: "↑ Higher",   cls: "tip-up" },
       { key: "down:",    label: "↓ Lower",    cls: "tip-down" },
@@ -1024,15 +1025,22 @@
       }
     });
     document.addEventListener("focusin", function (e) {
+      if (Date.now() - lastPointerDownMs < 350) return;
       var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
       if (!el) return;
+      try {
+        if (el.matches && !el.matches(":focus-visible")) return;
+      } catch (_) {}
       var r = el.getBoundingClientRect();
       curEl = el;
       showTipNow(el, r.left + r.width * 0.5, r.bottom + 4);
     });
     document.addEventListener("focusout", function () { hideTip(); });
     document.addEventListener("scroll", function () { if (!box.classList.contains("hidden")) hideTip(); }, true);
-    document.addEventListener("pointerdown", function () { hideTip(); });
+    document.addEventListener("pointerdown", function () {
+      lastPointerDownMs = Date.now();
+      hideTip();
+    });
   }
 
   function showCanvasTip(title, subtitle, x, y) {
@@ -1064,6 +1072,7 @@
   H.SETTINGS_KEY = SETTINGS_KEY;
   H.TRAINER_FORM_KEY = TRAINER_FORM_KEY;
   H.RESEARCH_PROFILE_PRESETS = RESEARCH_PROFILE_PRESETS;
+  H.SLEEP_PRESETS = SLEEP_PRESETS;
   H.handleTelemetryEvent = handleTelemetryEvent;
   H.initTooltips = initTooltips;
   H.loadBrain = loadBrain;

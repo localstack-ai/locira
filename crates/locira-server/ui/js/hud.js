@@ -1049,6 +1049,8 @@
       if (pop) pop.classList.remove("hidden");
       renderDockPopover(tabKey);
     }
+    H.closeDockPopover = closeDockPopover;
+    H.openDockPopover = openDockPopover;
 
     function mkDockCheck(labelText, checked, onChange, tip) {
       var row = document.createElement("label");
@@ -1559,7 +1561,7 @@
           dClr.dataset.tip = "Clear the historical date filter and return to live present state.";
           dClr.onclick = function () {
             dInp.value = "";
-            if ($("btnAsOfClear")) $("btnAsOfClear").click();
+            if ($("btnClearAsOf")) $("btnClearAsOf").click();
           };
           dWrap.appendChild(dInp);
           dWrap.appendChild(dClr);

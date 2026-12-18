@@ -990,6 +990,7 @@
       var camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
 
       function updateCamera() {
+        markActive();
         camera.position.set(
           camState.target.x + camState.dist * Math.cos(camState.pitch) * Math.sin(camState.yaw),
           camState.target.y + camState.dist * Math.sin(camState.pitch),
@@ -1935,8 +1936,9 @@
 
       return {
         nodes: nodes,
-        setData: function (data, opts) { rebuildGeometry(data, opts); },
+        setData: function (data, opts) { markActive(); rebuildGeometry(data, opts); },
         setSettings: function (s) {
+          markActive();
           settings = Object.assign(settings, s || {});
           teamRig.layout(currentScale, settings.showLabels);
         },
@@ -1961,6 +1963,7 @@
         isSearchFrozen: function () { return searchFocusActive; },
 
         applyFilter: function (fn) {
+          markActive();
           activeFilter = fn;
           var vis = 0;
           var visChanged = false;
@@ -2019,6 +2022,7 @@
         },
 
         clearSearchFocus: function () {
+          markActive();
           retraceGlowMap = {};
           hasRetraceGlows = false;
           retraceDimOverride = null;
@@ -2111,12 +2115,14 @@
         firePathBolt: firePathBoltImpl,
         fireMemoryBolt: fireMemoryBoltImpl,
         setCollisionsOnly: function (enabled) {
+          markActive();
           var want = !!enabled;
           if (collisionsOnly === want) return;
           collisionsOnly = want;
           if (nodes.length) rebuildTractsForMode(layoutMode);
         },
         setEnabledEdgeTypes: function (mapObj) {
+          markActive();
           enabledEdgeTypes = Object.assign({
             contradicts: true,
             collides_at_limit: true,
@@ -2129,6 +2135,7 @@
           if (nodes.length) rebuildTractsForMode(layoutMode);
         },
         setSolidStrings: function (enabled) {
+          markActive();
           solidStrings = !!enabled;
           tractMat.uniforms.uSolidMode.value = solidStrings ? 1.0 : 0.0;
           tractMat.blending = solidStrings ? THREE.NormalBlending : THREE.AdditiveBlending;
