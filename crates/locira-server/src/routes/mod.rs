@@ -1,0 +1,19 @@
+pub(crate) mod backup;
+pub(crate) mod brains;
+pub(crate) mod cognitive;
+pub(crate) mod dream;
+pub(crate) mod mcp_ws;
+pub(crate) mod memory;
+pub(crate) mod settings;
+pub(crate) mod trainer;
+pub(crate) mod viewer;
+
+pub(crate) use backup::*;
+pub(crate) use brains::*;
+pub(crate) use cognitive::*;
+pub(crate) use dream::*;
+pub(crate) use mcp_ws::*;
+pub(crate) use memory::*;
+pub(crate) use settings::*;
+pub(crate) use trainer::*;
+pub(crate) use viewer::*;
