@@ -22,6 +22,21 @@ pub struct LociraConfig {
     pub faces: FacesSection,
     pub value: ValueSection,
     pub dream: DreamConfig,
+    pub storage: StorageSection,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StorageSection {
+    pub live_jsonl_mirror: bool,
+}
+
+impl Default for StorageSection {
+    fn default() -> Self {
+        Self {
+            live_jsonl_mirror: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +111,12 @@ pub struct MediaSection {
     pub vad_enabled: bool,
     pub video_max_keyframes_per_min: usize,
     pub video_keyframe_phash_dedup: u32,
+    #[serde(default = "default_max_file_mb")]
+    pub max_file_mb: u64,
+}
+
+fn default_max_file_mb() -> u64 {
+    200
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -603,6 +624,7 @@ impl Default for MediaSection {
             vad_enabled: true,
             video_max_keyframes_per_min: 6,
             video_keyframe_phash_dedup: 6,
+            max_file_mb: 200,
         }
     }
 }
@@ -712,6 +734,7 @@ impl Default for LociraConfig {
             faces: FacesSection::default(),
             value: ValueSection::default(),
             dream: DreamConfig::default(),
+            storage: StorageSection::default(),
         }
     }
 }
@@ -1217,6 +1240,14 @@ impl LociraConfig {
         m.insert(
             "curiosity.base_temperament".into(),
             serde_json::json!(self.curiosity.base_temperament),
+        );
+        m.insert(
+            "storage.live_jsonl_mirror".into(),
+            serde_json::json!(self.storage.live_jsonl_mirror),
+        );
+        m.insert(
+            "media.max_file_mb".into(),
+            serde_json::json!(self.media.max_file_mb),
         );
         m.insert(
             "curiosity.self_model_enabled".into(),
@@ -1805,6 +1836,16 @@ impl LociraConfig {
                 "dream.enabled" => {
                     if let Some(b) = v.as_bool() {
                         self.dream.enabled = b;
+                    }
+                }
+                "storage.live_jsonl_mirror" => {
+                    if let Some(b) = v.as_bool() {
+                        self.storage.live_jsonl_mirror = b;
+                    }
+                }
+                "media.max_file_mb" => {
+                    if let Some(n) = v.as_u64() {
+                        self.media.max_file_mb = n.clamp(1, 10_240);
                     }
                 }
                 "dream.collision_audit_enabled" => {

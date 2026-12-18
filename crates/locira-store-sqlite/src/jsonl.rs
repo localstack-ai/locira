@@ -66,6 +66,17 @@ fn default_metadata_json() -> String {
     "{}".to_string()
 }
 
+pub fn append_line_fast(path: &Path, rec: &JsonlRecord) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    let line = serde_json::to_string(rec)?;
+    f.write_all(line.as_bytes())?;
+    f.write_all(b"\n")?;
+    Ok(())
+}
+
 pub fn append_record_atomic(path: &Path, rec: &JsonlRecord) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;

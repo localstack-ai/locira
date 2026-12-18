@@ -676,6 +676,7 @@ impl DualBrainStore {
             tx.commit()?;
             Ok(count)
         })?;
+        db.invalidate_slabs();
         let _ = self.export_items_jsonl(None, false);
         Ok(affected)
     }

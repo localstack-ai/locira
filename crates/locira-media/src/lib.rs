@@ -7,7 +7,24 @@ use locira_core::traits::InferenceProvider;
 use locira_core::types::{EdgeRel, ItemKind, Modality, Origin, RememberRequest, Sensitivity, StoreTarget};
 use locira_store_sqlite::DualBrainStore;
 use sha2::{Digest, Sha256};
+use std::io::{BufReader, Read};
 use std::path::Path;
+
+fn file_sha256_streaming(path: &Path) -> Result<(String, u64)> {
+    let f = std::fs::File::open(path)?;
+    let size = f.metadata()?.len();
+    let mut reader = BufReader::with_capacity(65_536, f);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok((hex::encode(hasher.finalize()), size))
+}
 
 #[derive(Debug, Clone)]
 pub struct IngestReport {
@@ -42,10 +59,8 @@ pub async fn ingest_file(
         .essence_str()
         .to_string();
 
-    let file_bytes = std::fs::read(&abs)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&file_bytes);
-    let sha256 = hex::encode(hasher.finalize());
+    let (sha256, file_size) = file_sha256_streaming(&abs)?;
+    let max_bytes = store.config.read().media.max_file_mb.saturating_mul(1024 * 1024);
 
     let title = abs
         .file_name()
@@ -54,6 +69,14 @@ pub async fn ingest_file(
         .to_string();
 
     if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+        anyhow::ensure!(
+            file_size <= max_bytes,
+            "Image {} ({} bytes) exceeds media.max_file_mb ({})",
+            abs.display(),
+            file_size,
+            max_bytes
+        );
+        let file_bytes = std::fs::read(&abs)?;
         let img = image::load_from_memory(&file_bytes)
             .with_context(|| format!("Failed to decode image {}", abs.display()))?;
         let (w, h) = img.dimensions();
@@ -131,7 +154,7 @@ pub async fn ingest_file(
     }
 
     if matches!(ext.as_str(), "wav" | "mp3" | "m4a" | "ogg" | "flac") {
-        let desc = format!("Audio recording {title} ({} bytes, mime={mime})", file_bytes.len());
+        let desc = format!("Audio recording {title} ({file_size} bytes, mime={mime})");
         let vec_txt = infer.embed_text_batch(&[desc.as_str()]).await.ok().and_then(|mut v| v.pop());
         let (target, item_id, uid, region) = store.remember(
             &RememberRequest {
@@ -185,7 +208,7 @@ pub async fn ingest_file(
     }
 
     if matches!(ext.as_str(), "mp4" | "mov" | "webm" | "mkv") {
-        let desc = format!("Video recording {title} ({} bytes, mime={mime})", file_bytes.len());
+        let desc = format!("Video recording {title} ({file_size} bytes, mime={mime})");
         let vec_txt = infer.embed_text_batch(&[desc.as_str()]).await.ok().and_then(|mut v| v.pop());
         let (target, item_id, uid, region) = store.remember(
             &RememberRequest {
@@ -239,6 +262,14 @@ pub async fn ingest_file(
     }
 
     // Document ingestion (Markdown / Text / HTML / JSON / TOML) with heading-aware chunking
+    anyhow::ensure!(
+        file_size <= max_bytes,
+        "Document {} ({} bytes) exceeds media.max_file_mb ({})",
+        abs.display(),
+        file_size,
+        max_bytes
+    );
+    let file_bytes = std::fs::read(&abs)?;
     let raw_text = String::from_utf8_lossy(&file_bytes);
     let clean = scrub_secrets(&raw_text);
     let chunks = chunk_document(&clean, 1800, 200);
@@ -247,17 +278,26 @@ pub async fn ingest_file(
     let mut first_uid = String::new();
     let mut first_region = "temporal".to_string();
 
+    // Batch-embed all document chunks (up to 64 per call) instead of 1-by-1
+    let mut chunk_vecs: Vec<Option<locira_core::types::QuantizedVec384>> = vec![None; chunks.len()];
+    for (batch_idx, batch) in chunks.chunks(64).enumerate() {
+        let refs: Vec<&str> = batch.iter().map(|s| s.as_str()).collect();
+        if let Ok(vecs) = infer.embed_text_batch(&refs).await {
+            if vecs.len() == batch.len() {
+                for (off, v) in vecs.into_iter().enumerate() {
+                    chunk_vecs[batch_idx * 64 + off] = Some(v);
+                }
+            }
+        }
+    }
+
     for (idx, chunk) in chunks.into_iter().enumerate() {
         let chunk_title = if total_chunks == 1 {
             title.clone()
         } else {
             format!("{title} [{}/{}]", idx + 1, total_chunks)
         };
-        let vec_txt = infer
-            .embed_text_batch(&[chunk.as_str()])
-            .await
-            .ok()
-            .and_then(|mut v| v.pop());
+        let vec_txt = chunk_vecs[idx].take();
         let (target, item_id, uid, region) = store.remember(
             &RememberRequest {
                 kind: ItemKind::Document,
@@ -402,6 +442,19 @@ mod tests {
         assert_eq!(rep.brain_region, "occipital");
         assert!(rep.phash.is_some());
         assert!(Path::new(rep.thumb_path.as_ref().unwrap()).exists());
+
+        // Batched document ingest across multiple chunks without per-write JSONL rewrites
+        let doc_path = proj.join("multi_chunk.md");
+        let long_doc = "# Architecture\n\n".to_string() + &"Locira stores memories in SQLite WAL with VectorSlab indexing. ".repeat(120);
+        std::fs::write(&doc_path, &long_doc).unwrap();
+        let doc_rep = ingest_file(&store, &infer, &doc_path, false, Some("docs/arch"))
+            .await
+            .unwrap();
+        assert!(doc_rep.chunks_created >= 3);
+        let mem_jsonl = proj.join(".locira/memories.jsonl");
+        assert_eq!(std::fs::read_to_string(&mem_jsonl).unwrap(), "");
+        let exported = store.export_items_jsonl(None, false).unwrap();
+        assert!(exported.contains("multi_chunk.md [1/"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

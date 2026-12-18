@@ -4,6 +4,7 @@ pub mod jsonl;
 pub mod pack;
 pub mod pool;
 pub mod schema;
+pub mod slab;
 
 pub use backup::{
     create_brain_backup, restore_brain_backup, BrainBackupManifest, BrainBackupResult,

@@ -1,6 +1,7 @@
 use crate::schema::SCHEMA_SQL;
+use crate::slab::VectorSlab;
 use anyhow::Result;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,6 +12,8 @@ pub struct SqliteDb {
     writer: Mutex<Connection>,
     readers: Vec<Mutex<Connection>>,
     rr: AtomicUsize,
+    text_slab: RwLock<Option<VectorSlab>>,
+    visual_slab: RwLock<Option<VectorSlab>>,
 }
 
 impl SqliteDb {
@@ -54,7 +57,120 @@ impl SqliteDb {
             writer: Mutex::new(writer),
             readers,
             rr: AtomicUsize::new(0),
+            text_slab: RwLock::new(None),
+            visual_slab: RwLock::new(None),
         })
+    }
+
+    pub fn invalidate_slabs(&self) {
+        *self.text_slab.write() = None;
+        *self.visual_slab.write() = None;
+    }
+
+    fn reader0_data_version(&self) -> i64 {
+        let conn = self.readers[0].lock();
+        conn.query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    pub fn slab_upsert_text(&self, item_id: i64, vec_i8: &[i8], is_private: bool, model_id: &str) {
+        let dv = self.reader0_data_version();
+        let mut guard = self.text_slab.write();
+        if let Some(ref mut slab) = *guard {
+            if (model_id.is_empty() || slab.model_id.is_empty() || slab.model_id == model_id)
+                && slab.dims == vec_i8.len()
+            {
+                slab.upsert(item_id, vec_i8, is_private);
+                slab.data_version = dv;
+            } else {
+                *guard = None;
+            }
+        }
+    }
+
+    pub fn slab_remove_text(&self, item_id: i64) {
+        let dv = self.reader0_data_version();
+        let mut guard = self.text_slab.write();
+        if let Some(ref mut slab) = *guard {
+            slab.remove(item_id);
+            slab.data_version = dv;
+        }
+    }
+
+    pub fn slab_upsert_visual(&self, item_id: i64, vec_i8: &[i8], is_private: bool, model_id: &str) {
+        let dv = self.reader0_data_version();
+        let mut guard = self.visual_slab.write();
+        if let Some(ref mut slab) = *guard {
+            if (model_id.is_empty() || slab.model_id.is_empty() || slab.model_id == model_id)
+                && slab.dims == vec_i8.len()
+            {
+                slab.upsert(item_id, vec_i8, is_private);
+                slab.data_version = dv;
+            } else {
+                *guard = None;
+            }
+        }
+    }
+
+    pub fn slab_remove_visual(&self, item_id: i64) {
+        let dv = self.reader0_data_version();
+        let mut guard = self.visual_slab.write();
+        if let Some(ref mut slab) = *guard {
+            slab.remove(item_id);
+            slab.data_version = dv;
+        }
+    }
+
+    pub fn search_text_slab(
+        &self,
+        query_i8: &[i8],
+        limit: usize,
+        include_private: bool,
+        model_filter: Option<&str>,
+    ) -> Result<Vec<(i64, f32)>> {
+        self.search_slab_inner(&self.text_slab, "vec_text", query_i8, limit, include_private, model_filter)
+    }
+
+    pub fn search_visual_slab(
+        &self,
+        query_i8: &[i8],
+        limit: usize,
+        include_private: bool,
+        model_filter: Option<&str>,
+    ) -> Result<Vec<(i64, f32)>> {
+        self.search_slab_inner(&self.visual_slab, "vec_visual", query_i8, limit, include_private, model_filter)
+    }
+
+    fn search_slab_inner(
+        &self,
+        slot: &RwLock<Option<VectorSlab>>,
+        table: &str,
+        query_i8: &[i8],
+        limit: usize,
+        include_private: bool,
+        model_filter: Option<&str>,
+    ) -> Result<Vec<(i64, f32)>> {
+        let cur_dv = self.reader0_data_version();
+        {
+            let guard = slot.read();
+            if let Some(ref slab) = *guard {
+                let model_ok = match model_filter {
+                    Some(mf) => slab.model_id == mf,
+                    None => true,
+                };
+                if slab.data_version == cur_dv && model_ok {
+                    return Ok(slab.search(query_i8, limit, include_private, 0.05));
+                }
+            }
+        }
+
+        let hydrated = {
+            let conn = self.readers[0].lock();
+            VectorSlab::hydrate(&conn, table, model_filter)?
+        };
+        let hits = hydrated.search(query_i8, limit, include_private, 0.05);
+        *slot.write() = Some(hydrated);
+        Ok(hits)
     }
 
     pub fn read<F, R>(&self, f: F) -> Result<R>
@@ -170,6 +286,9 @@ impl SqliteDb {
             apply_pragmas(&ro, true)?;
             **rg = ro;
         }
+        drop(reader_guards);
+        drop(writer_guard);
+        self.invalidate_slabs();
 
         Ok(())
     }

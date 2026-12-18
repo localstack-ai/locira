@@ -3,7 +3,7 @@ mod curiosity_self;
 pub mod dream;
 
 use crate::jsonl::{
-    append_record_atomic, file_sha256, read_records_dedup, str_sha256, write_records_atomic,
+    append_line_fast, file_sha256, read_records_dedup, str_sha256, write_records_atomic,
     JsonlLesson, JsonlRecord,
 };
 use crate::pack::{PackImportResult};
@@ -457,6 +457,101 @@ impl DualBrainStore {
         }
     }
 
+    fn mirror_jsonl_if_enabled(&self, target: StoreTarget, rec: &JsonlRecord) {
+        if !self.config.read().storage.live_jsonl_mirror {
+            return;
+        }
+        if let Ok(jpath) = self.jsonl_path(target) {
+            let _ = append_line_fast(&jpath, rec);
+        }
+    }
+
+    fn dump_target_records_from_sqlite(&self, target: StoreTarget) -> Result<HashMap<String, JsonlRecord>> {
+        let db = self.target_db(target)?;
+        db.read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT i.id, i.uid, i.kind, i.modality, i.origin, i.title, COALESCE(i.content, ''),
+                        COALESCE(i.summary_l0, ''), COALESCE(i.summary_l1, ''), i.content_hash,
+                        t.path, i.brain_region, i.project_uid, COALESCE(i.agent_id, 'shared'),
+                        i.branch, i.pinned, i.ephemeral, i.event_time, i.expires_at,
+                        i.sensitivity, i.freshness, i.valid_from, i.valid_until, i.trust_score,
+                        i.quarantined, i.deleted_at, i.created_at, i.updated_at,
+                        COALESCE(i.metadata_json, '{}'),
+                        l.scope, l.stage, l.trigger_pattern, l.procedure_text, l.anti_pattern,
+                        l.verification_check, l.success_count, l.failure_count, l.partial_count,
+                        l.distinct_sessions, l.distinct_projects
+                 FROM items i
+                 LEFT JOIN topics t ON t.id = i.topic_id
+                 LEFT JOIN lessons l ON l.item_id = i.id",
+            )?;
+            let mut map = HashMap::new();
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let item_id: i64 = r.get(0)?;
+                let uid: String = r.get(1)?;
+                let lesson_scope: Option<String> = r.get(29)?;
+                let lesson = if let Some(scope) = lesson_scope {
+                    Some(JsonlLesson {
+                        scope,
+                        stage: r.get::<_, Option<String>>(30)?.unwrap_or_else(|| "candidate".into()),
+                        trigger_pattern: r.get::<_, Option<String>>(31)?.unwrap_or_default(),
+                        procedure_text: r.get::<_, Option<String>>(32)?.unwrap_or_default(),
+                        anti_pattern: r.get(33)?,
+                        verification_check: r.get(34)?,
+                        success_count: r.get::<_, Option<i64>>(35)?.unwrap_or(0),
+                        failure_count: r.get::<_, Option<i64>>(36)?.unwrap_or(0),
+                        partial_count: r.get::<_, Option<i64>>(37)?.unwrap_or(0),
+                        distinct_sessions: r.get::<_, Option<i64>>(38)?.unwrap_or(0),
+                        distinct_projects: r.get::<_, Option<i64>>(39)?.unwrap_or(0),
+                    })
+                } else {
+                    None
+                };
+                let mut astmt = conn.prepare_cached(
+                    "SELECT file_path FROM file_anchors WHERE item_id = ?1 ORDER BY id ASC",
+                )?;
+                let anchors: Vec<String> = astmt
+                    .query_map(params![item_id], |ar| ar.get::<_, String>(0))?
+                    .filter_map(|x| x.ok())
+                    .collect();
+                let rec = JsonlRecord {
+                    uid: uid.clone(),
+                    kind: r.get(2)?,
+                    modality: r.get(3)?,
+                    origin: r.get(4)?,
+                    title: r.get(5)?,
+                    content: r.get(6)?,
+                    summary_l0: r.get(7)?,
+                    summary_l1: r.get(8)?,
+                    content_hash: r.get(9)?,
+                    topic_path: r.get(10)?,
+                    brain_region: r.get(11)?,
+                    project_uid: r.get(12)?,
+                    agent_id: r.get(13)?,
+                    branch: r.get(14)?,
+                    pinned: r.get::<_, i64>(15)? != 0,
+                    ephemeral: r.get::<_, i64>(16)? != 0,
+                    event_time: r.get(17)?,
+                    expires_at: r.get(18)?,
+                    sensitivity: r.get(19)?,
+                    freshness: r.get(20)?,
+                    valid_from: r.get(21)?,
+                    valid_until: r.get(22)?,
+                    trust_score: r.get(23)?,
+                    quarantined: r.get::<_, i64>(24)? != 0,
+                    deleted_at: r.get(25)?,
+                    created_at: r.get(26)?,
+                    updated_at: r.get(27)?,
+                    lesson,
+                    anchors,
+                    metadata_json: r.get(28)?,
+                };
+                map.insert(uid, rec);
+            }
+            Ok(map)
+        })
+    }
+
     pub fn register_project(&self, project: &ProjectEntry) -> Result<()> {
         let tags_json = serde_json::to_string(&project.tags)?;
         let preserve_existing_tags = project.tags.is_empty();
@@ -875,6 +970,16 @@ impl DualBrainStore {
             Ok((id, superseded_uids))
         })?;
 
+        if let Some(vt) = vec_text {
+            db.slab_upsert_text(item_id, &vt.0, req.sensitivity != Sensitivity::Normal, "");
+        }
+        if let Some(vv) = vec_visual {
+            db.slab_upsert_visual(item_id, &vv.0, req.sensitivity != Sensitivity::Normal, "");
+        }
+        if !superseded_uids.is_empty() {
+            db.invalidate_slabs();
+        }
+
         let title_for_disc = clean_title.clone();
         let content_for_disc = clean_content.clone();
         let rec = JsonlRecord {
@@ -909,19 +1014,21 @@ impl DualBrainStore {
             anchors: req.file_anchors.clone(),
             metadata_json: req.metadata_json.clone().unwrap_or_else(|| "{}".to_string()),
         };
-        let jpath = self.jsonl_path(target)?;
-        if superseded_uids.is_empty() {
-            let _ = append_record_atomic(&jpath, &rec);
-        } else if let Ok(mut records) = read_records_dedup(&jpath) {
-            for suid in &superseded_uids {
-                if let Some(old_rec) = records.get_mut(suid) {
-                    old_rec.freshness = "superseded".into();
-                    old_rec.valid_until = Some(now);
-                    old_rec.updated_at = now;
+        if self.config.read().storage.live_jsonl_mirror {
+            let jpath = self.jsonl_path(target)?;
+            if superseded_uids.is_empty() {
+                let _ = append_line_fast(&jpath, &rec);
+            } else if let Ok(mut records) = read_records_dedup(&jpath) {
+                for suid in &superseded_uids {
+                    if let Some(old_rec) = records.get_mut(suid) {
+                        old_rec.freshness = "superseded".into();
+                        old_rec.valid_until = Some(now);
+                        old_rec.updated_at = now;
+                    }
                 }
+                records.insert(rec.uid.clone(), rec);
+                let _ = write_records_atomic(&jpath, &records);
             }
-            records.insert(rec.uid.clone(), rec);
-            let _ = write_records_atomic(&jpath, &records);
         }
 
         if req.origin == Origin::SelfResearched {
@@ -1170,7 +1277,12 @@ impl DualBrainStore {
             anchors: vec![],
             metadata_json: req.metadata_json.clone().unwrap_or_else(|| "{}".to_string()),
         };
-        let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
+        if !quarantined {
+            if let Some(vt) = vec_text {
+                db.slab_upsert_text(item_id, &vt.0, false, "");
+            }
+        }
+        self.mirror_jsonl_if_enabled(target, &rec);
 
         Ok((target, item_id, true, region))
     }
@@ -1433,7 +1545,12 @@ impl DualBrainStore {
             anchors: vec![],
             metadata_json: "{}".to_string(),
         };
-        let _ = append_record_atomic(&self.jsonl_path(target)?, &rec);
+        if !quarantined {
+            if let Some(vt) = vec_text {
+                db.slab_upsert_text(item_id, &vt.0, false, "");
+            }
+        }
+        self.mirror_jsonl_if_enabled(target, &rec);
 
         Ok((target, item_id, uid, stage, true))
     }
@@ -1536,6 +1653,12 @@ impl DualBrainStore {
             )?;
             Ok(t)
         })?;
+        if quarantined {
+            db.slab_remove_text(item_id);
+            db.slab_remove_visual(item_id);
+        } else {
+            db.invalidate_slabs();
+        }
         if quarantined && self.config.read().curiosity.self_model_enabled {
             if let Some(title) = title_opt.filter(|s| !s.trim().is_empty()) {
                 let ev_ids: Vec<i64> = if target == StoreTarget::Permanent {
@@ -1563,13 +1686,25 @@ impl DualBrainStore {
     ) -> Result<()> {
         let db = self.target_db(target)?;
         let blob = i8_slice_to_bytes(&vec.0);
+        let is_priv = db
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT sensitivity FROM items WHERE id = ?1",
+                    params![item_id],
+                    |r| r.get::<_, String>(0),
+                )?)
+            })
+            .map(|s| s != "normal")
+            .unwrap_or(false);
         db.write(|conn| {
             conn.execute(
                 "INSERT OR REPLACE INTO vec_visual(item_id, embedding) VALUES (?1, ?2)",
                 params![item_id, blob],
             )?;
             Ok(())
-        })
+        })?;
+        db.slab_upsert_visual(item_id, &vec.0, is_priv, "");
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2586,6 +2721,19 @@ impl DualBrainStore {
             report.topic_coverage_entropy = entropy;
             report.max_topic_share = max_share;
             report.top_topic_path = top_topic;
+        }
+
+        for &t in &targets {
+            if let Ok(db) = self.target_db(t) {
+                db.invalidate_slabs();
+                if self.config.read().storage.live_jsonl_mirror {
+                    if let (Ok(path), Ok(recs)) =
+                        (self.jsonl_path(t), self.dump_target_records_from_sqlite(t))
+                    {
+                        let _ = write_records_atomic(&path, &recs);
+                    }
+                }
+            }
         }
 
         Ok((report, replay_nodes, replay_edges))
@@ -3632,6 +3780,19 @@ impl DualBrainStore {
             report.top_topic_path = top_topic;
         }
 
+        for &t in &targets {
+            if let Ok(db) = self.target_db(t) {
+                db.invalidate_slabs();
+                if self.config.read().storage.live_jsonl_mirror {
+                    if let (Ok(path), Ok(recs)) =
+                        (self.jsonl_path(t), self.dump_target_records_from_sqlite(t))
+                    {
+                        let _ = write_records_atomic(&path, &recs);
+                    }
+                }
+            }
+        }
+
         Ok((report, replay_nodes, replay_edges))
     }
 
@@ -3770,6 +3931,7 @@ impl DualBrainStore {
                 tx.commit()?;
                 Ok(())
             })?;
+            self.permanent_db.invalidate_slabs();
 
             let rec = JsonlRecord {
                 uid: it.uid.clone(),
@@ -3815,7 +3977,7 @@ impl DualBrainStore {
                 anchors: vec![],
                 metadata_json: "{}".to_string(),
             };
-            let _ = append_record_atomic(&self.jsonl_path(StoreTarget::Permanent)?, &rec);
+            self.mirror_jsonl_if_enabled(StoreTarget::Permanent, &rec);
         }
 
         Ok(())
@@ -3830,6 +3992,14 @@ impl DualBrainStore {
         if records.is_empty() {
             return Ok(0);
         }
+        self.sync_records_into_db(target, &records)
+    }
+
+    fn sync_records_into_db(
+        &self,
+        target: StoreTarget,
+        records: &HashMap<String, JsonlRecord>,
+    ) -> Result<usize> {
         let db = self.target_db(target)?;
         let mut synced = 0usize;
         db.write(|conn| {
@@ -3956,6 +4126,7 @@ impl DualBrainStore {
             tx.commit()?;
             Ok(())
         })?;
+        db.invalidate_slabs();
         Ok(synced)
     }
 
@@ -3966,99 +4137,36 @@ impl DualBrainStore {
     ) -> Result<String> {
         let mut all: HashMap<String, JsonlRecord> = HashMap::new();
         for target in [StoreTarget::Permanent, StoreTarget::Project] {
-            if let Ok(path) = self.jsonl_path(target) {
-                let mut target_recs = read_records_dedup(&path)?;
-                let mut excluded_uids: HashSet<String> = HashSet::new();
-                if let Ok(db) = self.target_db(target) {
-                    let _ = db.read(|conn| {
-                        let mut stmt = conn.prepare(
-                            "SELECT i.uid, i.brain_region, i.trust_score, i.quarantined, i.deleted_at, i.updated_at,
-                                    i.freshness, i.valid_until, i.tier,
-                                    i.title, COALESCE(i.content, ''), i.summary_l0, i.summary_l1, i.content_hash,
-                                    l.stage, l.success_count, l.failure_count, l.partial_count, l.distinct_sessions, l.distinct_projects
-                             FROM items i
-                             LEFT JOIN lessons l ON l.item_id = i.id",
-                        )?;
-                        let mut rows = stmt.query([])?;
-                        while let Some(row) = rows.next()? {
-                            let uid: String = row.get(0)?;
-                            let del: Option<i64> = row.get(4)?;
-                            let freshness: String = row.get(6)?;
-                            let valid_until: Option<i64> = row.get(7)?;
-                            let tier: String = row.get(8)?;
-                            if del.is_some()
-                                || freshness == "superseded"
-                                || valid_until.is_some()
-                                || tier == "archived"
-                                || tier == "decaying"
-                            {
-                                excluded_uids.insert(uid.clone());
-                            }
-                            if let Some(rec) = target_recs.get_mut(&uid) {
-                                let region: String = row.get(1)?;
-                                let trust: f64 = row.get(2)?;
-                                let quar: i64 = row.get(3)?;
-                                let upd: i64 = row.get(5)?;
-                                rec.brain_region = region;
-                                rec.trust_score = trust;
-                                rec.quarantined = quar != 0;
-                                rec.deleted_at = del;
-                                rec.freshness = freshness;
-                                rec.valid_until = valid_until;
-                                rec.updated_at = rec.updated_at.max(upd);
-                                rec.title = row.get(9)?;
-                                rec.content = row.get(10)?;
-                                rec.summary_l0 = row.get(11)?;
-                                rec.summary_l1 = row.get(12)?;
-                                rec.content_hash = row.get(13)?;
-                                let stage_opt: Option<String> = row.get(14)?;
-                                if let (Some(stage), Some(ref mut l)) = (stage_opt, rec.lesson.as_mut()) {
-                                    l.stage = stage;
-                                    l.success_count = row.get::<_, i64>(15).unwrap_or(l.success_count);
-                                    l.failure_count = row.get::<_, i64>(16).unwrap_or(l.failure_count);
-                                    l.partial_count = row.get::<_, i64>(17).unwrap_or(l.partial_count);
-                                    l.distinct_sessions = row.get::<_, i64>(18).unwrap_or(l.distinct_sessions);
-                                    l.distinct_projects = row.get::<_, i64>(19).unwrap_or(l.distinct_projects);
-                                }
-                            }
-                        }
-                        Ok(())
-                    });
+            let Ok(target_recs) = self.dump_target_records_from_sqlite(target) else {
+                continue;
+            };
+            for (k, v) in target_recs {
+                if v.sensitivity == "secret"
+                    || v.deleted_at.is_some()
+                    || v.freshness == "superseded"
+                    || v.valid_until.is_some()
+                    || v.freshness == "decaying"
+                {
+                    continue;
                 }
-                for (k, v) in target_recs {
-                    if v.sensitivity == "secret"
-                        || v.deleted_at.is_some()
-                        || v.freshness == "superseded"
-                        || v.valid_until.is_some()
-                        || excluded_uids.contains(&k)
-                    {
+                if let Some(tf) = topic_filter {
+                    if !v.topic_path.as_deref().unwrap_or("").starts_with(tf) {
                         continue;
                     }
-                    if let Some(tf) = topic_filter {
-                        if !v
-                            .topic_path
-                            .as_deref()
-                            .unwrap_or("")
-                            .starts_with(tf)
-                        {
-                            continue;
-                        }
-                    }
-                    if graduated_only {
-                        let is_grad = v
-                            .lesson
-                            .as_ref()
-                            .is_some_and(|l| l.stage == "graduated");
-                        if !is_grad {
-                            continue;
-                        }
-                    }
-                    all.insert(k, v);
                 }
+                if graduated_only {
+                    let is_grad = v.lesson.as_ref().is_some_and(|l| l.stage == "graduated");
+                    if !is_grad {
+                        continue;
+                    }
+                }
+                all.insert(k, v);
             }
         }
+        let mut sorted: Vec<&JsonlRecord> = all.values().collect();
+        sorted.sort_by(|a, b| a.uid.cmp(&b.uid).then_with(|| a.created_at.cmp(&b.created_at)));
         let mut lines = String::new();
-        for r in all.values() {
+        for r in sorted {
             lines.push_str(&serde_json::to_string(r)?);
             lines.push('\n');
         }
@@ -4079,8 +4187,14 @@ impl DualBrainStore {
         } else {
             StoreTarget::Permanent
         };
-        let path = self.jsonl_path(target)?;
-        let mut existing = read_records_dedup(&path)?;
+        let mut existing = self.dump_target_records_from_sqlite(target)?;
+        if self.config.read().storage.live_jsonl_mirror {
+            if let Ok(path) = self.jsonl_path(target) {
+                for (k, v) in read_records_dedup(&path)? {
+                    existing.entry(k).or_insert(v);
+                }
+            }
+        }
         let mut existing_hashes: HashMap<String, String> = existing
             .values()
             .filter(|r| !r.content_hash.trim().is_empty())
@@ -4141,8 +4255,11 @@ impl DualBrainStore {
                 imported += 1;
             }
         }
-        write_records_atomic(&path, &existing)?;
-        self.sync_from_jsonl_if_needed(target)?;
+        if self.config.read().storage.live_jsonl_mirror {
+            let path = self.jsonl_path(target)?;
+            write_records_atomic(&path, &existing)?;
+        }
+        self.sync_records_into_db(target, &existing)?;
         Ok(PackImportResult { imported, skipped })
     }
 
@@ -6043,6 +6160,10 @@ impl DualBrainStore {
                     }
                     Ok(())
                 })?;
+                for id in &to_delete {
+                    db.slab_remove_text(*id);
+                    db.slab_remove_visual(*id);
+                }
                 if target == StoreTarget::Permanent {
                     cleaned_perm_ids.extend(to_delete);
                 } else {
@@ -6194,95 +6315,23 @@ impl StorageBackend for DualBrainStore {
             return Ok(Vec::new());
         };
         let q_vec = vec_i8.to_vec();
-        let q_bits = quantize_i8_to_bits(&q_vec);
         let intern_bit = match store {
             StoreKind::Permanent => InternId::Permanent.bit(),
             _ => InternId::Associator.bit(),
         };
 
         tokio::task::spawn_blocking(move || {
-            db.read(|conn| {
-                let count: i64 = conn
-                    .query_row("SELECT COUNT(*) FROM vec_text", [], |r| r.get(0))
-                    .unwrap_or(0);
-                if count == 0 {
-                    return Ok(Vec::new());
-                }
-
-                // Two-level search: 1-bit Hamming shortlist when > 50,000 vectors
-                let mut hits: Vec<CandidateHit> = if count > 50_000 {
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT b.item_id, b.embedding
-                         FROM vec_text_bin b
-                         JOIN items i ON i.id = b.item_id
-                         WHERE i.deleted_at IS NULL AND i.quarantined = 0
-                           AND (?1 = 1 OR i.sensitivity = 'normal')",
-                    )?;
-                    let mut shortlist: Vec<(i64, f32)> = stmt
-                        .query_map(params![include_private as i64], |r| {
-                            let id: i64 = r.get(0)?;
-                            let blob: Vec<u8> = r.get(1)?;
-                            Ok((id, hamming_similarity_bits(&q_bits, &blob)))
-                        })?
-                        .filter_map(|r| r.ok())
-                        .collect();
-                    shortlist.sort_by(|a, b| {
-                        b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    shortlist.truncate(200);
-
-                    let mut out = Vec::with_capacity(shortlist.len());
-                    let mut fetch = conn.prepare_cached(
-                        "SELECT embedding FROM vec_text WHERE item_id = ?1",
-                    )?;
-                    for (id, _) in shortlist {
-                        if let Ok(blob) = fetch.query_row(params![id], |r| r.get::<_, Vec<u8>>(0)) {
-                            let sim = cosine_i8(&q_vec, &bytes_to_i8_vec(&blob));
-                            if sim > 0.05 {
-                                out.push(CandidateHit {
-                                    item_id: id,
-                                    store,
-                                    intern_mask: intern_bit,
-                                    hop_depth: 0,
-                                    score: sim,
-                                });
-                            }
-                        }
-                    }
-                    out
-                } else {
-                    let mut stmt = conn.prepare_cached(
-                        "SELECT v.item_id, v.embedding
-                         FROM vec_text v
-                         JOIN items i ON i.id = v.item_id
-                         WHERE i.deleted_at IS NULL AND i.quarantined = 0
-                           AND (?1 = 1 OR i.sensitivity = 'normal')",
-                    )?;
-                    stmt.query_map(params![include_private as i64], |r| {
-                        let id: i64 = r.get(0)?;
-                        let blob: Vec<u8> = r.get(1)?;
-                        let sim = cosine_i8(&q_vec, &bytes_to_i8_vec(&blob));
-                        Ok(CandidateHit {
-                            item_id: id,
-                            store,
-                            intern_mask: intern_bit,
-                            hop_depth: 0,
-                            score: sim,
-                        })
-                    })?
-                    .filter_map(|r| r.ok())
-                    .filter(|h| h.score > 0.05)
-                    .collect()
-                };
-
-                hits.sort_by(|a, b| {
-                    b.score
-                        .partial_cmp(&a.score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                hits.truncate(limit);
-                Ok(hits)
-            })
+            let raw_hits = db.search_text_slab(&q_vec, limit, include_private, None)?;
+            Ok(raw_hits
+                .into_iter()
+                .map(|(item_id, score)| CandidateHit {
+                    item_id,
+                    store,
+                    intern_mask: intern_bit,
+                    hop_depth: 0,
+                    score,
+                })
+                .collect())
         })
         .await?
     }
@@ -6299,38 +6348,17 @@ impl StorageBackend for DualBrainStore {
         };
         let q_vec = vec_i8.to_vec();
         tokio::task::spawn_blocking(move || {
-            db.read(|conn| {
-                let mut stmt = conn.prepare_cached(
-                    "SELECT v.item_id, v.embedding
-                     FROM vec_visual v
-                     JOIN items i ON i.id = v.item_id
-                     WHERE i.deleted_at IS NULL AND i.quarantined = 0
-                       AND (?1 = 1 OR i.sensitivity = 'normal')",
-                )?;
-                let mut hits: Vec<CandidateHit> = stmt
-                    .query_map(params![include_private as i64], |r| {
-                        let id: i64 = r.get(0)?;
-                        let blob: Vec<u8> = r.get(1)?;
-                        let sim = cosine_i8(&q_vec, &bytes_to_i8_vec(&blob));
-                        Ok(CandidateHit {
-                            item_id: id,
-                            store,
-                            intern_mask: InternId::Visual.bit(),
-                            hop_depth: 0,
-                            score: sim,
-                        })
-                    })?
-                    .filter_map(|r| r.ok())
-                    .filter(|h| h.score > 0.05)
-                    .collect();
-                hits.sort_by(|a, b| {
-                    b.score
-                        .partial_cmp(&a.score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                hits.truncate(limit);
-                Ok(hits)
-            })
+            let raw_hits = db.search_visual_slab(&q_vec, limit, include_private, None)?;
+            Ok(raw_hits
+                .into_iter()
+                .map(|(item_id, score)| CandidateHit {
+                    item_id,
+                    store,
+                    intern_mask: InternId::Visual.bit(),
+                    hop_depth: 0,
+                    score,
+                })
+                .collect())
         })
         .await?
     }
