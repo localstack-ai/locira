@@ -1,0 +1,15 @@
+id = "gemini-cli"
+name = "Gemini CLI"
+method = "mcp_stdio"
+detect_bins = ["gemini"]
+detect_dirs = [".gemini"]
+user_config_path = ".gemini/settings.json"
+project_config_path = ".gemini/settings.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".gemini/GEMINI.md"
+project_instructions = "GEMINI.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = "gemini mcp add"
+restart_hint = "Restart Gemini CLI"

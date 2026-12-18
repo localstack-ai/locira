@@ -1,0 +1,15 @@
+id = "vscode-copilot"
+name = "VS Code + GitHub Copilot"
+method = "mcp_stdio"
+detect_bins = ["code"]
+detect_dirs = [".vscode"]
+user_config_path = ".config/Code/User/mcp.json"
+project_config_path = ".vscode/mcp.json"
+config_format = "json"
+key_path = "servers"
+user_instructions = ""
+project_instructions = ".github/copilot-instructions.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart VS Code MCP server"

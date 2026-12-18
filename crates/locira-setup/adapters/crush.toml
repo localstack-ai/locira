@@ -1,0 +1,15 @@
+id = "crush"
+name = "Crush"
+method = "mcp_stdio"
+detect_bins = ["crush"]
+detect_dirs = [".config/crush"]
+user_config_path = ".config/crush/crush.json"
+project_config_path = "crush.json"
+config_format = "json"
+key_path = "mcp"
+user_instructions = ".config/crush/AGENTS.md"
+project_instructions = "CRUSH.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Crush"

@@ -1,0 +1,15 @@
+id = "codex"
+name = "OpenAI Codex CLI"
+method = "mcp_stdio"
+detect_bins = ["codex"]
+detect_dirs = [".codex"]
+user_config_path = ".codex/config.toml"
+project_config_path = ".codex/config.toml"
+config_format = "toml"
+key_path = "mcp_servers"
+user_instructions = ".codex/AGENTS.md"
+project_instructions = "AGENTS.md"
+skills_dir = ".codex/skills"
+supports_hooks = false
+native_add_cmd = "codex mcp add"
+restart_hint = "Start a new Codex CLI session"

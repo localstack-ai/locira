@@ -1,0 +1,15 @@
+id = "antigravity"
+name = "Google Antigravity"
+method = "mcp_stdio"
+detect_bins = ["agy"]
+detect_dirs = [".gemini/antigravity"]
+user_config_path = ".gemini/config/mcp_config.json"
+project_config_path = ""
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".gemini/GEMINI.md"
+project_instructions = "GEMINI.md"
+skills_dir = ".gemini/antigravity/skills"
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Refresh Antigravity MCP servers"

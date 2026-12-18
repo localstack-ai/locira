@@ -1,0 +1,15 @@
+id = "aider"
+name = "Aider"
+method = "cli_skill"
+detect_bins = ["aider"]
+detect_dirs = []
+user_config_path = ".aider.conf.yml"
+project_config_path = ".aider.conf.yml"
+config_format = "yaml"
+key_path = "read"
+user_instructions = ".aider.conventions.md"
+project_instructions = "CONVENTIONS.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Start a new Aider session"

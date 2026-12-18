@@ -7,6 +7,7 @@ members = [
     "crates/locira-infer-onnx",
     "crates/locira-server",
     "crates/locira-mcp",
+    "crates/locira-setup",
     "crates/locira-cli",
 ]
 
@@ -19,6 +20,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
+toml_edit = "0.22"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 sha2 = "0.11"
 hex = "0.4"

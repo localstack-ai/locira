@@ -289,6 +289,38 @@ pub(crate) enum Commands {
         #[arg(long, default_value = "all")]
         store: String,
     },
+    /// Interactive or non-interactive hardware, model, and AI agent setup wizard
+    Setup {
+        #[arg(long)]
+        non_interactive: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long, value_delimiter = ',')]
+        clients: Option<Vec<String>>,
+        #[arg(long)]
+        all_detected: bool,
+        #[arg(long)]
+        no_service: bool,
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// List, install, test, or uninstall coding-agent MCP/skill integrations (22 built-in adapters)
+    Agents {
+        #[command(subcommand)]
+        action: AgentsCmd,
+    },
+    /// Manage background user-level daemon service (systemd / launchd)
+    Service {
+        #[command(subcommand)]
+        action: ServiceCmd,
+    },
+    /// Cleanly uninstall Locira integrations and daemon service (use --purge-data to also wipe LOCIRA_HOME)
+    Uninstall {
+        #[arg(long)]
+        purge_data: bool,
+    },
     /// Bounded Continual Recursive Self-Improvement (CRSI): CPU weight tuning, 5-gate validation, pruning, rollback
     Rsi {
         #[command(subcommand)]
@@ -427,6 +459,21 @@ pub(crate) enum ModelsCmd {
         #[arg(long)]
         url: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AgentsCmd {
+    List,
+    Install { id: String },
+    Uninstall { id: String },
+    Test { id: String },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ServiceCmd {
+    Install,
+    Uninstall,
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -762,7 +809,11 @@ async fn main() -> Result<()> {
         | Commands::ImportFerro { .. }
         | Commands::Doctor
         | Commands::Models { .. }
-        | Commands::Reindex { .. }) => commands::ops::handle_ops(c, &meta).await,
+        | Commands::Reindex { .. }
+        | Commands::Setup { .. }
+        | Commands::Agents { .. }
+        | Commands::Service { .. }
+        | Commands::Uninstall { .. }) => commands::ops::handle_ops(c, &meta).await,
     }
 }
 

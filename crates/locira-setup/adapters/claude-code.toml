@@ -1,0 +1,15 @@
+id = "claude-code"
+name = "Claude Code"
+method = "mcp_stdio"
+detect_bins = ["claude"]
+detect_dirs = [".claude"]
+user_config_path = ".claude.json"
+project_config_path = ".mcp.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".claude/CLAUDE.md"
+project_instructions = "CLAUDE.md"
+skills_dir = ".claude/skills"
+supports_hooks = true
+native_add_cmd = "claude mcp add"
+restart_hint = "Run /mcp in Claude Code"

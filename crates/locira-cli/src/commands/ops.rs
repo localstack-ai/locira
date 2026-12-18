@@ -1,3 +1,9 @@
+use locira_core::brains::user_home_dir;
+use locira_setup::{
+    apply_setup_plan, default_locira_bin, hardware_probe, install_single_agent, list_agent_statuses,
+    service as setup_service, test_single_agent, uninstall_all, uninstall_single_agent, SetupOptions,
+};
+
 use crate::*;
 use crate::commands::CliMeta;
 
@@ -346,6 +352,177 @@ pub(crate) async fn handle_ops(cmd: Commands, meta: &CliMeta) -> Result<()> {
                     "Reindexed permanent={}, project={} items in {:.2} ms (model={})",
                     rep.permanent_reindexed, rep.project_reindexed, rep.elapsed_ms, rep.embed_model_id
                 );
+            }
+        }
+        Commands::Setup {
+            non_interactive,
+            dry_run,
+            profile,
+            clients,
+            all_detected,
+            no_service,
+            no_browser: _,
+        } => {
+            let root = find_project_root(meta.project.as_deref());
+            let uh = user_home_dir();
+            let probe = hardware_probe(&home);
+            let mut chosen_profile = profile.clone();
+            let mut use_all_detected = all_detected || clients.is_none();
+            let mut install_service = !no_service;
+
+            if !non_interactive && !dry_run && profile.is_none() && clients.is_none() {
+                if let Ok(tty) = std::fs::File::open("/dev/tty") {
+                    use std::io::{BufRead, BufReader, Write};
+                    let mut reader = BufReader::new(tty);
+                    println!(
+                        "Detected hardware: {} CPU cores | {} GiB RAM -> recommended profile: {}",
+                        probe.recommendation.cpu_cores,
+                        probe.recommendation.total_ram_gb,
+                        probe.recommendation.recommended_profile
+                    );
+                    print!(
+                        "Choose model profile [lite/standard/max] (Enter for {}): ",
+                        probe.recommendation.recommended_profile
+                    );
+                    let _ = std::io::stdout().flush();
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_ok() {
+                        let t = line.trim().to_ascii_lowercase();
+                        if matches!(t.as_str(), "lite" | "standard" | "max") {
+                            chosen_profile = Some(t);
+                        }
+                    }
+                    print!("Configure all detected AI agents now? [Y/n]: ");
+                    let _ = std::io::stdout().flush();
+                    line.clear();
+                    if reader.read_line(&mut line).is_ok()
+                        && line.trim().eq_ignore_ascii_case("n")
+                    {
+                        use_all_detected = false;
+                    }
+                    if !no_service {
+                        print!("Install user background daemon service? [y/N]: ");
+                        let _ = std::io::stdout().flush();
+                        line.clear();
+                        install_service = reader.read_line(&mut line).is_ok()
+                            && line.trim().eq_ignore_ascii_case("y");
+                    }
+                }
+            } else if !non_interactive && profile.is_none() {
+                // Non-tty or dry-run: keep safe defaults without auto-installing service unless requested
+                install_service = !no_service;
+            }
+
+            let rep = apply_setup_plan(&SetupOptions {
+                locira_home: home.clone(),
+                user_home: uh,
+                project_root: root,
+                locira_bin: default_locira_bin(),
+                profile: chosen_profile.or(Some(probe.recommendation.recommended_profile)),
+                clients,
+                all_detected: use_all_detected,
+                install_service,
+                enable_service_now: install_service && !dry_run,
+                dry_run,
+            })?;
+            if meta.json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "Setup {} (profile={}, clients={:?}, files={})",
+                    if rep.dry_run { "dry-run plan" } else { "complete" },
+                    rep.profile,
+                    rep.applied_clients,
+                    rep.files_written.len()
+                );
+                for f in &rep.files_written {
+                    println!("  - {f}");
+                }
+                if let Some(ref b) = rep.backup_dir {
+                    println!("Backups saved in: {b}");
+                }
+            }
+        }
+        Commands::Agents { action } => {
+            let root = find_project_root(meta.project.as_deref());
+            let uh = user_home_dir();
+            let bin = default_locira_bin();
+            match action {
+                AgentsCmd::List => {
+                    let agents = list_agent_statuses(&home, &uh, root.as_deref())?;
+                    if meta.json {
+                        println!("{}", serde_json::to_string_pretty(&agents)?);
+                    } else {
+                        for a in &agents {
+                            println!(
+                                "{:<15} | detected={:<5} | configured={:<5} | {:<10} | {}",
+                                a.id, a.detected, a.configured, a.method, a.name
+                            );
+                        }
+                    }
+                }
+                AgentsCmd::Install { id } => {
+                    let rep = install_single_agent(&home, &uh, root.as_deref(), &id, &bin)?;
+                    if meta.json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("Configured '{}' ({} file(s) updated).", id, rep.files_written.len());
+                    }
+                }
+                AgentsCmd::Uninstall { id } => {
+                    let files = uninstall_single_agent(&home, &uh, root.as_deref(), &id)?;
+                    if meta.json {
+                        println!("{}", serde_json::to_string_pretty(&json!({ "ok": true, "removed": files }))?);
+                    } else {
+                        println!("Uninstalled Locira integration for '{}' ({} file(s) updated).", id, files.len());
+                    }
+                }
+                AgentsCmd::Test { id } => {
+                    let rep = test_single_agent(&home, &uh, root.as_deref(), &id, &bin)?;
+                    if meta.json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("Agent '{}' test: ok={}", rep.client_id, rep.ok);
+                        for d in &rep.details {
+                            println!("  - {d}");
+                        }
+                    }
+                }
+            }
+        }
+        Commands::Service { action } => {
+            let uh = user_home_dir();
+            let bin = default_locira_bin();
+            match action {
+                ServiceCmd::Install => {
+                    let p = setup_service::install_service(&bin, &home, &uh, true)?;
+                    println!("Installed Locira user service -> {}", p.display());
+                }
+                ServiceCmd::Uninstall => {
+                    let removed = setup_service::uninstall_service(&uh, true)?;
+                    println!("Uninstalled Locira user service (removed={removed}).");
+                }
+                ServiceCmd::Status => {
+                    let st = setup_service::service_status(&home, &uh);
+                    if meta.json {
+                        println!("{}", serde_json::to_string_pretty(&st)?);
+                    } else {
+                        println!(
+                            "Service ({}): installed={}, running={}, unit={}",
+                            st.platform, st.installed, st.running, st.unit_path
+                        );
+                    }
+                }
+            }
+        }
+        Commands::Uninstall { purge_data } => {
+            let root = find_project_root(meta.project.as_deref());
+            let uh = user_home_dir();
+            let removed = uninstall_all(&home, &uh, root.as_deref(), purge_data)?;
+            if meta.json {
+                println!("{}", serde_json::to_string_pretty(&json!({ "ok": true, "removed": removed, "purge_data": purge_data }))?);
+            } else {
+                println!("Removed {} integration file(s) (purge_data={}).", removed.len(), purge_data);
             }
         }
         _ => unreachable!(),

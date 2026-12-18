@@ -1,0 +1,15 @@
+id = "kilo-code"
+name = "Kilo Code"
+method = "mcp_stdio"
+detect_bins = []
+detect_dirs = [".kilocode"]
+user_config_path = ".kilocode/mcp.json"
+project_config_path = ".kilocode/mcp.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ""
+project_instructions = ".kilocode/rules/locira.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Kilo Code"

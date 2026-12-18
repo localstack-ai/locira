@@ -17,6 +17,7 @@ locira-infer-onnx = { path = "../locira-infer-onnx" }
 locira-mcp = { path = "../locira-mcp" }
 locira-media = { path = "../locira-media" }
 locira-server = { path = "../locira-server" }
+locira-setup = { path = "../locira-setup" }
 locira-store-sqlite = { path = "../locira-store-sqlite" }
 reqwest.workspace = true
 serde.workspace = true

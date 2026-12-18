@@ -1,0 +1,15 @@
+id = "cline"
+name = "Cline"
+method = "mcp_stdio"
+detect_bins = []
+detect_dirs = [".config/Code/User/globalStorage/saoudrizwan.claude-dev"]
+user_config_path = ".config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json"
+project_config_path = ""
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ""
+project_instructions = ".clinerules"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Cline MCP settings"

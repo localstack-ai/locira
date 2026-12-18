@@ -1,0 +1,15 @@
+id = "windsurf"
+name = "Windsurf"
+method = "mcp_stdio"
+detect_bins = ["windsurf"]
+detect_dirs = [".codeium/windsurf"]
+user_config_path = ".codeium/windsurf/mcp_config.json"
+project_config_path = ""
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".codeium/windsurf/memories/global_rules.md"
+project_instructions = ".windsurfrules"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Windsurf"

@@ -5,6 +5,7 @@ pub(crate) mod dream;
 pub(crate) mod mcp_ws;
 pub(crate) mod memory;
 pub(crate) mod settings;
+pub(crate) mod setup;
 pub(crate) mod trainer;
 pub(crate) mod viewer;
 
@@ -15,5 +16,6 @@ pub(crate) use dream::*;
 pub(crate) use mcp_ws::*;
 pub(crate) use memory::*;
 pub(crate) use settings::*;
+pub(crate) use setup::*;
 pub(crate) use trainer::*;
 pub(crate) use viewer::*;

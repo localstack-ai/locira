@@ -1,0 +1,15 @@
+id = "amp"
+name = "Amp"
+method = "mcp_stdio"
+detect_bins = ["amp"]
+detect_dirs = [".config/amp"]
+user_config_path = ".config/amp/settings.json"
+project_config_path = ""
+config_format = "json"
+key_path = "amp.mcpServers"
+user_instructions = ".config/amp/AGENTS.md"
+project_instructions = "AGENTS.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Amp"

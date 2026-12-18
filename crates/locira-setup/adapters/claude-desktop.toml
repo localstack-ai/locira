@@ -1,0 +1,15 @@
+id = "claude-desktop"
+name = "Claude Desktop"
+method = "mcp_stdio"
+detect_bins = []
+detect_dirs = [".config/Claude"]
+user_config_path = ".config/Claude/claude_desktop_config.json"
+project_config_path = ""
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ""
+project_instructions = ""
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Claude Desktop"

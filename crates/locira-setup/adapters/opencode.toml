@@ -1,0 +1,15 @@
+id = "opencode"
+name = "opencode"
+method = "mcp_stdio"
+detect_bins = ["opencode"]
+detect_dirs = [".config/opencode"]
+user_config_path = ".config/opencode/opencode.json"
+project_config_path = "opencode.json"
+config_format = "json"
+key_path = "mcp"
+user_instructions = ".config/opencode/AGENTS.md"
+project_instructions = "AGENTS.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart opencode"

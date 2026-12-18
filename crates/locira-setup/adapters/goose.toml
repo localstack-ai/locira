@@ -1,0 +1,15 @@
+id = "goose"
+name = "Goose"
+method = "mcp_stdio"
+detect_bins = ["goose"]
+detect_dirs = [".config/goose"]
+user_config_path = ".config/goose/config.yaml"
+project_config_path = ""
+config_format = "yaml"
+key_path = "extensions"
+user_instructions = ".config/goose/.goosehints"
+project_instructions = ".goosehints"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Goose"

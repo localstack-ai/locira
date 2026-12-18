@@ -1,0 +1,15 @@
+id = "pi"
+name = "pi coding agent"
+method = "cli_skill"
+detect_bins = ["pi"]
+detect_dirs = [".pi"]
+user_config_path = ""
+project_config_path = ""
+config_format = "none"
+key_path = ""
+user_instructions = ".pi/agent/AGENTS.md"
+project_instructions = "AGENTS.md"
+skills_dir = ".pi/agent/skills"
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Start a new pi session"

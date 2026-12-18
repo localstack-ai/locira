@@ -1,0 +1,15 @@
+id = "zed"
+name = "Zed"
+method = "mcp_stdio"
+detect_bins = ["zed"]
+detect_dirs = [".config/zed"]
+user_config_path = ".config/zed/settings.json"
+project_config_path = ""
+config_format = "jsonc"
+key_path = "context_servers"
+user_instructions = ".config/zed/AGENTS.md"
+project_instructions = "AGENTS.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Zed"

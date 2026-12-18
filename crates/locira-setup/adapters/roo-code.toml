@@ -1,0 +1,15 @@
+id = "roo-code"
+name = "Roo Code"
+method = "mcp_stdio"
+detect_bins = []
+detect_dirs = [".config/Code/User/globalStorage/rooveterinaryinc.roo-cline"]
+user_config_path = ".config/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"
+project_config_path = ".roo/mcp.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ""
+project_instructions = ".roo/rules/locira.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Roo Code"

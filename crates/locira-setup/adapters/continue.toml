@@ -1,0 +1,15 @@
+id = "continue"
+name = "Continue"
+method = "mcp_stdio"
+detect_bins = []
+detect_dirs = [".continue"]
+user_config_path = ".continue/config.yaml"
+project_config_path = ""
+config_format = "yaml"
+key_path = "mcpServers"
+user_instructions = ".continue/rules/locira.md"
+project_instructions = ".continue/rules/locira.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Continue"

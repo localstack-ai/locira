@@ -1,0 +1,15 @@
+id = "qwen-code"
+name = "Qwen Code"
+method = "mcp_stdio"
+detect_bins = ["qwen"]
+detect_dirs = [".qwen"]
+user_config_path = ".qwen/settings.json"
+project_config_path = ".qwen/settings.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".qwen/QWEN.md"
+project_instructions = "QWEN.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Qwen Code"

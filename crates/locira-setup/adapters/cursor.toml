@@ -1,0 +1,15 @@
+id = "cursor"
+name = "Cursor"
+method = "mcp_stdio"
+detect_bins = ["cursor"]
+detect_dirs = [".cursor"]
+user_config_path = ".cursor/mcp.json"
+project_config_path = ".cursor/mcp.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".cursor/rules/locira.mdc"
+project_instructions = ".cursor/rules/locira.mdc"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Reload Cursor window"

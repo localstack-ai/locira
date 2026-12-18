@@ -1,0 +1,15 @@
+id = "kiro"
+name = "Kiro"
+method = "mcp_stdio"
+detect_bins = ["kiro"]
+detect_dirs = [".kiro"]
+user_config_path = ".kiro/settings/mcp.json"
+project_config_path = ".kiro/settings/mcp.json"
+config_format = "json"
+key_path = "mcpServers"
+user_instructions = ".kiro/steering/locira.md"
+project_instructions = ".kiro/steering/locira.md"
+skills_dir = ""
+supports_hooks = false
+native_add_cmd = ""
+restart_hint = "Restart Kiro"
