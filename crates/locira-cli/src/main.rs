@@ -19,7 +19,7 @@ use locira_infer_onnx::{
     benchmark_local_inference, list_model_manifest, pull_model_artifact,
     recommend_hardware_profile, verify_model_manifest, vetted_custom_models, CpuInferenceProvider,
 };
-use locira_mcp::run_stdio_server;
+use locira_mcp::{run_stdio_proxy, run_stdio_server, try_discover_live_daemon};
 use locira_media::ingest_file;
 use locira_server::{serve, AppState, BroadcastTelemetrySink};
 use locira_store_sqlite::jsonl::{read_records_dedup, JsonlRecord};
@@ -45,6 +45,9 @@ struct Cli {
 
     #[arg(long, global = true)]
     json: bool,
+
+    #[arg(long, global = true, help = "Bypass running daemon proxy and open local SQLite directly")]
+    direct: bool,
 
     #[command(subcommand)]
     command: Commands,
@@ -226,6 +229,9 @@ enum Commands {
         /// Auto-create .locira/ when launched inside an uninitialized code project folder
         #[arg(long)]
         auto_init: bool,
+        /// Force direct local SQLite mode instead of proxying to running daemon
+        #[arg(long)]
+        direct: bool,
     },
     /// Port memories, media, links, and settings from a running Ferro viewer API
     ImportFerro {
@@ -942,6 +948,41 @@ async fn main() -> Result<()> {
             origin,
             metadata_json,
         } => {
+            if !cli.direct {
+                if let Some(ep) = try_discover_live_daemon(&home).await {
+                    let client = reqwest::Client::new();
+                    let payload = json!({
+                        "kind": kind,
+                        "title": title,
+                        "content": content,
+                        "permanent": permanent,
+                        "topic_path": topic,
+                        "pinned": pin,
+                        "file_anchors": anchors,
+                        "origin": origin,
+                        "metadata_json": metadata_json.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()),
+                    });
+                    let mut req = client.post(format!("{}/v1/remember", ep.url)).json(&payload);
+                    if let Some(tok) = ep.proxy_token.as_deref() {
+                        req = req.header("x-locira-proxy-token", tok);
+                    }
+                    if let Ok(resp) = req.send().await {
+                        if resp.status().is_success() {
+                            if let Ok(out) = resp.json::<serde_json::Value>().await {
+                                if cli.json {
+                                    println!("{}", serde_json::to_string_pretty(&out)?);
+                                } else {
+                                    println!(
+                                        "Remembered #{} ({}) in {} [via daemon]",
+                                        out["id"], out["brain_region"], out["store"]
+                                    );
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let infer = CpuInferenceProvider::new(&home);
@@ -1688,7 +1729,14 @@ async fn main() -> Result<()> {
             host,
             port,
             auto_init,
+            direct,
         } => {
+            if transport != "http" && !cli.direct && !direct {
+                if let Some(ep) = try_discover_live_daemon(&home).await {
+                    run_stdio_proxy(&ep.mcp_url, ep.proxy_token.as_deref()).await?;
+                    return Ok(());
+                }
+            }
             let mut root = find_project_root(cli.project.as_deref());
             let store = if let Some(ref existing_root) = root {
                 Arc::new(DualBrainStore::open(&home, Some(existing_root.as_path()))?)
@@ -2258,6 +2306,32 @@ async fn main() -> Result<()> {
             hard,
             permanent_store,
         } => {
+            if !cli.direct {
+                if let Some(ep) = try_discover_live_daemon(&home).await {
+                    let client = reqwest::Client::new();
+                    let url = format!(
+                        "{}/v1/memory/{id}?hard={hard}{}",
+                        ep.url,
+                        if permanent_store { "&permanent=true" } else { "" }
+                    );
+                    let mut req = client.delete(&url);
+                    if let Some(tok) = ep.proxy_token.as_deref() {
+                        req = req.header("x-locira-proxy-token", tok);
+                    }
+                    if let Ok(resp) = req.send().await {
+                        if resp.status().is_success() {
+                            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                                if cli.json {
+                                    println!("{}", serde_json::to_string_pretty(&body)?);
+                                } else {
+                                    println!("Forgot memory '{id}' via live daemon.");
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
             let root = find_project_root(cli.project.as_deref());
             let store = DualBrainStore::open(&home, root.as_deref())?;
             let targets = if permanent_store || store.project_db.is_none() {

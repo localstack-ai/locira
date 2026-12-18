@@ -1152,6 +1152,7 @@
       });
 
       canvas.addEventListener("pointerdown", function (e) {
+        markActive();
         if (e.button === 1) e.preventDefault();
         var mode = (e.button === 1 || (e.button === 0 && e.shiftKey)) ? "pan" : "orbit";
         drag = { x: e.clientX, y: e.clientY, button: e.button, mode: mode };
@@ -1159,6 +1160,7 @@
       });
       window.addEventListener("pointermove", function (e) {
         if (drag) {
+          markActive();
           var dx = e.clientX - drag.x;
           var dy = e.clientY - drag.y;
           if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
@@ -1216,6 +1218,7 @@
         drag = null;
       });
       canvas.addEventListener("wheel", function (e) {
+        markActive();
         e.preventDefault();
         if (retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera()) {
           if (retraceCtrl.nudgeBackoff) retraceCtrl.nudgeBackoff(e.deltaY);
@@ -1607,10 +1610,34 @@
       var tmpColor = new THREE.Color();
       var provisionalHaloColor = new THREE.Color("#38bdf8");
       var provisionalVioletColor = new THREE.Color("#a855f7");
+      var lastInteractionMs = performance.now();
+      var lastIdleRenderMs = 0;
+
+      function markActive() {
+        lastInteractionMs = performance.now();
+      }
 
       function renderLoop() {
+        var nowMs = performance.now();
         var dt = clock.getDelta();
         var elapsed = clock.elapsedTime;
+        var hasFires = Object.keys(fireMap).length > 0 || activeBeams.length > 0;
+        var effCortexPre = retraceDimOverride != null ? retraceDimOverride : cortexDimTarget;
+        var ridingDesktopPre = !!(retraceCtrl && retraceCtrl.isDrivingDesktopCamera && retraceCtrl.isDrivingDesktopCamera());
+        var isIdleWindow = !renderer.xr.isPresenting
+          && !settings.autoRotate
+          && !layoutTransitioning
+          && !drag
+          && !searchFocusActive
+          && !hasRetraceGlows
+          && !ridingDesktopPre
+          && !hasFires
+          && Math.abs(effCortexPre - cortexDimCurrent) < 0.005
+          && (nowMs - lastInteractionMs > 4000);
+        if (isIdleWindow && (nowMs - lastIdleRenderMs < 1000)) {
+          return;
+        }
+        lastIdleRenderMs = nowMs;
         tractMat.uniforms.uTime.value = elapsed;
         neuronMat.uniforms.uTime.value = elapsed;
         for (var bm = activeBeams.length - 1; bm >= 0; bm--) {
@@ -1813,6 +1840,7 @@
       }
 
       function lightNodeNowOrLater(id, colorHex, delaySec, scoresMap, holdUntilTime, fadeDur) {
+        markActive();
         var resolved = resolveNodesForId(id);
         if (!resolved.length) return;
         var fireTime = clock.elapsedTime + (delaySec || 0.0);
@@ -1913,6 +1941,7 @@
           teamRig.layout(currentScale, settings.showLabels);
         },
         setLayoutMode: function (mode) {
+          markActive();
           if (layoutMode === mode) return;
           layoutMode = mode;
           if (mode === "semantic" && camState.dist < currentScale * 4.6) {
@@ -2276,6 +2305,7 @@
         getZoomNorm: getZoomNorm,
         setZoomNorm: setZoomNorm,
         resize: function () {
+          markActive();
           camera.aspect = window.innerWidth / window.innerHeight;
           camera.updateProjectionMatrix();
           renderer.setSize(window.innerWidth, window.innerHeight);

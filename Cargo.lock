@@ -1358,6 +1358,7 @@ dependencies = [
  "locira-core",
  "locira-infer-onnx",
  "locira-store-sqlite",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

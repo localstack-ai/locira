@@ -2,8 +2,62 @@
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+static REGISTRY_MEM_LOCK: Mutex<()> = Mutex::new(());
+thread_local! {
+    static REGISTRY_LOCK_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+struct RegistryLockDepthGuard;
+impl Drop for RegistryLockDepthGuard {
+    fn drop(&mut self) {
+        REGISTRY_LOCK_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+/// Reentrant process+OS-advisory lock protecting read-modify-write operations on `brains.json`.
+pub fn with_registry_lock<F, R>(primary_home: &Path, f: F) -> Result<R>
+where
+    F: FnOnce() -> Result<R>,
+{
+    let already_held = REGISTRY_LOCK_DEPTH.with(|d| {
+        let cur = d.get();
+        if cur > 0 {
+            d.set(cur + 1);
+            true
+        } else {
+            false
+        }
+    });
+    if already_held {
+        let _depth = RegistryLockDepthGuard;
+        return f();
+    }
+
+    let _mem = REGISTRY_MEM_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::fs::create_dir_all(primary_home)
+        .with_context(|| format!("create primary locira home {}", primary_home.display()))?;
+    let lock_path = primary_home.join(".brains.lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("open brain registry lock {}", lock_path.display()))?;
+    lock_file
+        .lock()
+        .with_context(|| format!("lock brain registry {}", lock_path.display()))?;
+    REGISTRY_LOCK_DEPTH.with(|d| d.set(1));
+    let _depth = RegistryLockDepthGuard;
+    f()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrainEntry {
@@ -154,7 +208,7 @@ fn expand_tilde(raw: &str, user_home: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
+pub fn normalize_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -506,6 +560,12 @@ pub fn load_or_init_registry(primary_home: &Path) -> Result<BrainRegistryFile> {
 }
 
 pub fn load_or_init_registry_in(primary_home: &Path, user_home: &Path) -> Result<BrainRegistryFile> {
+    with_registry_lock(primary_home, || {
+        load_or_init_registry_in_inner(primary_home, user_home)
+    })
+}
+
+fn load_or_init_registry_in_inner(primary_home: &Path, user_home: &Path) -> Result<BrainRegistryFile> {
     let reg_file = registry_path(primary_home);
     let existed = reg_file.is_file();
     let mut reg: BrainRegistryFile = if existed {
@@ -666,6 +726,16 @@ pub fn create_brain_in(
     user_home: &Path,
     req: CreateBrainRequest,
 ) -> Result<BrainEntry> {
+    with_registry_lock(primary_home, || {
+        create_brain_in_inner(primary_home, user_home, req)
+    })
+}
+
+fn create_brain_in_inner(
+    primary_home: &Path,
+    user_home: &Path,
+    req: CreateBrainRequest,
+) -> Result<BrainEntry> {
     let id = slugify_brain_id(&req.id)?;
     if id == "core" {
         bail!("'core' is reserved for the primary shared brain");
@@ -772,7 +842,8 @@ pub fn assign_hermes_profiles_in(
     profiles: &[String],
     sync_turns: Option<bool>,
 ) -> Result<BrainEntry> {
-    let reg = load_or_init_registry_in(primary_home, user_home)?;
+    with_registry_lock(primary_home, || {
+        let reg = load_or_init_registry_in(primary_home, user_home)?;
     let entry = reg
         .brains
         .iter()
@@ -794,6 +865,7 @@ pub fn assign_hermes_profiles_in(
         .into_iter()
         .find(|b| b.id == brain_id)
         .ok_or_else(|| anyhow::anyhow!("Brain '{brain_id}' missing after assignment"))
+    })
 }
 
 pub fn rename_brain(
@@ -816,19 +888,21 @@ pub fn rename_brain_in(
     if trimmed.is_empty() || trimmed.chars().count() > 80 {
         bail!("Brain name must be between 1 and 80 characters");
     }
-    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
-    let entry = reg
-        .brains
-        .iter_mut()
-        .find(|b| b.id == brain_id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
-    entry.name = trimmed.to_string();
-    if let Some(desc) = new_description {
-        entry.description = desc.trim().to_string();
-    }
-    let updated = entry.clone();
-    save_registry(primary_home, &reg)?;
-    Ok(updated)
+    with_registry_lock(primary_home, || {
+        let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+        let entry = reg
+            .brains
+            .iter_mut()
+            .find(|b| b.id == brain_id)
+            .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
+        entry.name = trimmed.to_string();
+        if let Some(desc) = new_description {
+            entry.description = desc.trim().to_string();
+        }
+        let updated = entry.clone();
+        save_registry(primary_home, &reg)?;
+        Ok(updated)
+    })
 }
 
 pub fn set_brain_active(
@@ -845,24 +919,26 @@ pub fn set_brain_active_in(
     brain_id: &str,
     active: bool,
 ) -> Result<Vec<String>> {
-    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
-    if !reg.brains.iter().any(|b| b.id == brain_id) {
-        bail!("Unknown brain '{brain_id}'");
-    }
-    let mut active_list = reg.normalized_active_brains();
-    if active {
-        if !active_list.iter().any(|x| x == brain_id) {
-            active_list.push(brain_id.to_string());
+    with_registry_lock(primary_home, || {
+        let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+        if !reg.brains.iter().any(|b| b.id == brain_id) {
+            bail!("Unknown brain '{brain_id}'");
         }
-    } else {
-        if active_list.len() <= 1 && active_list.iter().any(|x| x == brain_id) {
-            bail!("At least one brain must remain active");
+        let mut active_list = reg.normalized_active_brains();
+        if active {
+            if !active_list.iter().any(|x| x == brain_id) {
+                active_list.push(brain_id.to_string());
+            }
+        } else {
+            if active_list.len() <= 1 && active_list.iter().any(|x| x == brain_id) {
+                bail!("At least one brain must remain active");
+            }
+            active_list.retain(|x| x != brain_id);
         }
-        active_list.retain(|x| x != brain_id);
-    }
-    reg.active_brains = active_list.clone();
-    save_registry(primary_home, &reg)?;
-    Ok(active_list)
+        reg.active_brains = active_list.clone();
+        save_registry(primary_home, &reg)?;
+        Ok(active_list)
+    })
 }
 
 pub fn set_active_brains(primary_home: &Path, ids: &[String]) -> Result<Vec<String>> {
@@ -874,27 +950,29 @@ pub fn set_active_brains_in(
     user_home: &Path,
     ids: &[String],
 ) -> Result<Vec<String>> {
-    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
-    let valid: BTreeSet<&str> = reg.brains.iter().map(|b| b.id.as_str()).collect();
-    let mut next = Vec::new();
-    for raw in ids {
-        let id = raw.trim();
-        if id.is_empty() {
-            continue;
+    with_registry_lock(primary_home, || {
+        let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+        let valid: BTreeSet<&str> = reg.brains.iter().map(|b| b.id.as_str()).collect();
+        let mut next = Vec::new();
+        for raw in ids {
+            let id = raw.trim();
+            if id.is_empty() {
+                continue;
+            }
+            if !valid.contains(id) {
+                bail!("Unknown brain '{id}'");
+            }
+            if !next.iter().any(|x| x == id) {
+                next.push(id.to_string());
+            }
         }
-        if !valid.contains(id) {
-            bail!("Unknown brain '{id}'");
+        if next.is_empty() {
+            bail!("At least one brain must remain active");
         }
-        if !next.iter().any(|x| x == id) {
-            next.push(id.to_string());
-        }
-    }
-    if next.is_empty() {
-        bail!("At least one brain must remain active");
-    }
-    reg.active_brains = next.clone();
-    save_registry(primary_home, &reg)?;
-    Ok(next)
+        reg.active_brains = next.clone();
+        save_registry(primary_home, &reg)?;
+        Ok(next)
+    })
 }
 
 pub fn update_brain_guard(
@@ -919,23 +997,25 @@ pub fn update_brain_guard_in(
     block_system_noise: bool,
     domain_keywords: Option<Vec<String>>,
 ) -> Result<BrainEntry> {
-    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
-    let entry = reg
-        .brains
-        .iter_mut()
-        .find(|b| b.id == brain_id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
-    entry.block_system_noise = block_system_noise;
-    if let Some(kws) = domain_keywords {
-        entry.domain_keywords = kws
-            .into_iter()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())
-            .collect();
-    }
-    let updated = entry.clone();
-    save_registry(primary_home, &reg)?;
-    Ok(updated)
+    with_registry_lock(primary_home, || {
+        let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+        let entry = reg
+            .brains
+            .iter_mut()
+            .find(|b| b.id == brain_id)
+            .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
+        entry.block_system_noise = block_system_noise;
+        if let Some(kws) = domain_keywords {
+            entry.domain_keywords = kws
+                .into_iter()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+        }
+        let updated = entry.clone();
+        save_registry(primary_home, &reg)?;
+        Ok(updated)
+    })
 }
 
 pub fn delete_brain(
@@ -947,6 +1027,20 @@ pub fn delete_brain(
 }
 
 pub fn delete_brain_in(
+    primary_home: &Path,
+    user_home: &Path,
+    brain_id: &str,
+    delete_files: bool,
+) -> Result<(BrainEntry, bool)> {
+    if brain_id == "core" {
+        bail!("Cannot delete or unregister the primary 'core' brain");
+    }
+    with_registry_lock(primary_home, || {
+        delete_brain_in_inner(primary_home, user_home, brain_id, delete_files)
+    })
+}
+
+fn delete_brain_in_inner(
     primary_home: &Path,
     user_home: &Path,
     brain_id: &str,

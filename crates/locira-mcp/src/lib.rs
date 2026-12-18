@@ -1,4 +1,8 @@
+#![recursion_limit = "256"]
+
 use anyhow::Result;
+use locira_core::brains::{load_or_init_registry, set_brain_active};
+use locira_core::config::LociraConfig;
 use locira_core::types::{
     AttentionStatus, EdgeRel, EvidenceRequest, ItemKind, LessonScope, Modality,
     OpenSimProblemRequest, Origin, Outcome, RecallDepth, RecallRequest, RecordLessonRequest,
@@ -11,7 +15,106 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonEndpoint {
+    pub url: String,
+    pub mcp_url: String,
+    pub proxy_token: Option<String>,
+}
+
+/// Probe `<locira_home>/ui-runtime.json` and check `/v1/health` (300ms timeout) to see if a daemon is running.
+pub async fn try_discover_live_daemon(locira_home: &Path) -> Option<DaemonEndpoint> {
+    let rt_path = locira_home.join("ui-runtime.json");
+    let raw = std::fs::read_to_string(&rt_path).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let url = v
+        .get("url")
+        .and_then(|s| s.as_str())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .or_else(|| {
+            v.get("port")
+                .and_then(|p| p.as_u64())
+                .map(|p| format!("http://127.0.0.1:{p}"))
+        })?;
+    let mcp_url = v
+        .get("mcp_url")
+        .and_then(|s| s.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{url}/mcp"));
+    let proxy_token = v
+        .get("proxy_token")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(300))
+        .build()
+        .ok()?;
+    let resp = client.get(format!("{url}/v1/health")).send().await.ok()?;
+    if resp.status().is_success() {
+        Some(DaemonEndpoint {
+            url,
+            mcp_url,
+            proxy_token,
+        })
+    } else {
+        None
+    }
+}
+
+pub async fn forward_mcp_jsonrpc_line(
+    client: &reqwest::Client,
+    mcp_url: &str,
+    proxy_token: Option<&str>,
+    line: &str,
+) -> Result<Option<String>> {
+    let mut req = client
+        .post(mcp_url)
+        .header("content-type", "application/json")
+        .body(line.to_string());
+    if let Some(tok) = proxy_token {
+        req = req.header("x-locira-proxy-token", tok);
+    }
+    let resp = req.send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("daemon MCP HTTP status {}", resp.status());
+    }
+    let text = resp.text().await?;
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() || trimmed == "null" {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed))
+    }
+}
+
+/// Daemon-first MCP stdio proxy: forwards JSON-RPC requests over HTTP to the running Locira daemon.
+pub async fn run_stdio_proxy(mcp_url: &str, proxy_token: Option<&str>) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()?;
+    let stdin = BufReader::new(tokio::io::stdin());
+    let mut stdout = tokio::io::stdout();
+    let mut lines = stdin.lines();
+    while let Some(line) = lines.next_line().await? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(Some(reply)) =
+            forward_mcp_jsonrpc_line(&client, mcp_url, proxy_token, trimmed).await
+        {
+            stdout.write_all(reply.as_bytes()).await?;
+            stdout.write_all(b"\n").await?;
+            stdout.flush().await?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcReq {
@@ -50,7 +153,8 @@ pub fn mcp_tool_definitions() -> Value {
                         "delta": { "type": "boolean" },
                         "include_cross_project": { "type": "boolean" },
                         "as_of": { "type": "string", "description": "Optional YYYY-MM-DD, RFC3339, or Unix timestamp for bi-temporal time-travel recall." },
-                        "small_model_safe": { "type": "boolean", "description": "Compact positive-only mode for <2B edge models (strips anti-patterns, redacts verbose warning bodies, caps episode clutter)." }
+                        "small_model_safe": { "type": "boolean", "description": "Compact positive-only mode for <2B edge models (strips anti-patterns, redacts verbose warning bodies, caps episode clutter)." },
+                        "brain": { "type": "string", "description": "Optional brain ID (e.g. 'core' or isolated brain slug) to target." }
                     },
                     "required": ["query"]
                 }
@@ -78,7 +182,8 @@ pub fn mcp_tool_definitions() -> Value {
                         "curiosity_depth": { "type": "integer" },
                         "novelty_score": { "type": "number" },
                         "relevance_score": { "type": "number" },
-                        "cross_topic_bridge": { "type": "boolean" }
+                        "cross_topic_bridge": { "type": "boolean" },
+                        "brain": { "type": "string", "description": "Optional brain ID (e.g. 'core' or isolated brain slug) to store this memory into." }
                     },
                     "required": ["kind", "title", "content"]
                 }
@@ -357,13 +462,92 @@ pub fn mcp_tool_definitions() -> Value {
                     "properties": {
                         "id": { "type": "string", "description": "Numeric item ID or UID" },
                         "hard": { "type": "boolean" },
-                        "permanent": { "type": "boolean" }
+                        "permanent": { "type": "boolean" },
+                        "brain": { "type": "string", "description": "Optional brain ID to target." }
                     },
                     "required": ["id"]
+                }
+            },
+            {
+                "name": "locira_brains",
+                "description": "List brains or enable/disable/toggle an active brain in the registry.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["list", "enable", "disable", "toggle"] },
+                        "name": { "type": "string", "description": "Brain ID (e.g. 'core' or isolated slug)" }
+                    },
+                    "required": ["action"]
                 }
             }
         ]
     })
+}
+
+pub fn mcp_tool_definitions_for_config(cfg: &LociraConfig) -> Value {
+    let mut def = mcp_tool_definitions();
+    if cfg.mcp.tool_listing.eq_ignore_ascii_case("all") {
+        return def;
+    }
+    let att_on = cfg.attention.enabled;
+    let cur_on = cfg.curiosity.enabled;
+    let rsi_on = cfg.rsi.enabled;
+    if let Some(arr) = def.get_mut("tools").and_then(|t| t.as_array_mut()) {
+        arr.retain(|tool| {
+            let name = tool.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            if !att_on && matches!(name, "locira_pokes_list" | "locira_poke_resolve") {
+                return false;
+            }
+            if !cur_on
+                && matches!(
+                    name,
+                    "locira_curiosity_seed"
+                        | "locira_discoveries_list"
+                        | "locira_discovery_verify"
+                        | "locira_self_profile"
+                )
+            {
+                return false;
+            }
+            if !rsi_on && name == "locira_rsi_status" {
+                return false;
+            }
+            true
+        });
+    }
+    def
+}
+
+fn resolve_target_brain(
+    base_store: &Arc<DualBrainStore>,
+    base_researcher: &Arc<LeadResearcher>,
+    brain_arg: Option<&str>,
+) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>)> {
+    let Some(raw) = brain_arg.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok((base_store.clone(), base_researcher.clone()));
+    };
+    if raw == "core" {
+        return Ok((base_store.clone(), base_researcher.clone()));
+    }
+    let reg = load_or_init_registry(&base_store.locira_home)?;
+    let entry = reg
+        .brains
+        .into_iter()
+        .find(|b| b.id == raw || b.name.eq_ignore_ascii_case(raw))
+        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{raw}'"))?;
+    let brain_path = std::path::PathBuf::from(&entry.path);
+    if locira_core::brains::normalize_path(&brain_path)
+        == locira_core::brains::normalize_path(&base_store.locira_home)
+    {
+        return Ok((base_store.clone(), base_researcher.clone()));
+    }
+    let alt_store = Arc::new(DualBrainStore::open(&brain_path, None)?);
+    let alt_cfg = alt_store.config.read().clone();
+    let alt_researcher = Arc::new(
+        LeadResearcher::new(alt_store.clone(), base_researcher.infer.clone(), alt_cfg)
+            .with_telemetry(base_researcher.telemetry.clone()),
+    );
+    Ok((alt_store, alt_researcher))
 }
 
 pub async fn handle_mcp_request(
@@ -383,7 +567,10 @@ pub async fn handle_mcp_request(
             "capabilities": { "tools": {}, "resources": {} },
             "serverInfo": { "name": "locira", "version": env!("CARGO_PKG_VERSION") }
         })),
-        "tools/list" => Ok(mcp_tool_definitions()),
+        "tools/list" => {
+            let cfg = store.config.read().clone();
+            Ok(mcp_tool_definitions_for_config(&cfg))
+        }
         "resources/list" => Ok(json!({
             "resources": [
                 {
@@ -508,6 +695,11 @@ async fn call_tool(
 ) -> Result<Value> {
     let out = match name {
         "locira_recall" | "locira_explain" => {
+            let (t_store, t_researcher) = resolve_target_brain(
+                &store,
+                &researcher,
+                args.get("brain").and_then(|v| v.as_str()),
+            )?;
             let query = args
                 .get("query")
                 .and_then(|v| v.as_str())
@@ -554,14 +746,19 @@ async fn call_tool(
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
             };
-            let mut brief = researcher.recall(&req).await?;
-            brief.attention_pokes = store.pending_attention_pokes(3, true, false).unwrap_or_default();
-            brief.sim_context = store
+            let mut brief = t_researcher.recall(&req).await?;
+            brief.attention_pokes = t_store.pending_attention_pokes(3, true, false).unwrap_or_default();
+            brief.sim_context = t_store
                 .list_sim_problems(None, Some(&query), None, 4)
                 .unwrap_or_default();
             serde_json::to_value(brief)?
         }
         "locira_remember" => {
+            let (t_store, t_researcher) = resolve_target_brain(
+                &store,
+                &researcher,
+                args.get("brain").and_then(|v| v.as_str()),
+            )?;
             let kind_s = args.get("kind").and_then(|v| v.as_str()).unwrap_or("fact");
             let kind = ItemKind::from_str(kind_s).unwrap_or(ItemKind::Fact);
             let title = args
@@ -574,7 +771,7 @@ async fn call_tool(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let vt = researcher
+            let vt = t_researcher
                 .infer
                 .embed_text_batch(&[format!("{title} {content}").as_str()])
                 .await
@@ -623,7 +820,7 @@ async fn call_tool(
             } else {
                 Some(Value::Object(meta_obj).to_string())
             };
-            let (target, id, uid, region) = store.remember(
+            let (target, id, uid, region) = t_store.remember(
                 &RememberRequest {
                     kind,
                     modality: Modality::Text,
@@ -658,14 +855,14 @@ async fn call_tool(
             )?;
             let primary_home = locira_core::brains::user_home_dir().join(".locira");
             let (brain_id, brain_name) =
-                locira_core::brains::resolve_brain_identity(&primary_home, &store.locira_home);
+                locira_core::brains::resolve_brain_identity(&primary_home, &t_store.locira_home);
             let proj_uid = if target == StoreTarget::Project {
-                store.project_uid.clone()
+                t_store.project_uid.clone()
             } else {
                 None
             };
             let proj_name = if target == StoreTarget::Project {
-                store.project_display_name()
+                t_store.project_display_name()
             } else {
                 None
             };
@@ -1112,6 +1309,11 @@ async fn call_tool(
             serde_json::to_value(prof)?
         }
         "locira_forget" => {
+            let (t_store, _) = resolve_target_brain(
+                &store,
+                &researcher,
+                args.get("brain").and_then(|v| v.as_str()),
+            )?;
             let id_str = args
                 .get("id")
                 .and_then(|v| {
@@ -1125,14 +1327,14 @@ async fn call_tool(
             let target_order = match perm {
                 Some(true) => vec![StoreTarget::Permanent],
                 Some(false) => vec![StoreTarget::Project],
-                None if store.project_db.is_some() => {
+                None if t_store.project_db.is_some() => {
                     vec![StoreTarget::Project, StoreTarget::Permanent]
                 }
                 None => vec![StoreTarget::Permanent],
             };
             let mut report = None;
             for t in target_order {
-                if let Some(r) = store.forget_item(t, &id_str, hard)? {
+                if let Some(r) = t_store.forget_item(t, &id_str, hard)? {
                     report = Some(r);
                     break;
                 }
@@ -1140,6 +1342,44 @@ async fn call_tool(
             match report {
                 Some(r) => serde_json::to_value(r)?,
                 None => anyhow::bail!("Memory item '{id_str}' not found"),
+            }
+        }
+        "locira_brains" => {
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("list")
+                .trim()
+                .to_ascii_lowercase();
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match action.as_str() {
+                "list" => {
+                    let reg = load_or_init_registry(&store.locira_home)?;
+                    let active = reg.normalized_active_brains();
+                    json!({
+                        "brains": reg.brains,
+                        "active_brains": active,
+                    })
+                }
+                "enable" | "disable" | "toggle" => {
+                    let bid = name
+                        .ok_or_else(|| anyhow::anyhow!("Missing required string field: name"))?;
+                    let want_active = if action == "enable" {
+                        true
+                    } else if action == "disable" {
+                        false
+                    } else {
+                        let reg = load_or_init_registry(&store.locira_home)?;
+                        !reg.normalized_active_brains().iter().any(|x| x == bid)
+                    };
+                    let active_brains = set_brain_active(&store.locira_home, bid, want_active)?;
+                    json!({ "ok": true, "brain": bid, "active": want_active, "active_brains": active_brains })
+                }
+                other => anyhow::bail!("Unknown locira_brains action: {other}"),
             }
         }
         _ => anyhow::bail!("Unknown MCP tool: {name}"),
@@ -1200,6 +1440,7 @@ mod tests {
             "attention.quiet_hours".to_string(),
             json!({ "start_hour": 0, "end_hour": 0 }),
         );
+        quiet_off.insert("mcp.tool_listing".to_string(), json!("all"));
         store.patch_settings(&quiet_off).unwrap();
         let infer = Arc::new(CpuInferenceProvider::new(&home));
         let researcher = Arc::new(LeadResearcher::new(
@@ -1209,7 +1450,18 @@ mod tests {
         ));
         let tel = Arc::new(NoopTelemetry);
 
-        // Verify tool name regex ^[A-Za-z0-9_-]{1,64}$
+        // Verify "auto" filtering omits disabled subsystems (curiosity is off by default)
+        let mut auto_cfg = store.config.read().clone();
+        auto_cfg.mcp.tool_listing = "auto".into();
+        auto_cfg.curiosity.enabled = false;
+        let auto_tools = mcp_tool_definitions_for_config(&auto_cfg)["tools"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(!auto_tools.iter().any(|t| t["name"] == "locira_curiosity_seed"));
+        assert!(auto_tools.iter().any(|t| t["name"] == "locira_brains"));
+
+        // Verify tool name regex ^[A-Za-z0-9_-]{1,64}$ and full listing count (23 tools)
         let list_resp = handle_mcp_request(
             JsonRpcReq {
                 jsonrpc: Some("2.0".into()),
@@ -1224,7 +1476,7 @@ mod tests {
         .await
         .unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 23);
         for t in &tools {
             let name = t["name"].as_str().unwrap();
             assert!(!name.is_empty() && name.len() <= 64);
@@ -1453,6 +1705,89 @@ mod tests {
         let self_txt = self_resp.result.unwrap()["contents"][0]["text"].as_str().unwrap().to_string();
         assert!(self_txt.contains("curious"));
 
+        // Verify locira_brains tool lists at least 'core'
+        let brains_resp = handle_mcp_request(
+            JsonRpcReq {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(24)),
+                method: "tools/call".into(),
+                params: json!({ "name": "locira_brains", "arguments": { "action": "list" } }),
+            },
+            store.clone(),
+            researcher.clone(),
+            tel.clone(),
+        )
+        .await
+        .unwrap();
+        let brains_txt = brains_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(brains_txt.contains("\"core\""));
+
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn daemon_discovery_and_mcp_proxy_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tmp = std::env::temp_dir().join(format!("locira_proxy_{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://127.0.0.1:{}", addr.port());
+
+        std::fs::write(
+            tmp.join("ui-runtime.json"),
+            serde_json::to_string_pretty(&json!({
+                "port": addr.port(),
+                "url": base_url,
+                "mcp_url": format!("{base_url}/mcp"),
+                "proxy_token": "tok_test_123"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let server_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /v1/health") {
+                    let body = r#"{"ok":true}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                } else {
+                    assert!(req.to_ascii_lowercase().contains("x-locira-proxy-token: tok_test_123"));
+                    let body = r#"{"jsonrpc":"2.0","id":7,"result":{"ok":true}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                }
+            }
+        });
+
+        let ep = try_discover_live_daemon(&tmp).await.expect("daemon should be discovered");
+        let client = reqwest::Client::new();
+        let reply = forward_mcp_jsonrpc_line(
+            &client,
+            &ep.mcp_url,
+            ep.proxy_token.as_deref(),
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}"#,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(reply.contains(r#""id":7"#));
+        server_task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -23,6 +23,21 @@ pub struct LociraConfig {
     pub value: ValueSection,
     pub dream: DreamConfig,
     pub storage: StorageSection,
+    pub mcp: McpSection,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpSection {
+    pub tool_listing: String,
+}
+
+impl Default for McpSection {
+    fn default() -> Self {
+        Self {
+            tool_listing: "auto".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -755,6 +770,7 @@ impl Default for LociraConfig {
             value: ValueSection::default(),
             dream: DreamConfig::default(),
             storage: StorageSection::default(),
+            mcp: McpSection::default(),
         }
     }
 }
@@ -1348,6 +1364,10 @@ impl LociraConfig {
         m.insert(
             "dream.max_inline_collision_tokens".into(),
             serde_json::json!(self.dream.max_inline_collision_tokens),
+        );
+        m.insert(
+            "mcp.tool_listing".into(),
+            serde_json::json!(self.mcp.tool_listing),
         );
         m
     }
@@ -1979,6 +1999,14 @@ impl LociraConfig {
                 "interns.auditor" => {
                     if let Some(n) = v.as_f64() {
                         self.interns.weights.auditor = (n as f32).clamp(0.0, 3.0);
+                    }
+                }
+                "mcp.tool_listing" => {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if matches!(norm.as_str(), "auto" | "all") {
+                            self.mcp.tool_listing = norm;
+                        }
                     }
                 }
                 _ => {}
