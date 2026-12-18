@@ -1,12 +1,12 @@
 id = "hermes"
 name = "Hermes Agent"
-method = "mcp_stdio"
+method = "native_plugin"
 detect_bins = ["hermes"]
 detect_dirs = [".hermes"]
 user_config_path = ".hermes/config.yaml"
 project_config_path = ""
-config_format = "yaml"
-key_path = "mcp_servers"
+config_format = "hermes_memory"
+key_path = "memory"
 user_instructions = ".hermes/AGENTS.md"
 project_instructions = "AGENTS.md"
 skills_dir = ".hermes/skills"

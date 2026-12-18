@@ -351,6 +351,245 @@ pub fn upsert_yaml_config(
     out
 }
 
+fn unquote_yaml_scalar(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some((before, _)) = s.split_once(" #") {
+        s = before.trim();
+    }
+    if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+    {
+        s = &s[1..s.len() - 1];
+    }
+    s.to_string()
+}
+
+fn format_yaml_scalar(val: &str) -> String {
+    if val.is_empty()
+        || val.contains(':')
+        || val.contains('#')
+        || val.contains(' ')
+        || val.starts_with('\'')
+        || val.starts_with('"')
+    {
+        format!("\"{}\"", val.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        val.to_string()
+    }
+}
+
+fn strip_empty_mcp_servers_header(raw: &str) -> String {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    for (idx, line) in lines.iter().enumerate() {
+        let is_top_level = !line.starts_with(' ') && !line.starts_with('\t');
+        if is_top_level && line.trim() == "mcp_servers:" {
+            let mut has_child = false;
+            for next in &lines[idx + 1..] {
+                let nt = next.trim();
+                if nt.is_empty() || nt.starts_with('#') {
+                    continue;
+                }
+                if next.starts_with(' ') || next.starts_with('\t') {
+                    has_child = true;
+                }
+                break;
+            }
+            if !has_child {
+                continue;
+            }
+        }
+        out.push(*line);
+    }
+    let mut joined = out.join("\n");
+    if !joined.is_empty() && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+pub fn upsert_hermes_memory_config(raw: Option<&str>, locira_home: &str) -> String {
+    let cleaned = raw
+        .map(|r| strip_empty_mcp_servers_header(&remove_yaml_block(r)))
+        .unwrap_or_default();
+    let mut lines: Vec<String> = cleaned.lines().map(|l| l.to_string()).collect();
+    let mut mem_idx: Option<usize> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if !line.starts_with(' ')
+            && !line.starts_with('\t')
+            && (t == "memory:" || t == "memory: {}")
+        {
+            mem_idx = Some(idx);
+            break;
+        }
+    }
+
+    let desired_home = format_yaml_scalar(locira_home);
+    match mem_idx {
+        None => {
+            if !lines.is_empty() && !lines.last().map(|l| l.is_empty()).unwrap_or(true) {
+                lines.push(String::new());
+            }
+            lines.push("memory:".to_string());
+            lines.push("  memory_enabled: true".to_string());
+            lines.push("  user_profile_enabled: true".to_string());
+            lines.push("  provider: locira".to_string());
+            lines.push(format!("  locira_home: {desired_home}"));
+        }
+        Some(start) => {
+            lines[start] = "memory:".to_string();
+            let mut end = start + 1;
+            while end < lines.len() {
+                let l = &lines[end];
+                let t = l.trim();
+                if !t.is_empty()
+                    && !t.starts_with('#')
+                    && !l.starts_with(' ')
+                    && !l.starts_with('\t')
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let mut saw_provider = false;
+            let mut saw_home = false;
+            let mut saw_mem_en = false;
+            let mut saw_user_en = false;
+            for line in &mut lines[start + 1..end] {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                if let Some((k, _)) = t.split_once(':') {
+                    match k.trim() {
+                        "provider" => {
+                            *line = format!("{indent}provider: locira");
+                            saw_provider = true;
+                        }
+                        "locira_home" => {
+                            *line = format!("{indent}locira_home: {desired_home}");
+                            saw_home = true;
+                        }
+                        "memory_enabled" => {
+                            *line = format!("{indent}memory_enabled: true");
+                            saw_mem_en = true;
+                        }
+                        "user_profile_enabled" => {
+                            *line = format!("{indent}user_profile_enabled: true");
+                            saw_user_en = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut extra = Vec::new();
+            if !saw_mem_en {
+                extra.push("  memory_enabled: true".to_string());
+            }
+            if !saw_user_en {
+                extra.push("  user_profile_enabled: true".to_string());
+            }
+            if !saw_provider {
+                extra.push("  provider: locira".to_string());
+            }
+            if !saw_home {
+                extra.push(format!("  locira_home: {desired_home}"));
+            }
+            if !extra.is_empty() {
+                let mut insert_at = end;
+                while insert_at > start + 1 && lines[insert_at - 1].trim().is_empty() {
+                    insert_at -= 1;
+                }
+                lines.splice(insert_at..insert_at, extra);
+            }
+        }
+    }
+
+    let mut out = lines.join("\n");
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+pub fn remove_hermes_memory_config(raw: &str) -> Option<String> {
+    let cleaned = strip_empty_mcp_servers_header(&remove_yaml_block(raw));
+    let mut lines: Vec<String> = cleaned.lines().map(|l| l.to_string()).collect();
+
+    if let Some(start) = lines.iter().position(|l| {
+        !l.starts_with(' ') && !l.starts_with('\t') && l.trim() == "memory:"
+    }) {
+        let mut end = start + 1;
+        while end < lines.len() {
+            let l = &lines[end];
+            let t = l.trim();
+            if !t.is_empty()
+                && !t.starts_with('#')
+                && !l.starts_with(' ')
+                && !l.starts_with('\t')
+            {
+                break;
+            }
+            end += 1;
+        }
+
+        let mut kept_section = Vec::with_capacity(end - (start + 1));
+        for line in &lines[start + 1..end] {
+            let t = line.trim();
+            let mut drop_line = false;
+            if !t.is_empty() && !t.starts_with('#') {
+                if let Some((k, v)) = t.split_once(':') {
+                    match k.trim() {
+                        "provider" if unquote_yaml_scalar(v) == "locira" => drop_line = true,
+                        "locira_home" => drop_line = true,
+                        _ => {}
+                    }
+                }
+            }
+            if !drop_line {
+                kept_section.push(line.clone());
+            }
+        }
+        lines.splice(start + 1..end, kept_section);
+    }
+
+    let mut next = lines.join("\n");
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    if next != raw {
+        Some(next)
+    } else {
+        None
+    }
+}
+
+pub fn check_hermes_memory_config(raw: &str) -> bool {
+    let mut in_memory = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let is_top_level = !line.starts_with(' ') && !line.starts_with('\t');
+        if is_top_level {
+            in_memory = trimmed == "memory:";
+            continue;
+        }
+        if !in_memory {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim() == "provider" && unquote_yaml_scalar(v) == "locira" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn upsert_instruction_block(raw: Option<&str>) -> String {
     let block = locira_instruction_block();
     let existing = raw.unwrap_or("");
@@ -443,6 +682,7 @@ pub fn check_config_has_locira(raw: &str, spec: &AdapterSpec) -> bool {
                 .unwrap_or(false)
         }
         "yaml" => raw.contains(YAML_START) && raw.contains("locira"),
+        "hermes_memory" => check_hermes_memory_config(raw),
         _ => false,
     }
 }

@@ -8,10 +8,11 @@ use chrono::Utc;
 use locira_core::config::LociraConfig;
 use locira_infer_onnx::{hardware_profiles, recommend_hardware_profile, HardwareRecommendation, ProfileSpec};
 use patchers::{
-    check_config_has_locira, remove_instruction_block, remove_json_config, remove_toml_config,
-    remove_yaml_block, upsert_instruction_block, upsert_json_config, upsert_toml_config,
-    upsert_yaml_config, write_atomic_with_backup, HERMES_PLUGIN_INIT_PY, INSTR_START,
-    locira_skill_markdown, PI_EXTENSION_TS,
+    check_config_has_locira, locira_skill_markdown, remove_hermes_memory_config,
+    remove_instruction_block, remove_json_config, remove_toml_config, remove_yaml_block,
+    upsert_hermes_memory_config, upsert_instruction_block, upsert_json_config,
+    upsert_toml_config, upsert_yaml_config, write_atomic_with_backup, HERMES_PLUGIN_INIT_PY,
+    INSTR_START, PI_EXTENSION_TS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -209,6 +210,7 @@ fn compute_client_actions(
                 &home_str,
                 &conv_path_str,
             )),
+            "hermes_memory" => Some(upsert_hermes_memory_config(existing.as_deref(), &home_str)),
             _ => None,
         };
         if let Some(next) = next_opt {
@@ -292,6 +294,9 @@ fn is_client_configured(spec: &AdapterSpec, user_home: &Path, project_root: Opti
         }
     }
     if spec.id == "pi" && user_home.join(".pi/agent/extensions/locira.ts").is_file() {
+        return true;
+    }
+    if spec.id == "hermes" && user_home.join(".hermes/plugins/locira/__init__.py").is_file() {
         return true;
     }
     if let Some(ip) = instr_path {
@@ -531,6 +536,7 @@ pub fn uninstall_single_agent(
                         None
                     }
                 }
+                "hermes_memory" => remove_hermes_memory_config(&raw),
                 _ => None,
             };
             if let Some(next) = next_opt {
@@ -796,6 +802,69 @@ key_path = "mcpServers"
         assert!(svc.contains("ExecStart=/usr/local/bin/locira"));
         let plist = service::render_launchd_plist("/usr/local/bin/locira", &locira_home);
         assert!(plist.contains("io.locira.daemon"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hermes_adapter_wires_native_plugin_without_mcp_duplicate() {
+        let base = std::env::temp_dir().join(format!("locira_hermes_{}", uuid::Uuid::now_v7()));
+        let locira_home = base.join("locira_home");
+        let user_home = base.join("user_home");
+        std::fs::create_dir_all(&locira_home).unwrap();
+        std::fs::create_dir_all(user_home.join(".hermes")).unwrap();
+
+        let cfg_path = user_home.join(".hermes/config.yaml");
+        std::fs::write(
+            &cfg_path,
+            "model: claude-sonnet\n\
+             memory:\n  \
+               provider: builtin\n  \
+               locira_sync_turns: false\n\n\
+             mcp_servers:\n\
+             # locira:start\n  \
+               locira:\n    \
+                 command: locira\n    \
+                 args:\n      \
+                   - mcp\n\
+             # locira:end\n",
+        )
+        .unwrap();
+
+        let fake_bin = locira_home.join("locira-test-bin");
+        std::fs::write(&fake_bin, "#!/bin/sh\necho ok\n").unwrap();
+        let bin_s = fake_bin.display().to_string();
+
+        let rep1 = install_single_agent(&locira_home, &user_home, None, "hermes", &bin_s).unwrap();
+        assert!(rep1.ok);
+        let rep2 = install_single_agent(&locira_home, &user_home, None, "hermes", &bin_s).unwrap();
+        assert!(rep2.ok);
+
+        assert!(user_home.join(".hermes/plugins/locira/__init__.py").is_file());
+        let after = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(after.contains("provider: locira"), "got:\n{after}");
+        assert!(after.contains("locira_home:"), "got:\n{after}");
+        assert!(after.contains("locira_sync_turns: false"), "got:\n{after}");
+        assert!(after.contains("model: claude-sonnet"), "got:\n{after}");
+        assert!(!after.contains("mcp_servers:"), "got:\n{after}");
+        assert!(!after.contains("# locira:start"), "got:\n{after}");
+        assert!(!after.contains("locira mcp"), "got:\n{after}");
+
+        let test_rep = test_single_agent(&locira_home, &user_home, None, "hermes", &bin_s).unwrap();
+        assert!(test_rep.config_ok);
+
+        uninstall_single_agent(&locira_home, &user_home, None, "hermes").unwrap();
+        assert!(!user_home.join(".hermes/plugins/locira").exists());
+        let cleaned = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(cleaned.contains("model: claude-sonnet"), "got:\n{cleaned}");
+        assert!(cleaned.contains("locira_sync_turns: false"), "got:\n{cleaned}");
+        assert!(!cleaned.contains("provider: locira"), "got:\n{cleaned}");
+        assert!(!cleaned.contains("locira_home:"), "got:\n{cleaned}");
+
+        let specs = load_all_adapters(&locira_home).unwrap();
+        let hermes_spec = specs.iter().find(|s| s.id == "hermes").unwrap();
+        assert_eq!(hermes_spec.method, "native_plugin");
+        assert!(!is_client_configured(hermes_spec, &user_home, None));
 
         let _ = std::fs::remove_dir_all(&base);
     }
