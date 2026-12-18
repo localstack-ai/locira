@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -742,23 +742,105 @@ impl Default for DreamConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretsFile {
+    pub sleep_api_key: String,
+    pub inference_api_key: String,
+}
+
+fn is_secret_literal(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty() && !t.starts_with("env:")
+}
+
+pub fn secrets_path_for(config_path: &Path) -> PathBuf {
+    config_path.with_file_name("secrets.toml")
+}
+
+fn write_atomic_with_mode(path: &Path, content: &str, mode_0600: bool) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, content)?;
+    #[cfg(unix)]
+    if mode_0600 {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 impl LociraConfig {
-    pub fn load_or_default(path: &Path) -> anyhow::Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
+    pub fn without_secrets(&self) -> Self {
+        let mut clean = self.clone();
+        if is_secret_literal(&clean.sleep.api_key) {
+            clean.sleep.api_key.clear();
         }
-        let raw = std::fs::read_to_string(path)?;
-        Ok(toml::from_str(&raw)?)
+        if is_secret_literal(&clean.inference.api_key) {
+            clean.inference.api_key.clear();
+        }
+        clean
+    }
+
+    pub fn load_or_default(path: &Path) -> anyhow::Result<Self> {
+        let mut cfg = if path.exists() {
+            let raw = std::fs::read_to_string(path)?;
+            toml::from_str(&raw)?
+        } else {
+            Self::default()
+        };
+
+        let legacy_had_literal =
+            is_secret_literal(&cfg.sleep.api_key) || is_secret_literal(&cfg.inference.api_key);
+
+        let sec_path = secrets_path_for(path);
+        if sec_path.exists() {
+            if let Ok(sec_raw) = std::fs::read_to_string(&sec_path) {
+                if let Ok(sec) = toml::from_str::<SecretsFile>(&sec_raw) {
+                    if cfg.sleep.api_key.trim().is_empty() && !sec.sleep_api_key.trim().is_empty() {
+                        cfg.sleep.api_key = sec.sleep_api_key;
+                    }
+                    if cfg.inference.api_key.trim().is_empty()
+                        && !sec.inference_api_key.trim().is_empty()
+                    {
+                        cfg.inference.api_key = sec.inference_api_key;
+                    }
+                }
+            }
+        }
+
+        if legacy_had_literal {
+            let _ = cfg.save_atomic(path);
+        }
+        Ok(cfg)
     }
 
     pub fn save_atomic(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let sec = SecretsFile {
+            sleep_api_key: if is_secret_literal(&self.sleep.api_key) {
+                self.sleep.api_key.trim().to_string()
+            } else {
+                String::new()
+            },
+            inference_api_key: if is_secret_literal(&self.inference.api_key) {
+                self.inference.api_key.trim().to_string()
+            } else {
+                String::new()
+            },
+        };
+        let sec_path = secrets_path_for(path);
+        if !sec.sleep_api_key.is_empty() || !sec.inference_api_key.is_empty() || sec_path.exists()
+        {
+            let sec_content = toml::to_string_pretty(&sec)?;
+            write_atomic_with_mode(&sec_path, &sec_content, true)?;
         }
-        let content = toml::to_string_pretty(self)?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, content)?;
-        std::fs::rename(&tmp, path)?;
+
+        let sanitized = self.without_secrets();
+        let content = toml::to_string_pretty(&sanitized)?;
+        write_atomic_with_mode(path, &content, false)?;
         Ok(())
     }
 

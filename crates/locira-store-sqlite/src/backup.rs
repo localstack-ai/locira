@@ -373,15 +373,18 @@ pub fn create_brain_backup(
     let tmp = TempDirGuard::new("locira-backup")?;
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-    // Global settings (`config.toml`) and multi-brain registry (`brains.json`)
+    // Global settings (`config.toml` scrubbed of literal secrets) and multi-brain registry (`brains.json`)
     let global_cfg_path = store.locira_home.join("config.toml");
-    let cfg_bytes = if global_cfg_path.exists() {
-        std::fs::read(&global_cfg_path)?
+    let clean_global_cfg = if global_cfg_path.exists() {
+        locira_core::LociraConfig::load_or_default(&global_cfg_path)
+            .unwrap_or_else(|_| store.config.read().clone())
+            .without_secrets()
     } else {
-        let tmp_cfg = tmp.path().join("config.toml");
-        store.config.read().save_atomic(&tmp_cfg)?;
-        std::fs::read(&tmp_cfg)?
+        store.config.read().without_secrets()
     };
+    let tmp_cfg = tmp.path().join("config.toml");
+    clean_global_cfg.save_atomic(&tmp_cfg)?;
+    let cfg_bytes = std::fs::read(&tmp_cfg)?;
     files.insert("config.toml".into(), cfg_bytes);
 
     let brains_path = store.locira_home.join("brains.json");
@@ -421,7 +424,14 @@ pub fn create_brain_backup(
 
         let proj_cfg = proj_dir.join("config.toml");
         if proj_cfg.exists() {
-            files.insert("project/config.toml".into(), std::fs::read(&proj_cfg)?);
+            if let Ok(clean_pcfg) = locira_core::LociraConfig::load_or_default(&proj_cfg) {
+                let tmp_pcfg = tmp.path().join("proj_config.toml");
+                if clean_pcfg.without_secrets().save_atomic(&tmp_pcfg).is_ok() {
+                    if let Ok(bytes) = std::fs::read(&tmp_pcfg) {
+                        files.insert("project/config.toml".into(), bytes);
+                    }
+                }
+            }
         }
         let proj_jsonl = proj_dir.join("memories.jsonl");
         if proj_jsonl.exists() {

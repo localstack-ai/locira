@@ -174,6 +174,15 @@ enum Commands {
         host: String,
         #[arg(long, default_value_t = 8777)]
         port: u16,
+        /// Expose server on LAN with mandatory 6-digit pairing authentication
+        #[arg(long)]
+        lan: bool,
+        /// Enable native HTTPS/WSS TLS listener for Quest 3 WebXR (implies --lan)
+        #[arg(long)]
+        tls: bool,
+        /// HTTPS/TLS listen port when --tls is enabled
+        #[arg(long, default_value_t = 8778)]
+        tls_port: u16,
     },
     /// Run Sleep Consolidation, Mastery Gate graduation sweep & Microglia decay
     Sleep,
@@ -720,7 +729,12 @@ fn read_runtime_telemetry_url(path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fallback: &str) -> String {
+fn resolve_telemetry_url_with(
+    locira_home: &Path,
+    env_override: Option<&str>,
+    primary_home: Option<&Path>,
+    fallback: &str,
+) -> String {
     if let Some(env_url) = env_override {
         let t = env_url.trim();
         if !t.is_empty() {
@@ -730,7 +744,7 @@ fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fa
     if let Some(url) = read_runtime_telemetry_url(&locira_home.join("ui-runtime.json")) {
         return url;
     }
-    if let Some(home_dir) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home_dir) = primary_home {
         let primary_rt = home_dir.join(".locira").join("ui-runtime.json");
         if primary_rt.parent() != Some(locira_home) {
             if let Some(url) = read_runtime_telemetry_url(&primary_rt) {
@@ -743,7 +757,8 @@ fn resolve_telemetry_url_with(locira_home: &Path, env_override: Option<&str>, fa
 
 fn resolve_telemetry_url(locira_home: &Path, fallback: &str) -> String {
     let env_val = std::env::var("LOCIRA_TELEMETRY_URL").ok();
-    resolve_telemetry_url_with(locira_home, env_val.as_deref(), fallback)
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    resolve_telemetry_url_with(locira_home, env_val.as_deref(), home_dir.as_deref(), fallback)
 }
 
 #[tokio::main]
@@ -1595,7 +1610,13 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Ui { host, port } => {
+        Commands::Ui {
+            host,
+            port,
+            lan,
+            tls,
+            tls_port,
+        } => {
             let root = find_project_root(cli.project.as_deref());
             let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let infer = Arc::new(CpuInferenceProvider::new(&home));
@@ -1605,7 +1626,7 @@ async fn main() -> Result<()> {
                 LeadResearcher::new(store.clone(), infer, store.config.read().clone())
                     .with_telemetry(tel.clone()),
             );
-            serve(
+            locira_server::serve_with_options(
                 &host,
                 port,
                 AppState {
@@ -1613,6 +1634,11 @@ async fn main() -> Result<()> {
                     researcher,
                     telemetry_tx: tx,
                     telemetry_sink: tel,
+                },
+                locira_server::ServeOptions {
+                    lan,
+                    tls,
+                    tls_port,
                 },
             )
             .await?;
@@ -2989,8 +3015,9 @@ mod tests {
     fn resolve_telemetry_url_reads_ui_runtime_json() {
         let base = std::env::temp_dir().join(format!("locira_cli_rt_{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&base).unwrap();
+        let fake_home = base.join("fake_home");
         assert_eq!(
-            resolve_telemetry_url(&base, "http://127.0.0.1:8777/v1/telemetry/event"),
+            resolve_telemetry_url_with(&base, None, Some(&fake_home), "http://127.0.0.1:8777/v1/telemetry/event"),
             "http://127.0.0.1:8777/v1/telemetry/event"
         );
         std::fs::write(
@@ -2999,13 +3026,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            resolve_telemetry_url_with(&base, None, "http://127.0.0.1:8777/v1/telemetry/event"),
+            resolve_telemetry_url_with(&base, None, Some(&fake_home), "http://127.0.0.1:8777/v1/telemetry/event"),
             "http://127.0.0.1:8781/v1/telemetry/event"
         );
         assert_eq!(
             resolve_telemetry_url_with(
                 &base,
                 Some("http://127.0.0.1:8799/v1/telemetry/event"),
+                Some(&fake_home),
                 "http://127.0.0.1:8777/v1/telemetry/event"
             ),
             "http://127.0.0.1:8799/v1/telemetry/event"

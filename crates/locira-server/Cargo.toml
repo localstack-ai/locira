@@ -7,20 +7,31 @@ edition.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 locira-core = { path = "../locira-core" }
 locira-mcp = { path = "../locira-mcp" }
 locira-store-sqlite = { path = "../locira-store-sqlite" }
 mime_guess.workspace = true
 parking_lot.workspace = true
+rand.workspace = true
+rcgen.workspace = true
 reqwest.workspace = true
 rust-embed.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 locira-infer-onnx = { path = "../locira-infer-onnx" }
 tower = { version = "0.5", features = ["util"] }
 uuid.workspace = true

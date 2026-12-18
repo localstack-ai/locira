@@ -15,6 +15,22 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokenizers::{PaddingParams, Tokenizer, TruncationParams, TruncationStrategy};
 
+pub const ALLOWED_LICENSES: &[&str] = &[
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+];
+
+pub fn is_commercial_license_allowed(license: &str) -> bool {
+    ALLOWED_LICENSES.iter().any(|l| l.eq_ignore_ascii_case(license.trim()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelManifestEntry {
     pub role: String,
@@ -28,6 +44,26 @@ pub struct ModelManifestEntry {
     pub tokenizer_url: Option<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
+    #[serde(default = "default_license_unknown")]
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub dims: usize,
+    #[serde(default = "default_pooling_cls")]
+    pub pooling: String,
+    #[serde(default)]
+    pub query_prefix: Option<String>,
+}
+
+fn default_license_unknown() -> String {
+    "user-supplied".to_string()
+}
+
+fn default_pooling_cls() -> String {
+    "cls".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -655,7 +691,10 @@ pub fn default_manifest() -> ModelManifest {
             ModelManifestEntry {
                 role: "text_embed".into(),
                 model_id: "BAAI/bge-small-en-v1.5-int8".into(),
-                sha256: "builtin-cpu-proj-v1".into(),
+                sha256: "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4".into(),
+                expected_sha256: Some(
+                    "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4".into(),
+                ),
                 path: "bge-small-en-v1.5-int8/model.onnx".into(),
                 ready: false,
                 source_url: Some(
@@ -666,12 +705,20 @@ pub fn default_manifest() -> ModelManifest {
                     "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/tokenizer.json"
                         .into(),
                 ),
-                size_bytes: None,
+                size_bytes: Some(34_014_426),
+                license: "MIT".into(),
+                license_url: Some("https://huggingface.co/BAAI/bge-small-en-v1.5".into()),
+                dims: 384,
+                pooling: "cls".into(),
+                query_prefix: Some("Represent this sentence for searching relevant passages: ".into()),
             },
             ModelManifestEntry {
                 role: "reranker".into(),
                 model_id: "cross-encoder/ms-marco-MiniLM-L-6-v2-int8".into(),
-                sha256: "builtin-cpu-rerank-v1".into(),
+                sha256: "e9d8ebf845c413e981c175bfe49a3bfa9b3dcce2a3ba54875ee5df5a58639fbe".into(),
+                expected_sha256: Some(
+                    "e9d8ebf845c413e981c175bfe49a3bfa9b3dcce2a3ba54875ee5df5a58639fbe".into(),
+                ),
                 path: "ms-marco-MiniLM-L-6-v2-int8/model.onnx".into(),
                 ready: false,
                 source_url: Some(
@@ -682,27 +729,60 @@ pub fn default_manifest() -> ModelManifest {
                     "https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2/resolve/main/tokenizer.json"
                         .into(),
                 ),
-                size_bytes: None,
+                size_bytes: Some(23_143_499),
+                license: "Apache-2.0".into(),
+                license_url: Some("https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2".into()),
+                dims: 1,
+                pooling: "cls".into(),
+                query_prefix: None,
             },
             ModelManifestEntry {
                 role: "visual_embed".into(),
-                model_id: "MobileCLIP-S1-int8".into(),
-                sha256: "builtin-cpu-vis-v1".into(),
-                path: "mobileclip-s1-int8/model.onnx".into(),
+                model_id: "google/siglip2-base-patch16-224".into(),
+                sha256: String::new(),
+                expected_sha256: None,
+                path: "siglip2-base-patch16-224/model.onnx".into(),
                 ready: false,
                 source_url: None,
                 tokenizer_url: None,
                 size_bytes: None,
+                license: "Apache-2.0".into(),
+                license_url: Some("https://huggingface.co/google/siglip2-base-patch16-224".into()),
+                dims: 768,
+                pooling: "mean".into(),
+                query_prefix: None,
+            },
+            ModelManifestEntry {
+                role: "caption_ocr".into(),
+                model_id: "microsoft/Florence-2-base".into(),
+                sha256: String::new(),
+                expected_sha256: None,
+                path: "florence-2-base/model.onnx".into(),
+                ready: false,
+                source_url: None,
+                tokenizer_url: None,
+                size_bytes: None,
+                license: "MIT".into(),
+                license_url: Some("https://huggingface.co/microsoft/Florence-2-base".into()),
+                dims: 0,
+                pooling: "seq2seq".into(),
+                query_prefix: None,
             },
             ModelManifestEntry {
                 role: "audio_stt".into(),
                 model_id: "openai/whisper-tiny.en-int8".into(),
-                sha256: "builtin-cpu-audio-v1".into(),
+                sha256: String::new(),
+                expected_sha256: None,
                 path: "whisper-tiny-en-int8/model.onnx".into(),
                 ready: false,
                 source_url: None,
                 tokenizer_url: None,
                 size_bytes: None,
+                license: "MIT".into(),
+                license_url: Some("https://huggingface.co/openai/whisper-tiny.en".into()),
+                dims: 0,
+                pooling: "seq2seq".into(),
+                query_prefix: None,
             },
         ],
     }
@@ -723,15 +803,43 @@ pub fn ensure_manifest(models_dir: &Path) -> Result<ModelManifest> {
     let mut changed = false;
     for entry in &mut parsed.models {
         if let Some(d) = def.models.iter().find(|m| m.role == entry.role) {
-            if !entry.ready && entry.source_url.is_none() {
+            // Migrate legacy placeholder / non-commercial MobileCLIP entry when unpulled
+            if !entry.ready
+                && (entry.source_url.is_none()
+                    || entry.model_id == "MobileCLIP-S1-int8"
+                    || entry.sha256.starts_with("builtin-"))
+            {
                 entry.model_id = d.model_id.clone();
                 entry.path = d.path.clone();
                 entry.source_url = d.source_url.clone();
                 entry.tokenizer_url = d.tokenizer_url.clone();
+                entry.expected_sha256 = d.expected_sha256.clone();
+                entry.sha256 = d.sha256.clone();
+                entry.license = d.license.clone();
+                entry.license_url = d.license_url.clone();
+                entry.dims = d.dims;
+                entry.pooling = d.pooling.clone();
+                entry.query_prefix = d.query_prefix.clone();
                 changed = true;
-            } else if entry.tokenizer_url.is_none() && d.tokenizer_url.is_some() {
-                entry.tokenizer_url = d.tokenizer_url.clone();
-                changed = true;
+            } else {
+                if entry.tokenizer_url.is_none() && d.tokenizer_url.is_some() {
+                    entry.tokenizer_url = d.tokenizer_url.clone();
+                    changed = true;
+                }
+                if entry.expected_sha256.is_none()
+                    && d.expected_sha256.is_some()
+                    && entry.model_id == d.model_id
+                {
+                    entry.expected_sha256 = d.expected_sha256.clone();
+                    changed = true;
+                }
+                if entry.license == "user-supplied" && entry.model_id == d.model_id {
+                    entry.license = d.license.clone();
+                    entry.license_url = d.license_url.clone();
+                    entry.dims = d.dims;
+                    entry.pooling = d.pooling.clone();
+                    changed = true;
+                }
             }
         }
     }
@@ -776,7 +884,13 @@ pub fn verify_model_manifest(locira_home: &Path) -> Result<ModelVerifyReport> {
                 let mut h = Sha256::new();
                 h.update(&raw);
                 let digest = hex::encode(h.finalize());
-                checksum_ok = m.sha256.starts_with("builtin-") || digest == m.sha256;
+                let expected = m
+                    .expected_sha256
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&m.sha256);
+                checksum_ok =
+                    !expected.is_empty() && !expected.starts_with("builtin-") && digest == expected;
             }
         }
         let is_ready = exists && checksum_ok && m.ready;
@@ -834,12 +948,44 @@ pub async fn pull_model_artifact(
         .find(|m| m.role == role)
         .ok_or_else(|| anyhow::anyhow!("unknown model role '{role}'"))?;
 
+    if custom_url.is_none() && !is_commercial_license_allowed(&entry.license) {
+        anyhow::bail!(
+            "model '{}' license '{}' is not in commercial-safe allowlist",
+            entry.model_id,
+            entry.license
+        );
+    }
+
     let url = custom_url
         .map(|s| s.to_string())
         .or_else(|| entry.source_url.clone())
         .ok_or_else(|| anyhow::anyhow!("no source_url configured for role '{role}'; pass --url"))?;
 
     let bytes = download_bytes_or_file(&url).await?;
+    if bytes.is_empty()
+        || bytes.starts_with(b"<!DOCTYPE")
+        || bytes.starts_with(b"<html")
+        || bytes.starts_with(b"<HTML")
+    {
+        anyhow::bail!("downloaded artifact from {url} is empty or HTML error page");
+    }
+
+    let mut h = Sha256::new();
+    h.update(&bytes);
+    let digest = hex::encode(h.finalize());
+
+    if custom_url.is_none() {
+        if let Some(ref expected) = entry.expected_sha256 {
+            if !expected.is_empty() && digest != *expected {
+                anyhow::bail!(
+                    "SHA-256 checksum mismatch for '{}' (expected {}, got {})",
+                    entry.model_id,
+                    expected,
+                    digest
+                );
+            }
+        }
+    }
 
     let dest = models_dir.join(&entry.path);
     if let Some(parent) = dest.parent() {
@@ -859,11 +1005,12 @@ pub async fn pull_model_artifact(
                 std::fs::rename(&tok_tmp, &tok_dest)?;
             }
         }
+    } else {
+        entry.license = "user-supplied".into();
+        entry.expected_sha256 = Some(digest.clone());
     }
 
-    let mut h = Sha256::new();
-    h.update(&bytes);
-    entry.sha256 = hex::encode(h.finalize());
+    entry.sha256 = digest;
     entry.size_bytes = Some(bytes.len() as u64);
     entry.ready = true;
     entry.source_url = Some(url);
@@ -1343,6 +1490,49 @@ mod tests {
         assert_eq!(rer.path, "ms-marco-MiniLM-L-6-v2-int8/model.onnx");
         assert!(rer.source_url.is_some() && rer.tokenizer_url.is_some());
         assert!(migrated.models.iter().any(|m| m.role == "audio_stt"));
+        assert!(migrated.models.iter().any(|m| m.role == "caption_ocr"));
+        let vis = migrated.models.iter().find(|m| m.role == "visual_embed").unwrap();
+        assert_eq!(vis.model_id, "google/siglip2-base-patch16-224");
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn default_manifest_licenses_are_commercial_safe_and_checksum_rejects_tamper() {
+        let def = default_manifest();
+        for m in &def.models {
+            assert!(
+                is_commercial_license_allowed(&m.license),
+                "model {} has non-allowed license {}",
+                m.model_id,
+                m.license
+            );
+        }
+        assert!(!is_commercial_license_allowed("CC-BY-NC-4.0"));
+        assert!(!is_commercial_license_allowed("GPL-3.0"));
+
+        let tmp_home =
+            std::env::temp_dir().join(format!("locira_sha_reject_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_home);
+        let models_dir = tmp_home.join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let bad_file = tmp_home.join("tampered.onnx");
+        std::fs::write(&bad_file, vec![0x42u8; 4096]).unwrap();
+
+        let mut man = default_manifest();
+        let emb = man.models.iter_mut().find(|m| m.role == "text_embed").unwrap();
+        emb.source_url = Some(bad_file.display().to_string());
+        std::fs::write(
+            models_dir.join("manifest.json"),
+            serde_json::to_string_pretty(&man).unwrap(),
+        )
+        .unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt.block_on(pull_model_artifact(&tmp_home, "text_embed", None));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().contains("checksum mismatch"));
+        assert!(!models_dir.join("bge-small-en-v1.5-int8/model.onnx").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp_home);
     }
 }

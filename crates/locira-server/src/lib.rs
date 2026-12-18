@@ -1,3 +1,6 @@
+pub mod auth;
+pub mod tls;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use axum::body::Body;
@@ -43,7 +46,6 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use tokio::sync::{broadcast, Notify};
 use tokio::task::JoinSet;
-use tower_http::cors::{Any, CorsLayer};
 
 #[derive(Embed)]
 #[folder = "ui/"]
@@ -111,6 +113,30 @@ struct ServerState {
     sleep_log: Arc<parking_lot::RwLock<(String, i64)>>,
     sleep_running: Arc<AtomicBool>,
     last_activity_at: Arc<AtomicI64>,
+    auth: auth::AuthState,
+}
+
+impl axum::extract::FromRef<ServerState> for auth::AuthState {
+    fn from_ref(st: &ServerState) -> Self {
+        st.auth.clone()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ServeOptions {
+    pub lan: bool,
+    pub tls: bool,
+    pub tls_port: u16,
+}
+
+impl Default for ServeOptions {
+    fn default() -> Self {
+        Self {
+            lan: false,
+            tls: false,
+            tls_port: 8778,
+        }
+    }
 }
 
 struct BoolResetGuard(Arc<AtomicBool>);
@@ -261,8 +287,13 @@ impl AttentionLayerFilter {
 
 impl ServerState {
     fn new(default: AppState) -> Self {
+        Self::with_auth(default, false, false)
+    }
+
+    fn with_auth(default: AppState, lan_enabled: bool, tls_enabled: bool) -> Self {
         let primary_home = default.store.locira_home.clone();
         let _ = load_or_init_registry(&primary_home);
+        let auth = auth::AuthState::new(&primary_home, lan_enabled, tls_enabled);
         let mut map = HashMap::new();
         map.insert(
             "core".to_string(),
@@ -282,6 +313,7 @@ impl ServerState {
             sleep_log: Arc::new(parking_lot::RwLock::new((String::new(), 0))),
             sleep_running: Arc::new(AtomicBool::new(false)),
             last_activity_at: Arc::new(AtomicI64::new(0)),
+            auth,
         }
     }
 
@@ -730,50 +762,17 @@ pub fn build_router(state: AppState) -> Router {
     build_router_from_server(ServerState::new(state))
 }
 
-fn is_allowed_loopback_origin(origin: &str) -> bool {
-    let low = origin.to_ascii_lowercase();
-    low.starts_with("http://127.0.0.1:")
-        || low.starts_with("https://127.0.0.1:")
-        || low.starts_with("http://localhost:")
-        || low.starts_with("https://localhost:")
-        || low == "http://127.0.0.1"
-        || low == "http://localhost"
-}
-
-async fn loopback_origin_guard(
-    req: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> Result<axum::response::Response, StatusCode> {
-    if matches!(
-        *req.method(),
-        axum::http::Method::POST
-            | axum::http::Method::PUT
-            | axum::http::Method::PATCH
-            | axum::http::Method::DELETE
-    ) {
-        if let Some(orig) = req
-            .headers()
-            .get(axum::http::header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-        {
-            if !is_allowed_loopback_origin(orig)
-                && std::env::var("LOCIRA_ALLOW_LAN_MUTATIONS").as_deref() != Ok("1")
-            {
-                return Err(StatusCode::FORBIDDEN);
-            }
-        }
-    }
-    Ok(next.run(req).await)
-}
-
 fn build_router_from_server(srv: ServerState) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+    let cors = auth::build_cors_layer(srv.auth.clone());
+    let auth_state = srv.auth.clone();
 
     Router::new()
         .route("/", get(serve_index))
+        .route("/v1/health", get(get_health))
+        .route("/v1/auth/pair", post(auth::post_auth_pair))
+        .route("/v1/auth/code", post(auth::post_auth_code))
+        .route("/v1/auth/devices", get(auth::get_auth_devices))
+        .route("/v1/auth/devices/{id}", delete(auth::delete_auth_device))
         .route("/v1/brains", get(get_brains).post(post_create_brain))
         .route("/v1/brains/active", put(put_active_brains))
         .route("/v1/brains/merge", post(post_merge_brains))
@@ -868,7 +867,10 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/mcp", post(post_mcp))
         .fallback(get(serve_static))
         .with_state(srv)
-        .layer(axum::middleware::from_fn(loopback_origin_guard))
+        .layer(axum::middleware::from_fn_with_state(
+            auth_state,
+            auth::security_guard,
+        ))
         .layer(cors)
 }
 
@@ -1335,14 +1337,30 @@ async fn run_attention_batch(
 }
 
 pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
+    serve_with_options(host, port, state, ServeOptions::default()).await
+}
+
+pub async fn serve_with_options(
+    host: &str,
+    port: u16,
+    state: AppState,
+    opts: ServeOptions,
+) -> Result<()> {
     let locira_home = state.store.locira_home.clone();
-    let srv = ServerState::new(state.clone());
+    let is_loopback_bind = matches!(host, "127.0.0.1" | "localhost" | "::1");
+    let lan_enabled = opts.lan || opts.tls || !is_loopback_bind;
+    let bind_host = if opts.lan && is_loopback_bind {
+        "0.0.0.0"
+    } else {
+        host
+    };
+    let srv = ServerState::with_auth(state.clone(), lan_enabled, opts.tls);
     let app = build_router_from_server(srv.clone());
     let mut listener = None;
     let mut last_err = None;
     for offset in 0..=20u16 {
         let candidate_port = port.saturating_add(offset);
-        let addr: SocketAddr = format!("{host}:{candidate_port}").parse()?;
+        let addr: SocketAddr = format!("{bind_host}:{candidate_port}").parse()?;
         match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => {
                 listener = Some(l);
@@ -1373,6 +1391,8 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         "url": format!("http://{connect_addr}"),
         "port": actual_addr.port(),
         "telemetry_url": format!("http://{connect_addr}/v1/telemetry/event"),
+        "mcp_url": format!("http://{connect_addr}/mcp"),
+        "proxy_token": srv.auth.proxy_token,
         "pid": std::process::id(),
     });
     if let Ok(()) = std::fs::create_dir_all(&locira_home) {
@@ -1380,10 +1400,77 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         let rt_path = locira_home.join("ui-runtime.json");
         if let Ok(raw) = serde_json::to_string_pretty(&runtime_info) {
             if std::fs::write(&tmp_rt, raw).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp_rt, std::fs::Permissions::from_mode(0o600));
+                }
                 let _ = std::fs::rename(&tmp_rt, &rt_path);
             }
         }
     }
+
+    let mut tls_bound_port: Option<u16> = None;
+    let lan_ips = if lan_enabled || opts.tls {
+        auth::detect_lan_ips()
+    } else {
+        Vec::new()
+    };
+
+    if opts.tls {
+        let artifacts = tls::ensure_self_signed_tls(&locira_home, &lan_ips)?;
+        let mut tls_listener = None;
+        for offset in 0..=20u16 {
+            let candidate = opts.tls_port.saturating_add(offset);
+            let addr: SocketAddr = format!("0.0.0.0:{candidate}").parse()?;
+            if let Ok(l) = tokio::net::TcpListener::bind(addr).await {
+                tls_listener = Some(l);
+                break;
+            }
+        }
+        if let Some(tl) = tls_listener {
+            let tport = tl.local_addr()?.port();
+            tls_bound_port = Some(tport);
+            for ip in &lan_ips {
+                srv.auth.allow_lan_host(&ip.to_string(), actual_addr.port(), Some(tport));
+            }
+            if !is_loopback_bind {
+                srv.auth.allow_lan_host(bind_host, actual_addr.port(), Some(tport));
+            }
+            let tls_app = app.clone();
+            let tls_cfg = artifacts.server_config.clone();
+            tokio::spawn(async move {
+                if let Err(e) = tls::serve_tls_listener(tl, tls_cfg, tls_app).await {
+                    tracing::error!("TLS server exited: {e}");
+                }
+            });
+            for ip in &lan_ips {
+                println!("Locira Quest 3 WebXR HTTPS listening on https://{ip}:{tport}");
+            }
+            println!(
+                "TLS cert SHA-256 fingerprint: {}",
+                artifacts.fingerprint_sha256
+            );
+        }
+    } else if lan_enabled {
+        for ip in &lan_ips {
+            srv.auth.allow_lan_host(&ip.to_string(), actual_addr.port(), None);
+        }
+        if !is_loopback_bind {
+            srv.auth.allow_lan_host(bind_host, actual_addr.port(), None);
+        }
+    }
+
+    if lan_enabled {
+        let (code, _) = srv.auth.issue_pairing_code();
+        println!("LAN device pairing code (valid 5m): {code}");
+        println!(
+            "Tip (USB Quest 3, zero-cert & zero LAN exposure): adb reverse tcp:{0} tcp:{0} -> http://localhost:{0}",
+            actual_addr.port()
+        );
+    }
+
+    let _ = tls_bound_port;
     println!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     tracing::info!("Locira 3D Living Brain UI & API listening on http://{actual_addr}");
     let _ = state.store.recover_stale_in_flight_pokes();
@@ -1751,8 +1838,25 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         }
     });
 
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
+}
+
+async fn get_health(State(st): State<ServerState>) -> impl IntoResponse {
+    let (bwrap_ok, bwrap_reason) = locira_core::dream_sandbox::probe_bwrap();
+    Json(json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "pid": std::process::id(),
+        "lan_enabled": st.auth.lan_enabled,
+        "tls_enabled": st.auth.tls_enabled,
+        "sandbox_bwrap_ok": bwrap_ok,
+        "sandbox_reason": bwrap_reason,
+    }))
 }
 
 async fn serve_index() -> Response {
@@ -8479,6 +8583,25 @@ mod tests {
         let global_cfg = locira_core::LociraConfig::load_or_default(&home.join("config.toml")).unwrap();
         assert_eq!(global_cfg.sleep.provider, "openai");
         assert_eq!(global_cfg.sleep.model, "gpt-4o-mini");
+        assert_eq!(global_cfg.sleep.api_key, "sk-supersecret1234");
+        let raw_cfg = std::fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(!raw_cfg.contains("sk-supersecret1234"), "secret leaked into config.toml");
+        let raw_sec = std::fs::read_to_string(home.join("secrets.toml")).unwrap();
+        assert!(raw_sec.contains("sk-supersecret1234"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(home.join("secrets.toml")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let bak = locira_store_sqlite::create_brain_backup(&store, "core", None).unwrap();
+        let mut gz = flate2::read::GzDecoder::new(&bak.bytes[..]);
+        let mut tar_plain = Vec::new();
+        std::io::Read::read_to_end(&mut gz, &mut tar_plain).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&tar_plain).contains("sk-supersecret1234"),
+            "secret leaked into backup tar.gz"
+        );
 
         // POST /v1/sleep/test works cleanly for cpu_default override
         let test_res = app
@@ -11110,6 +11233,219 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         assert_eq!(ev_perm["store_target"], json!("permanent"));
         assert!(ev_perm.get("project_uid").is_none());
         assert!(ev_perm.get("project_name").is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn p0_security_cors_host_lan_pairing_and_tls() {
+        let base = std::env::temp_dir().join(format!("locira_p0_sec_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "sec-proj", None).unwrap());
+        let infer = Arc::new(locira_infer_onnx::CpuInferenceProvider::new(&home));
+        let researcher = Arc::new(LeadResearcher::new(store.clone(), infer, store.config.read().clone()));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+
+        let app_state = AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        };
+
+        // 1. Default loopback server blocks cross-origin GET & POST + DNS rebinding Host
+        let app = build_router(app_state.clone());
+
+        let evil_get = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items")
+                    .header("origin", "https://evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evil_get.status(), StatusCode::FORBIDDEN);
+        assert!(evil_get.headers().get("access-control-allow-origin").is_none());
+
+        let evil_post = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/recall")
+                    .header("origin", "https://evil.example")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"query":"hi"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evil_post.status(), StatusCode::FORBIDDEN);
+
+        let evil_host = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items")
+                    .header("host", "rebind.attacker.example:8777")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evil_host.status(), StatusCode::FORBIDDEN);
+
+        // 2. LAN mode: unpaired non-loopback fails 401, pairing unlocks, rate-limit works, admin remains loopback-only
+        let srv_lan = ServerState::with_auth(app_state, true, true);
+        srv_lan.auth.allow_lan_host("192.168.1.50", 8777, Some(8778));
+        let lan_app = build_router_from_server(srv_lan.clone());
+
+        let lan_peer: SocketAddr = "192.168.1.50:54321".parse().unwrap();
+        let brute_peer: SocketAddr = "192.168.1.99:54321".parse().unwrap();
+
+        let mut req_unauth = Request::builder()
+            .uri("/v1/viewer/items")
+            .header("host", "192.168.1.50:8778")
+            .body(Body::empty())
+            .unwrap();
+        req_unauth.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(req_unauth).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+        // Loopback-only /v1/auth/code blocked from LAN
+        let mut req_code_lan = Request::builder()
+            .method("POST")
+            .uri("/v1/auth/code")
+            .header("host", "192.168.1.50:8778")
+            .body(Body::empty())
+            .unwrap();
+        req_code_lan.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(req_code_lan).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        // Public /v1/health succeeds from LAN
+        let mut req_health = Request::builder()
+            .uri("/v1/health")
+            .header("host", "192.168.1.50:8778")
+            .body(Body::empty())
+            .unwrap();
+        req_health.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(req_health).await.unwrap().status(), StatusCode::OK);
+
+        // Issue code from loopback
+        let code_res = lan_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/auth/code")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(code_res.status(), StatusCode::OK);
+        let code_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(code_res.into_body(), 100_000).await.unwrap(),
+        )
+        .unwrap();
+        let code = code_json["code"].as_str().unwrap().to_string();
+
+        // 5 bad attempts -> 6th returns 429 Too Many Requests
+        for _ in 0..5 {
+            let mut bad = Request::builder()
+                .method("POST")
+                .uri("/v1/auth/pair")
+                .header("host", "192.168.1.50:8778")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"code":"000000"}"#))
+                .unwrap();
+            bad.extensions_mut().insert(axum::extract::ConnectInfo(brute_peer));
+            let st = lan_app.clone().oneshot(bad).await.unwrap().status();
+            assert_eq!(st, StatusCode::UNAUTHORIZED);
+        }
+        let mut locked = Request::builder()
+            .method("POST")
+            .uri("/v1/auth/pair")
+            .header("host", "192.168.1.50:8778")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"code": code}).to_string()))
+            .unwrap();
+        locked.extensions_mut().insert(axum::extract::ConnectInfo(brute_peer));
+        assert_eq!(lan_app.clone().oneshot(locked).await.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Valid pair from Quest LAN IP succeeds and sets cookie + bearer token
+        let mut pair_req = Request::builder()
+            .method("POST")
+            .uri("/v1/auth/pair")
+            .header("host", "192.168.1.50:8778")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"code": code, "name": "Quest 3"}).to_string()))
+            .unwrap();
+        pair_req.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        let pair_res = lan_app.clone().oneshot(pair_req).await.unwrap();
+        assert_eq!(pair_res.status(), StatusCode::OK);
+        let pair_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(pair_res.into_body(), 100_000).await.unwrap(),
+        )
+        .unwrap();
+        let tok = pair_json["token"].as_str().unwrap().to_string();
+        let dev_id = pair_json["device_id"].as_str().unwrap().to_string();
+
+        // Authenticated LAN request succeeds
+        let mut authed = Request::builder()
+            .uri("/v1/viewer/items")
+            .header("host", "192.168.1.50:8778")
+            .header("authorization", format!("Bearer {tok}"))
+            .body(Body::empty())
+            .unwrap();
+        authed.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(authed).await.unwrap().status(), StatusCode::OK);
+
+        // Apply-patch remains loopback-only even when authenticated from LAN
+        let mut lan_patch = Request::builder()
+            .method("POST")
+            .uri("/v1/dream/proposals/1/apply-patch")
+            .header("host", "192.168.1.50:8778")
+            .header("authorization", format!("Bearer {tok}"))
+            .body(Body::empty())
+            .unwrap();
+        lan_patch.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(lan_patch).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        // Revoking device immediately rejects further LAN requests
+        let rev = lan_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/auth/devices/{dev_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rev.status(), StatusCode::OK);
+
+        let mut after_rev = Request::builder()
+            .uri("/v1/viewer/items")
+            .header("host", "192.168.1.50:8778")
+            .header("authorization", format!("Bearer {tok}"))
+            .body(Body::empty())
+            .unwrap();
+        after_rev.extensions_mut().insert(axum::extract::ConnectInfo(lan_peer));
+        assert_eq!(lan_app.clone().oneshot(after_rev).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Self-signed TLS cert generation produces valid rustls ServerConfig and 0600 key
+        let tls_art = tls::ensure_self_signed_tls(&home, &["192.168.1.50".parse().unwrap()]).unwrap();
+        assert_eq!(tls_art.fingerprint_sha256.len(), 64);
+        assert!(home.join("tls/cert.pem").exists());
+        assert!(home.join("tls/key.pem").exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }
