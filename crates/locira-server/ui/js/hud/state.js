@@ -18,7 +18,6 @@
   function refreshProjectsList() { return H.refreshProjectsList && H.refreshProjectsList.apply(this, arguments); }
   function removeCuriosityCard() { return H.removeCuriosityCard && H.removeCuriosityCard.apply(this, arguments); }
   function renderRetraceList() { return H.renderRetraceList && H.renderRetraceList.apply(this, arguments); }
-  function row() { return H.row && H.row.apply(this, arguments); }
   function showEventNotification() { return H.showEventNotification && H.showEventNotification.apply(this, arguments); }
   function showTopRecallBrief() { return H.showTopRecallBrief && H.showTopRecallBrief.apply(this, arguments); }
   function switchBrain() { return H.switchBrain && H.switchBrain.apply(this, arguments); }
@@ -27,7 +26,7 @@
   function updateTopInfoBar() { return H.updateTopInfoBar && H.updateTopInfoBar.apply(this, arguments); }
   function upsertCuriosityCard() { return H.upsertCuriosityCard && H.upsertCuriosityCard.apply(this, arguments); }
   function upsertTraceRecord() { return H.upsertTraceRecord && H.upsertTraceRecord.apply(this, arguments); }
-  H.H.idleResetTimer = null;
+  H.idleResetTimer = null;
   function scheduleIdleStatusReset(ms) {
     if (H.idleResetTimer) clearTimeout(H.idleResetTimer);
     H.idleResetTimer = setTimeout(function () {
@@ -1066,13 +1065,9 @@
   H.TRAINER_FORM_KEY = TRAINER_FORM_KEY;
   H.RESEARCH_PROFILE_PRESETS = RESEARCH_PROFILE_PRESETS;
   H.handleTelemetryEvent = handleTelemetryEvent;
-  H.hideTip = hideTip;
   H.initTooltips = initTooltips;
   H.loadBrain = loadBrain;
-  H.matchEffect = matchEffect;
-  H.placeTip = placeTip;
   H.populateHermesProfileSelect = populateHermesProfileSelect;
-  H.renderTipContent = renderTipContent;
   H.resolveBrainDisplayLabel = resolveBrainDisplayLabel;
   H.saveSettingsLocal = saveSettingsLocal;
   H.scheduleIdleStatusReset = scheduleIdleStatusReset;
@@ -1080,7 +1075,6 @@
   H.setFiringStatus = setFiringStatus;
   H.setSleepDatalist = setSleepDatalist;
   H.showCanvasTip = showCanvasTip;
-  H.showTipNow = showTipNow;
   H.slugifyQuestionJs = slugifyQuestionJs;
   H.startLiveSyncPoll = startLiveSyncPoll;
   H.syncSettingsUI = syncSettingsUI;

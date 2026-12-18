@@ -1342,7 +1342,6 @@
 
 
   H.applyFilters = applyFilters;
-  H.armTimer = armTimer;
   H.brainPartLabel = brainPartLabel;
   H.buildFallbackBriefText = buildFallbackBriefText;
   H.clearSearchFocusUI = clearSearchFocusUI;
@@ -1350,13 +1349,9 @@
   H.findNodeForEvent = findNodeForEvent;
   H.findTracesForMemory = findTracesForMemory;
   H.formatTraceTime = formatTraceTime;
-  H.handleCancel = handleCancel;
   H.loadTraces = loadTraces;
   H.mediaBadgeForTrace = mediaBadgeForTrace;
-  H.openCardTerminal = openCardTerminal;
   H.pollActiveCuriosityCards = pollActiveCuriosityCards;
-  H.pollLogIfExpanded = pollLogIfExpanded;
-  H.removeCardNow = removeCardNow;
   H.removeCuriosityCard = removeCuriosityCard;
   H.renderColorLegend = renderColorLegend;
   H.renderInternLegend = renderInternLegend;
@@ -1364,12 +1359,10 @@
   H.renderRetraceList = renderRetraceList;
   H.renderRetraceMemories = renderRetraceMemories;
   H.replayTraceOnBrain = replayTraceOnBrain;
-  H.row = row;
   H.runDemoTrace = runDemoTrace;
   H.scheduleMemPopupAutoHide = scheduleMemPopupAutoHide;
   H.scheduleTopBriefAutoHide = scheduleTopBriefAutoHide;
   H.selectRetraceCall = selectRetraceCall;
-  H.setExpanded = setExpanded;
   H.setMemPopupExpanded = setMemPopupExpanded;
   H.setRetraceDrawerView = setRetraceDrawerView;
   H.showEventNotification = showEventNotification;

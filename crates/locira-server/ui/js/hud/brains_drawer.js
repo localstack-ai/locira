@@ -16,7 +16,6 @@
   function renderOpsDrawer() { return H.renderOpsDrawer && H.renderOpsDrawer.apply(this, arguments); }
   function renderPopup() { return H.renderPopup && H.renderPopup.apply(this, arguments); }
   function replayAfterSleep() { return H.replayAfterSleep && H.replayAfterSleep.apply(this, arguments); }
-  function row() { return H.row && H.row.apply(this, arguments); }
   function runSleepAllAction() { return H.runSleepAllAction && H.runSleepAllAction.apply(this, arguments); }
   function setUiMode() { return H.setUiMode && H.setUiMode.apply(this, arguments); }
     function updateTopInfoBar() {

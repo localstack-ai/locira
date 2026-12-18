@@ -15,7 +15,6 @@
   function pollExpandedPokeLogs() { return H.pollExpandedPokeLogs && H.pollExpandedPokeLogs.apply(this, arguments); }
   function refreshBrainsList() { return H.refreshBrainsList && H.refreshBrainsList.apply(this, arguments); }
   function refreshProjectsList() { return H.refreshProjectsList && H.refreshProjectsList.apply(this, arguments); }
-  function row() { return H.row && H.row.apply(this, arguments); }
   function setFiringStatus() { return H.setFiringStatus && H.setFiringStatus.apply(this, arguments); }
   function slugifyQuestionJs() { return H.slugifyQuestionJs && H.slugifyQuestionJs.apply(this, arguments); }
   function startSleepLogPolling() { return H.startSleepLogPolling && H.startSleepLogPolling.apply(this, arguments); }

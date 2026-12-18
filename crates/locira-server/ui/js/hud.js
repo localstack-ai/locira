@@ -39,7 +39,6 @@
   function replayAfterSleep() { return H.replayAfterSleep && H.replayAfterSleep.apply(this, arguments); }
   function replayTraceOnBrain() { return H.replayTraceOnBrain && H.replayTraceOnBrain.apply(this, arguments); }
   function resolveDreamBase() { return H.resolveDreamBase && H.resolveDreamBase.apply(this, arguments); }
-  function row() { return H.row && H.row.apply(this, arguments); }
   function runAttentionTest() { return H.runAttentionTest && H.runAttentionTest.apply(this, arguments); }
   function runDemoTrace() { return H.runDemoTrace && H.runDemoTrace.apply(this, arguments); }
   function runDreamActiveAction() { return H.runDreamActiveAction && H.runDreamActiveAction.apply(this, arguments); }
