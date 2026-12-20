@@ -625,7 +625,21 @@
     if (!state.data) return;
     var items = state.data.items || [];
     var st = state.data.stats || {};
-    $("stItems").textContent = st.items != null ? st.items : items.length;
+    $("stItems").textContent = items.length;
+    var stItemsBox = $("stItems") && $("stItems").closest ? $("stItems").closest(".stat-box") : null;
+    if (stItemsBox) {
+      if (st.items != null && st.items > items.length) {
+        stItemsBox.setAttribute(
+          "data-tip",
+          "Loaded Memories|" + items.length + " visible in 3D · " + st.items + " total in database (" + (st.items - items.length) + " private/archived or beyond view cap)."
+        );
+      } else {
+        stItemsBox.setAttribute(
+          "data-tip",
+          "Loaded Memories|Total active memory neurons currently loaded in the 3D brain view."
+        );
+      }
+    }
     $("stLinks").textContent = st.links != null ? st.links : (state.data.edges || []).length;
     $("stGraduated").textContent = items.filter(function (x) { return x.lesson_stage === "graduated"; }).length;
     $("stCandidates").textContent = items.filter(function (x) { return x.lesson_stage === "candidate" || x.lesson_stage === "probationary"; }).length;

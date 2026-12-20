@@ -55,7 +55,7 @@
     if (ep.error && String(ep.error).indexOf("Authentication required") !== -1) {
       suffix = "auth required";
     }
-    return (ep.label || ep.api_base || ep.origin || "Server") + " · " + (ep.api_type || ep.server_kind || "api") + " · " + suffix;
+    return (ep.label || ep.api_base || ep.origin || "Server") + " · " + suffix;
   }
 
   function filterModelsForRole(models, role) {

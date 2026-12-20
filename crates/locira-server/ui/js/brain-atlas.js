@@ -40,7 +40,7 @@
   FG.classifyEdgeRel = classifyEdgeRel;
 
   var TEAM_SPECS = [
-    { key: "researcher", role: "Prefrontal Cortex", sub: "Executive Synthesis", color: "#38bdf8", unitPos: [0.00, 1.36, 1.52],   targetRegion: "pfc",           desc: "Coordinates the 7 cortical and subcortical brain regions, reranks candidate memories, and builds the final brief." },
+    { key: "researcher", role: "Prefrontal Cortex", sub: "Executive Synthesis", color: "#38bdf8", unitPos: [0.00, 1.18, 1.46],   targetRegion: "pfc",           desc: "Coordinates the 7 cortical and subcortical brain regions, reranks candidate memories, and builds the final brief." },
     { key: "permanent",  role: "Neocortex",         sub: "Long-Term Memory",    color: "#3b82f6", unitPos: [-1.26, 0.94, 0.94],  targetRegion: "neocortex",     desc: "Searches always-on Permanent Memory (~/.locira/permanent/) for proven rules, skills, and cross-project references." },
     { key: "visual",     role: "Occipital Lobe",    sub: "Visual Cortex",       color: "#2dd4bf", unitPos: [-0.98, 0.22, -1.72], targetRegion: "occipital",     desc: "Searches 512-dimension visual embeddings, Optical Character Recognition text, screenshots, diagrams, and video keyframes in the Occipital Lobe." },
     { key: "archivist",  role: "Temporal Lobe",     sub: "Language and Lexicon",  color: "#fb923c", unitPos: [-1.84, 0.10, 0.06],  targetRegion: "temporal",      desc: "Runs fast full-text keyword and exact-phrase relevance search across titles, content, notes, image text, and transcripts." },
@@ -986,8 +986,8 @@
 
       var camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 320);
       var currentScale = 6.2;
-      var DEFAULT_CAM = { yaw: 0.92, pitch: 0.20, dist: currentScale * 4.2 };
-      var camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
+      var DEFAULT_CAM = { yaw: 0.92, pitch: 0.20, dist: currentScale * 4.75 };
+      var camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.12, 0) };
 
       function updateCamera() {
         markActive();
@@ -1475,7 +1475,7 @@
 
         currentScale = computeBrainScale(count);
         brainShell.group.scale.setScalar(currentScale);
-        DEFAULT_CAM.dist = currentScale * 4.2;
+        DEFAULT_CAM.dist = currentScale * 4.75;
         if (!(opts && opts.preserveCamera && hasInitializedCamera)) {
           camState.dist = DEFAULT_CAM.dist;
           hasInitializedCamera = true;
@@ -2296,7 +2296,7 @@
         },
         focusRegion: function (regionKey) {
           var r = REGIONS[regionKey];
-          if (!r) { camState.target.set(0, -0.4, 0); camState.dist = DEFAULT_CAM.dist; }
+          if (!r) { camState.target.set(0, -0.12, 0); camState.dist = DEFAULT_CAM.dist; }
           else {
             camState.target.set(r.center[0] * currentScale, r.center[1] * currentScale, r.center[2] * currentScale);
             camState.dist = currentScale * 2.05;
@@ -2305,7 +2305,7 @@
           if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
         },
         resetView: function () {
-          camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.4, 0) };
+          camState = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, dist: DEFAULT_CAM.dist, target: new THREE.Vector3(0, -0.12, 0) };
           updateCamera();
           if (callbacks.onZoomChange) callbacks.onZoomChange(getZoomNorm());
         },

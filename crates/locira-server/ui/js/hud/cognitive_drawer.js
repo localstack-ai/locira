@@ -1635,7 +1635,7 @@
             var presetTxt = (curTopicMeta && curTopicMeta.research_profile)
               ? (" · Preset: " + curTopicMeta.research_profile + " (T=" + curTopicMeta.temperature + ")")
               : "";
-            $("trStatsMeta").textContent = "Not trained yet — click ▶ Start to initialize '" + curSlug + "'." + presetTxt;
+            $("trStatsMeta").textContent = "Not trained yet — click '▶ Start' to initialize '" + curSlug + "'." + presetTxt;
           }
         }
 

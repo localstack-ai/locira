@@ -914,7 +914,7 @@
       ],
       settings: [
         { key: "dream", label: "Dreaming", tip: "Dreaming Settings|Configure write modes, sandbox backend, and consolidation limits." },
-        { key: "sleep", label: "Sleep LLM", tip: "Sleep LLM Settings|Configure the consolidation language model, API key, and overnight window." },
+        { key: "sleep", label: "Sleep", tip: "Sleep LLM Settings|Configure the consolidation language model, API key, and overnight window." },
         { key: "privacy", label: "Privacy", tip: "Privacy & Retrace|Configure redaction and Retrace flight playback defaults." },
         { key: "recall", label: "Recall", adv: true, tip: "Recall & Ranking|Tune 7 brain region weights, MMR diversity, and link thresholds." },
         { key: "curiosity", label: "Curiosity", adv: true, tip: "Proactive Curiosity|Tune curiosity pacing, autonomy, temperament, and self-model." },
