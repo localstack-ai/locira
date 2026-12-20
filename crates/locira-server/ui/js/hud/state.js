@@ -90,6 +90,7 @@
   }
   var SLEEP_PRESETS = {
     switchgear: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
+    ollama: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", models: ["qwen2.5:7b", "llama3.2:3b", "qwen3:8b"] },
     openai_compatible: { base: "http://127.0.0.1:11434/v1", model: "qwen4", models: ["qwen4", "qwen2.5:7b", "llama3.2:3b"] },
     openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", models: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano"] },
     anthropic: { base: "https://api.anthropic.com", model: "claude-3-5-haiku-latest", models: ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"] },
@@ -135,6 +136,11 @@
     sleepLogTimer: null,
     trainerLogTimer: null,
     trainerModels: [],
+    hasSavedDefault: false,
+    trainerFormHadLocal: (function () {
+      try { return !!localStorage.getItem(TRAINER_FORM_KEY); } catch (_) { return false; }
+    })(),
+    trainerServerDefaultsApplied: false,
     trainerForm: Object.assign({
       topic: "food",
       customTopic: "",
@@ -558,7 +564,15 @@
     if (!baseUrl) { $("storeSetStatus").textContent = "Demo mode (local viewer settings active)"; return; }
     FG.api.loadSettings(baseUrl).then(function (s) {
       if (!s) return;
-      $("storeSetStatus").textContent = "Connected · Changes automatically save as your new default";
+      state.hasSavedDefault = !!s._has_saved_default;
+      if ($("btnRestoreSavedDefault")) {
+        $("btnRestoreSavedDefault").classList.toggle("hidden", !state.hasSavedDefault);
+      }
+      if ($("storeSetStatus")) {
+        $("storeSetStatus").textContent = state.hasSavedDefault
+          ? "Connected · Saved default template active (~/.locira/defaults/config.toml)"
+          : "Connected · Changes save automatically (click Save as Default to snapshot a template)";
+      }
       function setR(id, valId, key) {
         if (s[key] != null && $(id)) {
           $(id).value = s[key];
@@ -700,7 +714,7 @@
             ? ("Key saved \u2713 (" + s["sleep.api_key_hint"] + ")")
             : "Key saved \u2713";
         } else {
-          $("sleepKeyHint").textContent = (prov === "switchgear" || prov === "openai_compatible")
+          $("sleepKeyHint").textContent = (prov === "switchgear" || prov === "ollama" || prov === "openai_compatible")
             ? "Optional for local endpoints (or set env:VAR)."
             : "Required for cloud APIs (enter key or env:OPENAI_API_KEY / etc).";
         }

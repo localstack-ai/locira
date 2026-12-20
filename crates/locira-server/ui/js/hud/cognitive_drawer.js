@@ -415,7 +415,7 @@
           row.style.cssText = "display:flex;gap:6px;margin-top:6px;";
           var inp = document.createElement("input");
           inp.type = "text";
-          inp.placeholder = "For example: Why do miso and brown butter pair so well?";
+          inp.placeholder = "e.g. Why do miso and brown butter pair so well?";
           inp.setAttribute("data-tip", "Curiosity Question Input|Enter a question to queue or click Invoke Curiosity Now to explore it immediately.");
           inp.style.cssText = "flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.7);color:#e2e8f0;font-size:12px;";
           var bSeed = mkEl("button", "btn btn-sm btn-accent", "Save Question");
@@ -446,7 +446,7 @@
               " · Trust: " + Number(d.trust_score || 0).toFixed(2) +
               (d.shared ? " · Shared" : " · Quiet") +
               (d.topic_path ? (" · " + d.topic_path) : "")));
-            card.appendChild(mkEl("div", "", d.content));
+            card.appendChild(mkEl("div", "disc-body-scroll", d.content));
             var acts = mkEl("div", "ops-card-actions");
             var bLove = mkEl("button", "btn btn-sm btn-accent", "✓ Verify");
             bLove.setAttribute("data-tip", "Verify Discovery (Optional Override)|Boosts trust, records a positive preference in the Self-Model, locks this discovery into the constellation, and removes it from the pending list. Locira also auto-verifies tested or repeatedly helpful discoveries.");
@@ -470,7 +470,17 @@
                 renderOpsDrawer();
               });
             };
-            acts.appendChild(bLove); acts.appendChild(bFlop);
+            var bDelDisc = mkEl("button", "btn btn-sm btn-danger", "🗑 Delete");
+            bDelDisc.setAttribute("data-tip", "Delete Discovery|Moves this memory to Trash and removes it from the brain (with Undo).");
+            bDelDisc.onclick = function () {
+              if (H.deleteMemoryItem) {
+                H.deleteMemoryItem({ id: d.id, uid: d.uid, title: d.title }, {
+                  hard: false,
+                  onDeleted: renderOpsDrawer,
+                });
+              }
+            };
+            acts.appendChild(bLove); acts.appendChild(bFlop); acts.appendChild(bDelDisc);
             card.appendChild(acts);
             body.appendChild(card);
           });
@@ -523,7 +533,10 @@
           var probs = (res && res.problems) || [];
           if (st) st.textContent = probs.length + " Failure Memory record(s)";
           body.innerHTML = "";
-          if (!probs.length) { body.appendChild(mkEl("div", "ops-card-meta", "No Failure Memory records logged yet.")); return; }
+          if (!probs.length) {
+            body.appendChild(mkEl("div", "ops-card-meta", "No Failure Memory (SIM) records logged yet. When an agent hits recurring tool or test failures, Locira tracks root causes, repair attempts, and verification rules here."));
+            return;
+          }
           probs.forEach(function (rec) {
             var p = rec.problem || {};
             var atts = rec.attempts || [];
@@ -646,6 +659,27 @@
       btnRow.appendChild(bPlug);
       btnRow.appendChild(bRefresh);
       statusCard.appendChild(btnRow);
+      var quickModelBar = document.createElement("div");
+      quickModelBar.style.cssText = "display:flex;flex-direction:column;gap:5px;margin-top:6px;";
+      var qmSummary = mkEl("span", "ops-card-meta", "Model: loading…");
+      qmSummary.id = "trActiveModelSummary";
+      qmSummary.style.cssText = "display:block;width:100%;overflow-wrap:anywhere;line-height:1.3;";
+      var qmBtnRow = document.createElement("div");
+      qmBtnRow.className = "model-probe-bar";
+      qmBtnRow.style.margin = "0";
+      var btnQuickDet = mkEl("button", "btn btn-sm", "⚡ Detect Local");
+      btnQuickDet.id = "btnTrQuickDetect";
+      var btnQuickTest = mkEl("button", "btn btn-sm", "Test Model");
+      btnQuickTest.id = "btnTrQuickTest";
+      var btnQuickDef = mkEl("button", "btn btn-sm", "★ Save Default");
+      btnQuickDef.id = "btnTrQuickSaveDefault";
+      btnQuickDef.setAttribute("data-tip", "Save Trainer Config as Default|Saves the current Trainer endpoint, model, and sampling config to ~/.locira/defaults/trainer.json.");
+      qmBtnRow.appendChild(btnQuickDet);
+      qmBtnRow.appendChild(btnQuickTest);
+      qmBtnRow.appendChild(btnQuickDef);
+      quickModelBar.appendChild(qmSummary);
+      quickModelBar.appendChild(qmBtnRow);
+      statusCard.appendChild(quickModelBar);
       body.appendChild(statusCard);
 
       var simpleNewPane = mkEl("div", "ops-card");
@@ -763,22 +797,31 @@
           "<span>Sleep Consolidation Temp</span>" +
           "<input id='trSleepTemp' type='number' min='0' max='1.5' step='0.05' placeholder='Auto' />" +
         "</div>" +
-        "<div class='set-row' data-tip='Server Endpoint|OpenAI-compatible API endpoint for Hermes and Sleep consolidation (e.g. http://127.0.0.1:8000/v1).'>" +
-          "<span>API Endpoint</span>" +
-          "<input id='trEndpoint' type='text' placeholder='http://127.0.0.1:8000/v1' />" +
+        "<div class='model-probe-bar'>" +
+          "<button id='btnTrDetectModels' type='button' class='btn btn-sm btn-accent' data-tip='Auto-Detect Local Model Servers|Scans common local ports and identifies API types and served models.'>⚡ Detect Local</button>" +
+          "<select id='trDetectedSelect'><option value=''>Click ⚡ Detect Local to scan…</option></select>" +
+          "<span id='trApiTypeBadge' class='model-api-badge hidden'></span>" +
         "</div>" +
-        "<div class='set-row' data-tip='Model Selector|Choose a fetched model or type any model ID served by your endpoint.'>" +
+        "<div class='set-row' data-tip='Server Endpoint|OpenAI-compatible or Ollama API endpoint for Hermes and Sleep consolidation (e.g. http://127.0.0.1:8000/v1).'>" +
+          "<span>API Endpoint</span>" +
+          "<div class='set-wide-row'>" +
+            "<input id='trEndpoint' type='text' placeholder='http://127.0.0.1:8000/v1' />" +
+            "<button id='btnTrFetchModels' type='button' class='btn btn-sm'>Probe</button>" +
+          "</div>" +
+        "</div>" +
+        "<div class='set-row' data-tip='Model Selector|Choose a detected/probed model or type any model ID served by your endpoint.'>" +
           "<span>Model</span>" +
           "<div class='set-wide-row'>" +
             "<input id='trModel' type='text' list='trModelList' placeholder='Qwen4-35B-A3B-Unbound' />" +
             "<datalist id='trModelList'></datalist>" +
-            "<button id='btnTrFetchModels' type='button' class='btn btn-sm'>Fetch</button>" +
+            "<button id='btnTrTestModel' type='button' class='btn btn-sm'>Test Model</button>" +
           "</div>" +
         "</div>" +
-        "<div class='set-row' data-tip='Available Endpoint Models|Quick dropdown populated from Fetch Models.'>" +
-          "<span>Fetched Models</span>" +
-          "<select id='trModelSelect'><option value=''>Click Fetch to load models…</option></select>" +
+        "<div class='set-row' data-tip='Available Endpoint Models|Quick dropdown populated from Detect Local or Probe.'>" +
+          "<span>Served Models</span>" +
+          "<select id='trModelSelect'><option value=''>Click Detect or Probe to load models…</option></select>" +
         "</div>" +
+        "<div id='trModelTestStatus' class='model-status-line'></div>" +
         "<div class='set-row' data-tip='Hermes Reasoning Effort|Controls thinking depth per study turn (max/xhigh recommended for deep research).'>" +
           "<span>Reasoning Effort</span>" +
           "<select id='trReasoning'>" +
@@ -830,7 +873,13 @@
         "<div class='set-row' data-tip='Auto-Plug After Each Sleep|Off (default) trains completely separately in trainer/packs/ until you click Add Pack to Main Brain.'>" +
           "<span>Auto-Plug Every Cycle (Off = Standalone)</span>" +
           "<input id='trAutoPlug' type='checkbox' />" +
-        "</div>";
+        "</div>" +
+        "<div class='set-btn-row' style='margin-top:8px;flex-wrap:wrap;'>" +
+          "<button id='btnTrSaveDefaults' type='button' class='btn btn-sm btn-accent' data-tip='Save Trainer Defaults|Persists this endpoint, model, style, sampling, cadence, and schedule as server-side defaults (~/.locira/defaults/trainer.json).'>★ Save Trainer Config as Default</button>" +
+          "<button id='btnTrLoadDefaults' type='button' class='btn btn-sm' data-tip='Load Saved Defaults|Reloads your saved server-side Trainer defaults into this form.'>↺ Load Saved Default</button>" +
+          "<button id='btnTrResetDefaults' type='button' class='btn btn-sm' data-tip='Reset Trainer Defaults|Deletes saved Trainer defaults and restores built-in values.'>↺ Reset Trainer Defaults</button>" +
+        "</div>" +
+        "<div id='trDefaultsStatus' class='set-status' style='margin-top:4px;'></div>";
       advDetails.appendChild(formCard);
       body.appendChild(advDetails);
 
@@ -973,15 +1022,50 @@
         }
       }
 
+      var trPicker = null;
       function fetchTrainerModels(quiet) {
         readDomToForm();
-        if (!quiet && st) st.textContent = "Fetching models from " + tf.endpoint + "…";
-        FG.api.trainerFetchModels(base, tf.endpoint).then(function (r) {
-          if (r && r.ok && Array.isArray(r.models)) {
-            populateModelSelect(r.models);
-            if (!quiet && st) st.textContent = "Loaded " + r.models.length + " model(s) from endpoint.";
-          } else if (!quiet && st) {
-            st.textContent = "Model fetch error: " + ((r && r.error) || "unreachable");
+        var mp = H.modelPicker;
+        if (!quiet && st) st.textContent = "Probing " + tf.endpoint + "…";
+        if (trPicker && !quiet) trPicker.setStatus("Probing endpoint API type & served models…", "info");
+        var probePromise = (mp && mp.probe)
+          ? mp.probe(base, tf.endpoint, "auto")
+          : FG.api.trainerFetchModels(base, tf.endpoint);
+        probePromise.then(function (r) {
+          var modelIds = [];
+          if (r && Array.isArray(r.models)) {
+            modelIds = r.models.map(function (m) { return typeof m === "string" ? m : (m && m.id); }).filter(Boolean);
+          }
+          if (r && r.ok) {
+            if (mp && mp.upsertEndpoint && r.api_type) mp.upsertEndpoint(r);
+            if (trPicker && trPicker.updateBadge && r.api_type) trPicker.updateBadge(r);
+            if (r.api_base && $("trEndpoint") && r.api_base !== tf.endpoint) {
+              tf.endpoint = r.api_base;
+              $("trEndpoint").value = r.api_base;
+              saveTrainerForm();
+            }
+            populateModelSelect(modelIds);
+            if (modelIds.length && (!tf.model || !modelIds.includes(tf.model))) {
+              if (!tf.model) {
+                tf.model = modelIds[0];
+                if ($("trModel")) $("trModel").value = modelIds[0];
+                saveTrainerForm();
+              }
+            }
+            if (trPicker) {
+              trPicker.refreshSummary();
+              if (!quiet) {
+                trPicker.setStatus(
+                  "Detected " + (r.label || r.server_kind || "endpoint") + " [" + (r.api_type || "openai_compatible") + "] · " + modelIds.length + " model(s).",
+                  "ok"
+                );
+              }
+            }
+            if (!quiet && st) st.textContent = "Probed " + modelIds.length + " model(s) [" + (r.api_type || "ok") + "].";
+          } else {
+            if (trPicker && trPicker.updateBadge && r && r.api_type) trPicker.updateBadge(r);
+            if (trPicker && !quiet) trPicker.setStatus("Probe failed: " + ((r && r.error) || "unreachable"), "err");
+            if (!quiet && st) st.textContent = "Model probe error: " + ((r && r.error) || "unreachable");
           }
         });
       }
@@ -1077,6 +1161,105 @@
         if (!s) return null;
         var n = parseInt(s, 10);
         return isFinite(n) ? n : null;
+      }
+      function buildTrainerDefaultsPayload() {
+        readDomToForm();
+        return {
+          endpoint: tf.endpoint || "http://127.0.0.1:8000/v1",
+          model: tf.model || "",
+          reasoning: tf.reasoning || "max",
+          research_profile: tf.researchProfile || "auto",
+          curiosity_depth: tf.curiosityDepth || "auto",
+          temperature: parseOptNum(tf.temperature),
+          top_p: parseOptNum(tf.topP),
+          top_k: parseOptInt(tf.topK),
+          sleep_temperature: parseOptNum(tf.sleepTemperature),
+          study_minutes: tf.studyMinutes != null ? tf.studyMinutes : 10,
+          max_turns: tf.maxTurns != null ? tf.maxTurns : 40,
+          cooldown_secs: tf.cooldownSecs != null ? tf.cooldownSecs : 15,
+          max_cycles: tf.maxCycles != null ? tf.maxCycles : 0,
+          schedule: tf.schedule || "",
+          plug_mode: tf.plugMode || "sub-brain",
+          auto_plug: !!tf.autoPlug,
+        };
+      }
+      function applyServerTrainerDefaults(defs) {
+        if (!defs || typeof defs !== "object") return;
+        if (defs.endpoint != null) tf.endpoint = String(defs.endpoint);
+        if (defs.model != null) tf.model = String(defs.model);
+        if (defs.reasoning != null) tf.reasoning = String(defs.reasoning);
+        if (defs.research_profile != null) tf.researchProfile = String(defs.research_profile);
+        if (defs.curiosity_depth != null) tf.curiosityDepth = String(defs.curiosity_depth);
+        if ("temperature" in defs) tf.temperature = defs.temperature == null ? "" : String(defs.temperature);
+        if ("top_p" in defs) tf.topP = defs.top_p == null ? "" : String(defs.top_p);
+        if ("top_k" in defs) tf.topK = defs.top_k == null ? "" : String(defs.top_k);
+        if ("sleep_temperature" in defs) tf.sleepTemperature = defs.sleep_temperature == null ? "" : String(defs.sleep_temperature);
+        if (defs.study_minutes != null) tf.studyMinutes = Number(defs.study_minutes);
+        if (defs.max_turns != null) tf.maxTurns = Number(defs.max_turns);
+        if (defs.cooldown_secs != null) tf.cooldownSecs = Number(defs.cooldown_secs);
+        if (defs.max_cycles != null) tf.maxCycles = Number(defs.max_cycles);
+        if (defs.schedule != null) tf.schedule = String(defs.schedule);
+        if (defs.plug_mode != null) tf.plugMode = String(defs.plug_mode);
+        if (defs.auto_plug != null) tf.autoPlug = !!defs.auto_plug;
+        syncFormToDom();
+        saveTrainerForm();
+        state.trainerFormHadLocal = true;
+        if (trPicker && trPicker.refreshSummary) trPicker.refreshSummary();
+      }
+      function handleSaveTrainerDefaults() {
+        var ds = $("trDefaultsStatus");
+        var payload = buildTrainerDefaultsPayload();
+        if (ds) ds.textContent = "Saving Trainer defaults…";
+        FG.api.trainerSaveDefaults(base, payload).then(function (r) {
+          if (!r || !r.ok) {
+            var errMsg = "Failed to save Trainer defaults: " + ((r && r.error) || "unknown error");
+            if (ds) ds.textContent = errMsg;
+            if (st) st.textContent = errMsg;
+            return;
+          }
+          state.trainerFormHadLocal = true;
+          var okMsg = "Saved Trainer defaults to ~/.locira/defaults/trainer.json ✓";
+          if (ds) ds.textContent = okMsg;
+          if (st) st.textContent = okMsg;
+        });
+      }
+      if ($("btnTrQuickSaveDefault")) $("btnTrQuickSaveDefault").onclick = handleSaveTrainerDefaults;
+      if ($("btnTrSaveDefaults")) $("btnTrSaveDefaults").onclick = handleSaveTrainerDefaults;
+      if ($("btnTrLoadDefaults")) {
+        $("btnTrLoadDefaults").onclick = function () {
+          var ds = $("trDefaultsStatus");
+          if (ds) ds.textContent = "Loading saved Trainer defaults…";
+          FG.api.trainerGetDefaults(base).then(function (r) {
+            if (!r || !r.ok || !r.defaults) {
+              if (ds) ds.textContent = "Failed to load Trainer defaults.";
+              return;
+            }
+            applyServerTrainerDefaults(r.defaults);
+            var msg = r.has_saved_defaults
+              ? "Loaded saved Trainer defaults from ~/.locira/defaults/trainer.json ✓"
+              : "No saved Trainer defaults yet — loaded built-in/Sleep defaults.";
+            if (ds) ds.textContent = msg;
+            if (st) st.textContent = msg;
+          });
+        };
+      }
+      if ($("btnTrResetDefaults")) {
+        $("btnTrResetDefaults").onclick = function () {
+          var ds = $("trDefaultsStatus");
+          if (!window.confirm("Delete saved Trainer defaults (~/.locira/defaults/trainer.json) and restore built-in defaults?")) return;
+          if (ds) ds.textContent = "Resetting Trainer defaults…";
+          FG.api.trainerResetDefaults(base).then(function (r) {
+            if (!r || !r.ok) {
+              if (ds) ds.textContent = "Failed to reset Trainer defaults.";
+              return;
+            }
+            try { localStorage.removeItem(TRAINER_FORM_KEY); } catch (_) {}
+            if (r.defaults) applyServerTrainerDefaults(r.defaults);
+            var msg = "Trainer defaults reset ✓";
+            if (ds) ds.textContent = msg;
+            if (st) st.textContent = msg;
+          });
+        };
       }
 
       function syncSimpleStylePills(prof) {
@@ -1353,6 +1536,13 @@
         var topicsList = (statusRes && Array.isArray(statusRes.topics)) ? statusRes.topics : [];
         var trainers = (statusRes && Array.isArray(statusRes.trainers)) ? statusRes.trainers : [];
 
+        if (!state.trainerServerDefaultsApplied && statusRes && statusRes.defaults) {
+          state.trainerServerDefaultsApplied = true;
+          if (!state.trainerFormHadLocal) {
+            applyServerTrainerDefaults(statusRes.defaults);
+          }
+        }
+
         // On initial open, if saved topic is idle and another trainer is actively running, focus the live one.
         if (!manualTopicPick && tf.topic !== "__question__" && tf.topic !== "__custom__") {
           var savedSlug = activeTrainerTopic().toLowerCase();
@@ -1445,7 +1635,7 @@
             var presetTxt = (curTopicMeta && curTopicMeta.research_profile)
               ? (" · Preset: " + curTopicMeta.research_profile + " (T=" + curTopicMeta.temperature + ")")
               : "";
-            $("trStatsMeta").textContent = "Not trained yet — click ▶ Start Trainer to initialize '" + curSlug + "'." + presetTxt;
+            $("trStatsMeta").textContent = "Not trained yet — click ▶ Start to initialize '" + curSlug + "'." + presetTxt;
           }
         }
 
@@ -1579,6 +1769,25 @@
       }
 
       state.refreshTrainerPull = refreshPullBrainOptions;
+      if (H.modelPicker && H.modelPicker.mountTrainerModelControls) {
+        trPicker = H.modelPicker.mountTrainerModelControls({
+          base: base,
+          getEndpoint: function () { return ($("trEndpoint") ? $("trEndpoint").value.trim() : tf.endpoint) || ""; },
+          getModel: function () { return ($("trModel") ? $("trModel").value.trim() : tf.model) || ""; },
+          applyServer: function (epBase, modelIds) {
+            tf.endpoint = epBase;
+            if ($("trEndpoint")) $("trEndpoint").value = epBase;
+            populateModelSelect(modelIds || []);
+            if (modelIds && modelIds.length) {
+              tf.model = modelIds[0];
+              if ($("trModel")) $("trModel").value = modelIds[0];
+              if ($("trModelSelect")) $("trModelSelect").value = modelIds[0];
+            }
+            saveTrainerForm();
+          },
+          onStatus: function (msg) { if (st) st.textContent = msg; },
+        });
+      }
       refreshPullBrainOptions();
       fetchTrainerModels(true);
       pollTrainerOnce();
@@ -1607,6 +1816,14 @@
           badge.textContent = String(props.length);
           badge.classList.toggle("hidden", props.length === 0);
         });
+        var pendingBanner = $("dreamLabPendingBanner");
+        if (pendingBanner) {
+          pendingBanner.classList.toggle("hidden", props.length === 0);
+          if ($("dreamLabPendingText")) {
+            $("dreamLabPendingText").textContent =
+              "✦ " + props.length + " pending proposal(s) waiting for your review";
+          }
+        }
         if (st) st.textContent = props.length + " pending proposal(s)";
         var btnRejAll = $("btnRejectAllDreamProposals");
         if (btnRejAll) {
@@ -1726,20 +1943,43 @@
           list.innerHTML = '<div class="set-status">No Dream runs recorded yet.</div>';
           return;
         }
+        var nowSec = Date.now() / 1000;
         runs.forEach(function (r) {
           var card = document.createElement("div");
           card.className = "ops-card";
           var ts = r.started_at ? new Date(r.started_at * 1000).toLocaleString() : "";
-          card.innerHTML = '<div class="ops-card-title">Run #' + r.id + " · " + r.store_target + " (" + r.status + ')</div>' +
-            '<div class="ops-card-meta">' + String(r.model || "").replace(/</g, "&lt;") + " · ops: " + (r.ops_count || 0) + " · " + ts + "</div>";
+          var isStaleRunning = r.status === "running" && r.started_at && (nowSec - r.started_at > 3600);
+          var pillText = r.status === "completed" ? "Completed"
+            : (r.status === "rolled_back" ? "Rolled Back"
+              : (isStaleRunning ? "Interrupted / Stale"
+                : (r.status === "running" ? "Running" : (r.status || "Done"))));
+          var pillClass = r.status === "completed" ? "is-ok"
+            : (r.status === "rolled_back" ? "is-muted"
+              : (isStaleRunning ? "is-warn" : "is-live"));
+          var opsCnt = Number(r.ops_count || 0);
+          var opsDesc = opsCnt > 0
+            ? (opsCnt + " automatic edit(s) applied")
+            : "Scanned · 0 automatic edits (protected items staged as Proposals)";
+          var scopeLbl = r.store_target === "permanent" ? "Permanent Brain" : (r.store_target || "Brain");
+          card.innerHTML =
+            '<div class="dream-run-head">' +
+              '<span class="ops-card-title">Run #' + r.id + " · " + String(scopeLbl).replace(/</g, "&lt;") + "</span>" +
+              '<span class="dream-run-pill ' + pillClass + '">' + pillText + "</span>" +
+            "</div>" +
+            '<div class="ops-card-meta">' + opsDesc + "</div>" +
+            '<div class="ops-card-meta">' + [String(r.model || "").replace(/</g, "&lt;"), ts].filter(Boolean).join(" · ") + "</div>";
           if (r.status !== "rolled_back") {
             var acts = document.createElement("div");
             acts.className = "ops-card-actions";
             var rb = document.createElement("button");
             rb.className = "btn btn-sm";
             rb.textContent = "Rollback Run";
-            rb.setAttribute("data-tip", "Rollback Dream Run|Undoes all memory merges and edges created during this Dream run.");
+            rb.setAttribute("data-tip", "Rollback Dream Run|Undoes automatic merges/edges from this run and dismisses its pending proposals.");
             rb.onclick = function () {
+              var msg = isStaleRunning
+                ? ("Roll back interrupted Run #" + r.id + " (" + scopeLbl + ")?\n\nThis marks the run as rolled back, restores any automatic edits it made, and dismisses pending proposals tied to it.")
+                : ("Roll back Dream Run #" + r.id + " (" + scopeLbl + ")?\n\nThis restores any memories merged/archived by Run #" + r.id + " and rejects pending proposals from that run.");
+              if (!window.confirm(msg)) return;
               FG.api.dreamRollback(base, r.id, r.store_target).then(function () {
                 loadDreamRuns();
                 loadDreamProposals();

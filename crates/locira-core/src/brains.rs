@@ -785,6 +785,17 @@ fn create_brain_in_inner(
                 title_case_slug(&id)
             }
         });
+    let brain_cfg_path = brain_path.join("config.toml");
+    if !brain_cfg_path.exists()
+        && (crate::config::LociraConfig::has_user_default(primary_home)
+            || primary_home.join("config.toml").is_file())
+    {
+        if let Ok(mut seeded) = crate::config::LociraConfig::load_effective_default(primary_home) {
+            seeded.project.uid.clear();
+            seeded.project.name = display_name.clone();
+            let _ = seeded.save_atomic(&brain_cfg_path);
+        }
+    }
     let description = req
         .description
         .as_deref()
@@ -1392,6 +1403,46 @@ mod tests {
         let (bid, bname) = resolve_brain_identity(&primary, &trainer_home);
         assert_eq!(bid, "trainer:food");
         assert_eq!(bname, "Trainer: Food");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn create_brain_seeds_config_from_user_default_template() {
+        let base = std::env::temp_dir().join(format!("locira_brain_seed_{}", uuid::Uuid::now_v7()));
+        let user_home = base.join("home");
+        let primary = user_home.join(".locira");
+        std::fs::create_dir_all(&primary).unwrap();
+
+        let mut tmpl = crate::config::LociraConfig::default();
+        tmpl.project.uid = "old-uid-should-clear".into();
+        tmpl.project.name = "old-name".into();
+        tmpl.recall.default_token_budget = 6100;
+        tmpl.sleep.provider = "switchgear".into();
+        tmpl.sleep.model = "Qwen4-35B-A3B-Unbound".into();
+        tmpl.save_atomic(&crate::config::LociraConfig::user_default_path(&primary))
+            .unwrap();
+
+        let entry = create_brain_in(
+            &primary,
+            &user_home,
+            CreateBrainRequest {
+                id: "research".into(),
+                name: Some("Research Brain".into()),
+                isolated: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let seeded =
+            crate::config::LociraConfig::load_or_default(&std::path::PathBuf::from(&entry.path).join("config.toml"))
+                .unwrap();
+        assert_eq!(seeded.recall.default_token_budget, 6100);
+        assert_eq!(seeded.sleep.provider, "switchgear");
+        assert_eq!(seeded.sleep.model, "Qwen4-35B-A3B-Unbound");
+        assert_eq!(seeded.project.name, "Research Brain");
+        assert!(seeded.project.uid.is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }

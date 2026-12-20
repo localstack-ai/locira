@@ -265,7 +265,11 @@ impl DualBrainStore {
             None,
         )?);
 
-        let global_cfg = LociraConfig::load_or_default(&locira_home.join("config.toml"))?;
+        let global_cfg = if locira_home.join("config.toml").is_file() {
+            LociraConfig::load_or_default(&locira_home.join("config.toml"))?
+        } else {
+            LociraConfig::load_effective_default(locira_home)?
+        };
         let mut cfg = global_cfg.clone();
         let mut proj_dir_opt = None;
         let mut proj_db_opt = None;
@@ -454,7 +458,12 @@ impl DualBrainStore {
         let mut cfg = if cfg_path.exists() {
             LociraConfig::load_or_default(&cfg_path)?
         } else {
-            let mut inherited = LociraConfig::load_or_default(&locira_home.join("config.toml"))?;
+            let home_cfg = locira_home.join("config.toml");
+            let mut inherited = if home_cfg.is_file() {
+                LociraConfig::load_or_default(&home_cfg)?
+            } else {
+                LociraConfig::load_effective_default(locira_home)?
+            };
             inherited.project.uid.clear();
             inherited
         };
@@ -802,22 +811,74 @@ impl DualBrainStore {
     }
 
     /// Persist all non-identity sections of the active configuration as the new global default
-    /// (`~/.locira/config.toml`) and sync to the active project if one is open.
-    pub fn save_current_as_global_default(&self) -> Result<HashMap<String, Value>> {
+    /// template (`<primary_home>/defaults/config.toml`), sync to `<primary_home>/config.toml`,
+    /// this brain's `config.toml` (if different), and the active project if one is open.
+    pub fn save_current_as_global_default_in(&self, primary_home: &Path) -> Result<HashMap<String, Value>> {
         let map = {
             let cfg = self.config.read();
-            let global_path = self.locira_home.join("config.toml");
-            let existing_global = LociraConfig::load_or_default(&global_path)?;
-            let mut next_global = cfg.clone();
-            next_global.project.uid = existing_global.project.uid;
-            next_global.project.name = existing_global.project.name;
-            next_global.save_atomic(&global_path)?;
+            let mut tmpl = cfg.clone();
+            tmpl.project.uid.clear();
+            tmpl.project.name = "default".into();
+            tmpl.save_atomic(&LociraConfig::user_default_path(primary_home))?;
+
+            let primary_path = primary_home.join("config.toml");
+            let existing_primary = LociraConfig::load_or_default(&primary_path)?;
+            let mut next_primary = cfg.clone();
+            next_primary.project.uid = existing_primary.project.uid;
+            next_primary.project.name = existing_primary.project.name;
+            next_primary.save_atomic(&primary_path)?;
+
+            if self.locira_home != primary_home {
+                let local_path = self.locira_home.join("config.toml");
+                let existing_local = LociraConfig::load_or_default(&local_path)?;
+                let mut next_local = cfg.clone();
+                next_local.project.uid = existing_local.project.uid;
+                next_local.project.name = existing_local.project.name;
+                next_local.save_atomic(&local_path)?;
+            }
+
             if let Some(ref pd) = self.project_dir {
                 cfg.save_atomic(&pd.join("config.toml"))?;
             }
             cfg.to_settings_map()
         };
         Ok(map)
+    }
+
+    /// Persist all non-identity sections of the active configuration as the new global default
+    /// (`~/.locira/defaults/config.toml` and `~/.locira/config.toml`) and sync to the active project if one is open.
+    pub fn save_current_as_global_default(&self) -> Result<HashMap<String, Value>> {
+        self.save_current_as_global_default_in(&self.locira_home)
+    }
+
+    /// Restore settings from `<primary_home>/defaults/config.toml` without deleting the template.
+    /// Falls back to factory defaults when no saved user default template exists.
+    /// Returns `(settings_map, used_saved_default)`.
+    pub fn restore_settings_to_user_default(&self, primary_home: &Path) -> Result<(HashMap<String, Value>, bool)> {
+        if !LociraConfig::has_user_default(primary_home) {
+            let map = self.reset_settings_to_factory_defaults()?;
+            return Ok((map, false));
+        }
+        let saved = LociraConfig::load_or_default(&LociraConfig::user_default_path(primary_home))?;
+        let map = {
+            let mut cfg = self.config.write();
+            let uid = cfg.project.uid.clone();
+            let name = cfg.project.name.clone();
+            *cfg = saved.clone();
+            cfg.project.uid = uid;
+            cfg.project.name = name;
+            if let Some(ref pd) = self.project_dir {
+                cfg.save_atomic(&pd.join("config.toml"))?;
+            }
+            let local_path = self.locira_home.join("config.toml");
+            let existing_local = LociraConfig::load_or_default(&local_path)?;
+            let mut next_local = saved;
+            next_local.project.uid = existing_local.project.uid;
+            next_local.project.name = existing_local.project.name;
+            next_local.save_atomic(&local_path)?;
+            cfg.to_settings_map()
+        };
+        Ok((map, true))
     }
 
     /// Reset all settings (preserving active project identity) back to Locira factory defaults
@@ -3828,6 +3889,25 @@ mod tests {
         let reset_global = LociraConfig::load_or_default(&lh.join("config.toml")).unwrap();
         assert_eq!(reset_global.recall.default_token_budget, 3500);
         assert_eq!(reset_global.attention.quiet_hours.start_hour, 22);
+
+        // Saved user default template survives factory reset and restores cleanly
+        let mut custom_patch = HashMap::new();
+        custom_patch.insert("recall.default_token_budget".into(), serde_json::json!(4800));
+        custom_patch.insert("sleep.provider".into(), serde_json::json!("ollama"));
+        custom_patch.insert("sleep.model".into(), serde_json::json!("qwen3:8b"));
+        store1.patch_settings(&custom_patch).unwrap();
+        store1.save_current_as_global_default_in(&lh).unwrap();
+        assert!(LociraConfig::has_user_default(&lh));
+
+        let factory = store1.reset_settings_to_factory_defaults().unwrap();
+        assert_eq!(factory["recall.default_token_budget"], serde_json::json!(3500));
+        assert!(LociraConfig::has_user_default(&lh));
+
+        let (restored, used_saved) = store1.restore_settings_to_user_default(&lh).unwrap();
+        assert!(used_saved);
+        assert_eq!(restored["recall.default_token_budget"], serde_json::json!(4800));
+        assert_eq!(restored["sleep.provider"], serde_json::json!("ollama"));
+        assert_eq!(restored["sleep.model"], serde_json::json!("qwen3:8b"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

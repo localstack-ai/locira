@@ -485,20 +485,48 @@
           $("storeSetStatus").textContent = "Viewer defaults saved locally ✓";
           return;
         }
-        $("storeSetStatus").textContent = "Saving all settings as global default…";
+        $("storeSetStatus").textContent = "Saving full config as default template…";
         FG.api.saveSettingsAsDefault(state.data.baseUrl).then(function (r) {
           if (!r || r.error) {
-            $("storeSetStatus").textContent = "Failed to save global default";
+            $("storeSetStatus").textContent = "Failed to save default template";
             return;
           }
-          $("storeSetStatus").textContent = "All settings saved to ~/.locira/config.toml as global default ✓";
+          state.hasSavedDefault = true;
+          if ($("btnRestoreSavedDefault")) $("btnRestoreSavedDefault").classList.remove("hidden");
+          $("storeSetStatus").textContent = "Saved full config to ~/.locira/defaults/config.toml as default ✓";
+        });
+      };
+    }
+
+    if ($("btnRestoreSavedDefault")) {
+      $("btnRestoreSavedDefault").onclick = function () {
+        if (!state.data || !state.data.baseUrl) {
+          $("storeSetStatus").textContent = "Live server required to restore saved defaults.";
+          return;
+        }
+        if (!window.confirm("Restore this brain's settings from your saved default template (~/.locira/defaults/config.toml)?")) {
+          return;
+        }
+        $("storeSetStatus").textContent = "Restoring saved default template…";
+        FG.api.resetSettingsDefaults(state.data.baseUrl, "saved").then(function (r) {
+          if (!r || r.error) {
+            $("storeSetStatus").textContent = "Failed to restore saved default";
+            return;
+          }
+          state.hasSavedDefault = !!r._has_saved_default;
+          $("btnRestoreSavedDefault").classList.toggle("hidden", !state.hasSavedDefault);
+          $("storeSetStatus").textContent = r._reset_mode === "saved"
+            ? "Restored settings from ~/.locira/defaults/config.toml ✓"
+            : "No saved default template found — restored factory defaults.";
+          syncSettingsUI(state.data.baseUrl);
+          loadBrain(state.filters.priv);
         });
       };
     }
 
     if ($("btnResetDefaults")) {
       $("btnResetDefaults").onclick = function () {
-        if (!window.confirm("Reset all Locira settings in this project and ~/.locira/config.toml back to factory defaults?")) {
+        if (!window.confirm("Factory-reset active Locira settings in this project and ~/.locira/config.toml? (Your saved default template in ~/.locira/defaults/config.toml will be preserved.)")) {
           return;
         }
         localStorage.removeItem(SETTINGS_KEY);
@@ -514,13 +542,19 @@
           syncSettingsUI("");
           return;
         }
-        $("storeSetStatus").textContent = "Resetting all settings to factory defaults…";
-        FG.api.resetSettingsDefaults(state.data.baseUrl).then(function (r) {
+        $("storeSetStatus").textContent = "Resetting active settings to factory defaults…";
+        FG.api.resetSettingsDefaults(state.data.baseUrl, "factory").then(function (r) {
           if (!r || r.error) {
             $("storeSetStatus").textContent = "Failed to reset defaults";
             return;
           }
-          $("storeSetStatus").textContent = "Restored factory defaults in project and ~/.locira/config.toml ✓";
+          state.hasSavedDefault = !!r._has_saved_default;
+          if ($("btnRestoreSavedDefault")) {
+            $("btnRestoreSavedDefault").classList.toggle("hidden", !state.hasSavedDefault);
+          }
+          $("storeSetStatus").textContent = state.hasSavedDefault
+            ? "Factory reset complete (saved default template preserved) ✓"
+            : "Restored factory defaults in project and ~/.locira/config.toml ✓";
           syncSettingsUI(state.data.baseUrl);
           loadBrain(state.filters.priv);
         });
@@ -1584,6 +1618,10 @@
         fFoot.appendChild(bResetF);
         body.appendChild(fFoot);
       } else if (tabKey === "sleep") {
+        var slInfo = document.createElement("div");
+        slInfo.className = "dream-diff-note";
+        slInfo.innerHTML = "<strong>Sleep</strong> cleans up only the brain/layers you are viewing right now (merges duplicates, links ideas, promotes 3/3 lessons).";
+        body.appendChild(slInfo);
         var sBtns = document.createElement("div");
         sBtns.className = "dock-pill-grid";
         var bSleep = mkEl("button", "btn btn-sm btn-accent", ($("btnRunSleep") && $("btnRunSleep").textContent) || "Run Sleep Consolidation");
@@ -1598,8 +1636,8 @@
           if ($("btnRunSleepAll")) $("btnRunSleepAll").click();
           if ($("qdSleepStatus")) $("qdSleepStatus").textContent = "Running Sleep across active brain + all projects…";
         };
-        var bAudit = mkEl("button", "btn btn-sm", "Collision Audit (Active)");
-        bAudit.setAttribute("data-tip", "Collision Audit (Active Brains)|Audits only your Active Brains for contradictions and caveats (skips inactive brains).");
+        var bAudit = mkEl("button", "btn btn-sm", "Check Conflicts (Active)");
+        bAudit.setAttribute("data-tip", "Check Conflicts (Active Brains)|Audits only your Active Brains for contradictions and caveats (skips inactive brains).");
         bAudit.onclick = function () { triggerCollisionAudit("qdSleepStatus", bAudit, "active_brains"); };
         sBtns.appendChild(bSleep);
         sBtns.appendChild(bSleepAll);
@@ -1611,9 +1649,15 @@
         bProps.onclick = function () {
           openControlPanel("dreamlab", "sleeplog");
         };
+        var bToDream = mkEl("button", "btn btn-sm", "Open Dream Lab \u2192");
+        bToDream.setAttribute("data-tip", "Open Dream Lab|Opens Dream Lab to manage Active Brains, proposals, and run rollbacks.");
+        bToDream.onclick = function () {
+          openControlPanel("dreamlab", "runs");
+        };
         var sExtra = document.createElement("div");
         sExtra.className = "dock-pill-grid";
         sExtra.appendChild(bProps);
+        sExtra.appendChild(bToDream);
         body.appendChild(sExtra);
 
         body.appendChild(mkDockCheck("Auto Dreaming Enabled", $("setDreamEnabled") ? !!$("setDreamEnabled").checked : true, function (v) {
@@ -1685,8 +1729,8 @@
         var bDlRun = mkEl("button", "btn btn-sm btn-accent", "✦ Dream Active Brains");
         bDlRun.setAttribute("data-tip", "Dream Active Brains Now|Runs Sleep Consolidation & Collision Audit strictly on Active Brains (skips inactive brains).");
         bDlRun.onclick = function () { runDreamActiveAction("qdDreamStatus", bDlRun); };
-        var bDlAudit = mkEl("button", "btn btn-sm", "Collision Audit (Active)");
-        bDlAudit.setAttribute("data-tip", "Collision Audit (Active Brains)|Scans topic clusters for contradictions strictly across Active Brains.");
+        var bDlAudit = mkEl("button", "btn btn-sm", "Check Conflicts (Active)");
+        bDlAudit.setAttribute("data-tip", "Check Conflicts (Active Brains)|Scans topic clusters for contradictions strictly across Active Brains.");
         bDlAudit.onclick = function () { triggerCollisionAudit("qdDreamStatus", bDlAudit, "active_brains"); };
         var bDlRejAll = mkEl("button", "btn btn-sm hidden", "Reject All");
         bDlRejAll.setAttribute("data-tip", "Reject All Pending Proposals|Marks all pending Dream proposals as rejected.");
@@ -1852,16 +1896,23 @@
         body.appendChild(mkEl("div", "dock-section-lbl", "Global Settings Profile"));
         var gGrid = document.createElement("div");
         gGrid.className = "dock-pill-grid";
-        var bSvG = mkEl("button", "btn btn-sm btn-accent", "✓ Save Global Default");
-        bSvG.dataset.tip = "Persist current visual and HUD settings as the global default for all brains.";
+        var bSvG = mkEl("button", "btn btn-sm btn-accent", "✓ Save as Default");
+        bSvG.dataset.tip = "Save full active config to ~/.locira/defaults/config.toml as your persistent default template for future brains.";
         bSvG.onclick = function () { if ($("btnSaveGlobalDefault")) $("btnSaveGlobalDefault").click(); };
-        var bRstG = mkEl("button", "btn btn-sm", "↺ Reset Defaults");
-        bRstG.dataset.tip = "Restore visual and HUD settings back to factory defaults.";
+        var bRestG = null;
+        if (state.hasSavedDefault) {
+          bRestG = mkEl("button", "btn btn-sm", "↺ Load Saved Default");
+          bRestG.dataset.tip = "Restore active settings from your saved default template (~/.locira/defaults/config.toml).";
+          bRestG.onclick = function () { if ($("btnRestoreSavedDefault")) $("btnRestoreSavedDefault").click(); };
+        }
+        var bRstG = mkEl("button", "btn btn-sm", "↺ Factory Reset");
+        bRstG.dataset.tip = "Reset active settings back to factory defaults (preserves your saved default template).";
         bRstG.onclick = function () { if ($("btnResetDefaults")) $("btnResetDefaults").click(); };
         var bMgrP = mkEl("button", "btn btn-sm", "Install / Manage Packs \u2192");
         bMgrP.dataset.tip = "Open Brains -> Packs to import, install, or export .ctxpack bundles.";
         bMgrP.onclick = function () { setUiMode(true); openControlPanel("brains", "packs"); };
         gGrid.appendChild(bSvG);
+        if (bRestG) gGrid.appendChild(bRestG);
         gGrid.appendChild(bRstG);
         gGrid.appendChild(bMgrP);
         body.appendChild(gGrid);
@@ -1907,6 +1958,8 @@
           }).slice(0, 6);
           if (!matches.length) { hitsBox.classList.add("hidden"); return; }
           matches.forEach(function (n) {
+            var rowWrap = document.createElement("div");
+            rowWrap.className = "dock-search-row";
             var b = document.createElement("button");
             b.type = "button";
             b.className = "dock-search-hit";
@@ -1918,7 +1971,23 @@
               renderPopup(n);
               closeDockPopover();
             };
-            hitsBox.appendChild(b);
+            var bDel = document.createElement("button");
+            bDel.type = "button";
+            bDel.className = "rt-mem-del";
+            bDel.title = "Delete Memory";
+            bDel.textContent = "🗑";
+            bDel.onclick = function (ev) {
+              ev.stopPropagation();
+              if (H.deleteMemoryItem) {
+                H.deleteMemoryItem(n.item, {
+                  hard: false,
+                  onDeleted: function () { qInp.oninput(); },
+                });
+              }
+            };
+            rowWrap.appendChild(b);
+            rowWrap.appendChild(bDel);
+            hitsBox.appendChild(rowWrap);
           });
           hitsBox.classList.remove("hidden");
         };
@@ -2145,6 +2214,81 @@
         body.appendChild(modeRow);
 
         body.appendChild(mkEl("div", "dock-section-lbl", "Sleep Language Model"));
+        var mp = H.modelPicker;
+        if (mp) {
+          var detBar = document.createElement("div");
+          detBar.className = "model-probe-bar";
+          var bDet = mkEl("button", "btn btn-sm btn-accent", "⚡ Detect Local");
+          bDet.dataset.tip = "Scan local ports (Switchgear, Ollama, llama.cpp, vLLM, LM Studio, Jan, SGLang, Infinity) and detect API types & models.";
+          var dSrvSel = document.createElement("select");
+          dSrvSel.dataset.tip = "Pick a detected local model server to auto-fill Provider, API Base, and Model dropdown.";
+          var dBadge = document.createElement("span");
+          dBadge.className = "model-api-badge hidden";
+          detBar.appendChild(bDet);
+          detBar.appendChild(dSrvSel);
+          detBar.appendChild(dBadge);
+          body.appendChild(detBar);
+
+          mp.populateDetectedServerSelect(dSrvSel, state.detectedEndpoints, $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+          var curMatched = mp.findEndpointByUrl($("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+          if (curMatched) mp.updateApiBadge(dBadge, curMatched);
+
+          bDet.onclick = function () {
+            if (!base) {
+              mp.setStatusLine(llmSt, "Demo mode — start live server to detect models.", "err");
+              return;
+            }
+            bDet.disabled = true;
+            bDet.textContent = "Scanning…";
+            var extras = $("setSleepApiBase") && $("setSleepApiBase").value.trim() ? [$("setSleepApiBase").value.trim()] : [];
+            mp.discover(base, extras, true).then(function (res) {
+              bDet.disabled = false;
+              bDet.textContent = "⚡ Detect Local";
+              var eps = (res && res.endpoints) || [];
+              if (document.body.contains(dSrvSel)) {
+                mp.populateDetectedServerSelect(dSrvSel, eps, $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+              }
+              mp.setStatusLine(
+                llmSt,
+                eps.length ? ("Found " + eps.length + " local server(s). Pick one above.") : "No local model servers found on default ports.",
+                eps.length ? "ok" : "info"
+              );
+            });
+          };
+
+          dSrvSel.onchange = function () {
+            var idx = parseInt(dSrvSel.value, 10);
+            var ep = isFinite(idx) ? state.detectedEndpoints[idx] : null;
+            if (!ep) return;
+            var nextProv = ep.sleep_provider || "openai_compatible";
+            if ($("setSleepProvider")) {
+              $("setSleepProvider").value = Array.from($("setSleepProvider").options).some(function (o) { return o.value === nextProv; }) ? nextProv : "openai_compatible";
+              if (H.updateSleepProviderVisibility) H.updateSleepProviderVisibility($("setSleepProvider").value);
+            }
+            if ($("setSleepApiBase")) $("setSleepApiBase").value = ep.api_base || ep.origin || "";
+            var chatModels = mp.filterModelsForRole(ep.models, "chat");
+            if (H.setSleepDatalist) H.setSleepDatalist(chatModels.map(function (m) { return m.id; }));
+            if (chatModels.length && $("setSleepModel")) $("setSleepModel").value = chatModels[0].id;
+            if (H.patchStore) {
+              H.patchStore({
+                "sleep.provider": $("setSleepProvider") ? $("setSleepProvider").value : nextProv,
+                "sleep.api_base": $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "",
+                "sleep.model": $("setSleepModel") ? $("setSleepModel").value.trim() : "",
+              });
+            }
+            renderDockPopover("settings");
+          };
+
+          if (!state.detectedAt && base) {
+            mp.discover(base, $("setSleepApiBase") && $("setSleepApiBase").value.trim() ? [$("setSleepApiBase").value.trim()] : [], false).then(function (res) {
+              if (document.body.contains(dSrvSel) && res && Array.isArray(res.endpoints)) {
+                mp.populateDetectedServerSelect(dSrvSel, res.endpoints, $("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+                var cm = mp.findEndpointByUrl($("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+                if (cm) mp.updateApiBadge(dBadge, cm);
+              }
+            });
+          }
+        }
         if ($("setSleepProvider")) {
           var pRow = document.createElement("div");
           pRow.className = "set-row";
@@ -2167,6 +2311,72 @@
           pRow.appendChild(pSel);
           body.appendChild(pRow);
         }
+        if ($("setSleepApiBase")) {
+          var aRow = document.createElement("div");
+          aRow.className = "set-row";
+          aRow.dataset.tip = "Set the HTTP endpoint URL for Sleep/Dream inference and click Probe to detect its API type and models.";
+          aRow.innerHTML = "<span>API Base</span>";
+          var aWrap = document.createElement("div");
+          aWrap.className = "set-wide-row";
+          var aInp = document.createElement("input");
+          aInp.type = "text";
+          aInp.value = $("setSleepApiBase").value || "";
+          aInp.placeholder = "http://127.0.0.1:11434/v1";
+          aInp.dataset.tip = "Enter the base URL for the Sleep/Dream LLM server.";
+          aInp.oninput = function () { $("setSleepApiBase").value = aInp.value; };
+          var bProbeD = mkEl("button", "btn btn-sm", "Probe");
+          bProbeD.dataset.tip = "Probe this endpoint URL to fingerprint its API type and list served models.";
+          bProbeD.onclick = function () {
+            var probeUrl = aInp.value.trim();
+            if ($("setSleepApiBase")) $("setSleepApiBase").value = probeUrl;
+            if (!base || !probeUrl) {
+              if (H.setSleepModelStatus) H.setSleepModelStatus("Enter an API Base URL first.", "err");
+              return;
+            }
+            bProbeD.disabled = true;
+            bProbeD.textContent = "Probing…";
+            var provHint = $("setSleepProvider") ? $("setSleepProvider").value : "auto";
+            var keyHint = $("setSleepApiKey") ? $("setSleepApiKey").value.trim() : "";
+            mp.probe(base, probeUrl, provHint, keyHint).then(function (ep) {
+              bProbeD.disabled = false;
+              bProbeD.textContent = "Probe";
+              if (ep && (ep.ok || (ep.models && ep.models.length))) {
+                mp.upsertEndpoint(ep);
+                if (ep.sleep_provider && $("setSleepProvider") && Array.from($("setSleepProvider").options).some(function (o) { return o.value === ep.sleep_provider; })) {
+                  $("setSleepProvider").value = ep.sleep_provider;
+                  if (H.updateSleepProviderVisibility) H.updateSleepProviderVisibility(ep.sleep_provider);
+                }
+                if (ep.api_base && $("setSleepApiBase")) $("setSleepApiBase").value = ep.api_base;
+                var chatModels = mp.filterModelsForRole(ep.models, "chat");
+                if (H.setSleepDatalist) H.setSleepDatalist(chatModels.map(function (m) { return m.id; }));
+                if (chatModels.length && $("setSleepModel") && !$("setSleepModel").value.trim()) {
+                  $("setSleepModel").value = chatModels[0].id;
+                }
+                if (H.setSleepModelStatus) {
+                  H.setSleepModelStatus(
+                    "Detected " + (ep.label || ep.server_kind || "endpoint") + " [" + (ep.api_type || "openai_compatible") + "] · " + chatModels.length + " model(s).",
+                    "ok"
+                  );
+                }
+                if (state.activeDockTab === "settings") renderDockPopover("settings");
+              } else {
+                if (H.setSleepModelStatus) {
+                  H.setSleepModelStatus("Probe failed: " + ((ep && ep.error) || "unreachable"), "err");
+                }
+              }
+            }).catch(function (err) {
+              bProbeD.disabled = false;
+              bProbeD.textContent = "Probe";
+              if (H.setSleepModelStatus) {
+                H.setSleepModelStatus("Probe failed: " + (err && err.message ? err.message : String(err)), "err");
+              }
+            });
+          };
+          aWrap.appendChild(aInp);
+          aWrap.appendChild(bProbeD);
+          aRow.appendChild(aWrap);
+          body.appendChild(aRow);
+        }
         if ($("setSleepModel")) {
           var mRow = document.createElement("div");
           mRow.className = "set-row";
@@ -2180,20 +2390,25 @@
           mInp.oninput = function () { $("setSleepModel").value = mInp.value; };
           mRow.appendChild(mInp);
           body.appendChild(mRow);
-        }
-        if ($("setSleepApiBase")) {
-          var aRow = document.createElement("div");
-          aRow.className = "set-row";
-          aRow.dataset.tip = "Set the OpenAI-compatible HTTP endpoint URL for Sleep/Dream inference.";
-          aRow.innerHTML = "<span>API Base</span>";
-          var aInp = document.createElement("input");
-          aInp.type = "text";
-          aInp.value = $("setSleepApiBase").value || "";
-          aInp.placeholder = "http://127.0.0.1:8000/v1";
-          aInp.dataset.tip = "Enter the base URL for the Sleep/Dream LLM server.";
-          aInp.oninput = function () { $("setSleepApiBase").value = aInp.value; };
-          aRow.appendChild(aInp);
-          body.appendChild(aRow);
+
+          if (mp) {
+            var matchedEp = mp.findEndpointByUrl($("setSleepApiBase") ? $("setSleepApiBase").value.trim() : "");
+            if (matchedEp && matchedEp.models && matchedEp.models.length) {
+              var mpRow = document.createElement("div");
+              mpRow.className = "set-row";
+              mpRow.innerHTML = "<span>Pick Model</span>";
+              var mSel = document.createElement("select");
+              mp.populateModelSelectForRole(mSel, matchedEp.models, "chat", $("setSleepModel").value.trim(), "Pick model…");
+              mSel.onchange = function () {
+                if (!mSel.value) return;
+                $("setSleepModel").value = mSel.value;
+                mInp.value = mSel.value;
+                if (H.patchStore) H.patchStore({ "sleep.model": mSel.value });
+              };
+              mpRow.appendChild(mSel);
+              body.appendChild(mpRow);
+            }
+          }
         }
 
         var sBtns = document.createElement("div");
@@ -2201,15 +2416,19 @@
         var bSv = mkEl("button", "btn btn-sm", "Save Sleep");
         bSv.dataset.tip = "Save Sleep/Dream LLM provider, model, and endpoint settings.";
         bSv.onclick = function () { if ($("btnSaveSleepModel")) $("btnSaveSleepModel").click(); };
+        var bDef = mkEl("button", "btn btn-sm", "★ Save Default");
+        bDef.dataset.tip = "Save this Sleep LLM and your full config as the persistent default template (~/.locira/defaults/config.toml).";
+        bDef.onclick = function () { if ($("btnSaveSleepAsDefault")) $("btnSaveSleepAsDefault").click(); };
         var bTst = mkEl("button", "btn btn-sm", "Test LLM");
         bTst.dataset.tip = "Send a quick health check to verify the Sleep/Dream LLM responds.";
         bTst.onclick = function () { if ($("btnTestSleepModel")) $("btnTestSleepModel").click(); };
         var bFull = mkEl("button", "btn btn-sm btn-accent", "Open Full Settings \u2192");
         bFull.dataset.tip = "Open the complete Settings drawer (Graphics, Recall, Sleep LLM, Backup).";
         bFull.onclick = function () {
-          openControlPanel("settings");
+          openControlPanel("settings", "sleep");
         };
         sBtns.appendChild(bSv);
+        sBtns.appendChild(bDef);
         sBtns.appendChild(bTst);
         sBtns.appendChild(bFull);
         body.appendChild(sBtns);
@@ -2260,6 +2479,15 @@
     if ($("btnRunDreamActive")) $("btnRunDreamActive").onclick = function () { runDreamActiveAction("dreamLabStatus", $("btnRunDreamActive")); };
     if ($("btnDreamAuditActive")) $("btnDreamAuditActive").onclick = function () { triggerCollisionAudit("dreamLabStatus", $("btnDreamAuditActive"), "active_brains"); };
     if ($("btnDreamChooseBrains")) $("btnDreamChooseBrains").onclick = function () { setUiMode(true); openControlPanel("brains", "list"); };
+    if ($("btnDreamOpenProposals")) $("btnDreamOpenProposals").onclick = function () { openControlPanel("review", "proposals"); };
+    if ($("btnLogRunDreamActive")) $("btnLogRunDreamActive").onclick = function () { runDreamActiveAction("sleepStatus", $("btnLogRunDreamActive")); };
+    if ($("btnLogRunSleepCurrent")) $("btnLogRunSleepCurrent").onclick = function () {
+      if ($("btnRunSleep")) $("btnRunSleep").click();
+      if ($("sleepStatus")) $("sleepStatus").textContent = "Running Sleep consolidation on the currently viewed brain…";
+    };
+    if ($("btnLogRefreshSleep")) $("btnLogRefreshSleep").onclick = function () {
+      if (H.startSleepLogPolling) H.startSleepLogPolling();
+    };
 
     // Dream settings persistence
     if ($("setDreamEnabled")) $("setDreamEnabled").onchange = function (e) { patchStore({ "dream.enabled": !!e.target.checked }); };
@@ -2276,6 +2504,9 @@
     }
     state.refreshDreamProposals = loadDreamProposals;
     loadDreamProposals();
+    if (H.modelPicker && H.modelPicker.bindSleepPanelControls) {
+      H.modelPicker.bindSleepPanelControls();
+    }
   }
 
   window.addEventListener("DOMContentLoaded", boot);

@@ -163,9 +163,10 @@ pub struct SleepSection {
 }
 
 impl SleepSection {
-    pub const ALLOWED_PROVIDERS: [&'static str; 7] = [
+    pub const ALLOWED_PROVIDERS: [&'static str; 8] = [
         "cpu_default",
         "switchgear",
+        "ollama",
         "openai_compatible",
         "openai",
         "anthropic",
@@ -184,7 +185,7 @@ impl SleepSection {
     pub fn default_api_base_for(provider: &str) -> &'static str {
         match provider {
             "switchgear" | "switchyard" => "http://127.0.0.1:8899/v1",
-            "openai_compatible" => "http://127.0.0.1:11434/v1",
+            "ollama" | "openai_compatible" => "http://127.0.0.1:11434/v1",
             "openai" => "https://api.openai.com/v1",
             "anthropic" => "https://api.anthropic.com",
             "gemini" => "https://generativelanguage.googleapis.com",
@@ -833,6 +834,26 @@ fn write_atomic_with_mode(path: &Path, content: &str, mode_0600: bool) -> anyhow
 }
 
 impl LociraConfig {
+    pub fn user_default_path(primary_home: &Path) -> PathBuf {
+        primary_home.join("defaults").join("config.toml")
+    }
+
+    pub fn has_user_default(primary_home: &Path) -> bool {
+        Self::user_default_path(primary_home).is_file()
+    }
+
+    pub fn load_effective_default(primary_home: &Path) -> anyhow::Result<Self> {
+        let user_def = Self::user_default_path(primary_home);
+        if user_def.is_file() {
+            return Self::load_or_default(&user_def);
+        }
+        let primary_cfg = primary_home.join("config.toml");
+        if primary_cfg.is_file() {
+            return Self::load_or_default(&primary_cfg);
+        }
+        Ok(Self::default())
+    }
+
     pub fn without_secrets(&self) -> Self {
         let mut clean = self.clone();
         if is_secret_literal(&clean.sleep.api_key) {
@@ -2121,5 +2142,52 @@ mod tests {
         assert_eq!(map3["rsi.allow_prompt_evolution"], serde_json::json!(false));
         assert_eq!(map3["rsi.allow_verifier_synthesis"], serde_json::json!(false));
         assert_eq!(map3["retention.inactive_years"], serde_json::json!(4));
+    }
+
+    #[test]
+    fn user_default_precedence_and_secret_scrubbing() {
+        let base = std::env::temp_dir().join(format!("locira_user_def_{}", uuid::Uuid::now_v7()));
+        let primary = base.join("primary");
+        std::fs::create_dir_all(&primary).unwrap();
+
+        assert!(!LociraConfig::has_user_default(&primary));
+        assert_eq!(
+            LociraConfig::user_default_path(&primary),
+            primary.join("defaults").join("config.toml")
+        );
+
+        // Falls back to factory defaults when neither file exists
+        let fallback = LociraConfig::load_effective_default(&primary).unwrap();
+        assert_eq!(fallback.recall.default_token_budget, 3500);
+
+        // Falls back to primary config.toml when no user default template exists
+        let mut primary_cfg = LociraConfig::default();
+        primary_cfg.recall.default_token_budget = 4100;
+        primary_cfg.save_atomic(&primary.join("config.toml")).unwrap();
+        let from_primary = LociraConfig::load_effective_default(&primary).unwrap();
+        assert_eq!(from_primary.recall.default_token_budget, 4100);
+
+        // User default template wins over primary config.toml and stores literal secrets separately
+        let mut user_def = LociraConfig::default();
+        user_def.recall.default_token_budget = 5200;
+        user_def.sleep.provider = "openai".into();
+        user_def.sleep.model = "gpt-4o-mini".into();
+        user_def.sleep.api_key = "sk-template-secret-9999".into();
+        user_def
+            .save_atomic(&LociraConfig::user_default_path(&primary))
+            .unwrap();
+        assert!(LociraConfig::has_user_default(&primary));
+
+        let raw_toml =
+            std::fs::read_to_string(LociraConfig::user_default_path(&primary)).unwrap();
+        assert!(!raw_toml.contains("sk-template-secret-9999"));
+        assert!(primary.join("defaults").join("secrets.toml").is_file());
+        assert!(!primary.join("secrets.toml").exists());
+
+        let effective = LociraConfig::load_effective_default(&primary).unwrap();
+        assert_eq!(effective.recall.default_token_budget, 5200);
+        assert_eq!(effective.sleep.api_key, "sk-template-secret-9999");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

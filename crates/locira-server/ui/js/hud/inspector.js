@@ -48,6 +48,96 @@
     if (!pop.classList.contains("hidden")) scheduleMemPopupAutoHide();
   }
 
+  function deleteMemoryItem(item, opts) {
+    opts = opts || {};
+    if (!item) return Promise.resolve(false);
+    var rawId = (item.id != null && item.id >= 1000000000) ? (item.id % 1000000000) : item.id;
+    var deleteKey = (item.uid && String(item.uid).trim()) ? String(item.uid).trim() : (rawId != null ? String(rawId) : "");
+    if (!deleteKey) return Promise.resolve(false);
+    var hard = !!opts.hard;
+    var label = (item.sensitivity === "secret") ? "this secret memory" : (item.title || ("Memory #" + deleteKey));
+    var msg = hard
+      ? ('Permanently erase "' + label + '"?\nThis cannot be undone.')
+      : ('Delete memory "' + label + '"?\nIt will be removed from the brain immediately (you can Undo from the notification).');
+    if (!window.confirm(msg)) return Promise.resolve(false);
+
+    var base = (state.data && state.data.baseUrl) || (FG.api && FG.api.resolveBase ? FG.api.resolveBase() : "");
+    if (!base) {
+      // Demo mode: remove locally from state.data
+      if (state.data) {
+        var dropId = item.id;
+        state.data.items = (state.data.items || []).filter(function (x) {
+          if (item.uid && x.uid === item.uid) return false;
+          return x.id !== dropId;
+        });
+        state.data.edges = (state.data.edges || []).filter(function (e) {
+          return e.src !== dropId && e.dst !== dropId;
+        });
+        if (state.brain && state.brain.setData) {
+          state.brain.setData(state.data, { preserveCamera: true });
+        }
+        applyFilters();
+        updateStats();
+      }
+      renderPopup(null);
+      setFiringStatus("Deleted: " + String(label).slice(0, 36), "active");
+      scheduleIdleStatusReset(4000);
+      if (typeof opts.onDeleted === "function") opts.onDeleted();
+      return Promise.resolve(true);
+    }
+
+    return FG.api.deleteMemory(base, deleteKey, { hard: hard }).then(function (res) {
+      if (!res || res.ok === false) {
+        setFiringStatus("Delete failed: " + ((res && res.error) || "error"), "frozen");
+        scheduleIdleStatusReset(5000);
+        showEventNotification({
+          badge: "⚠ Delete Failed",
+          tone: "warn",
+          title: label,
+          summary: (res && res.error) || "Could not delete memory",
+          detail: (res && res.error) || "Server rejected delete request.",
+          hideDeleteAction: true,
+        });
+        return false;
+      }
+      renderPopup(null);
+      setFiringStatus((hard ? "Erased: " : "Deleted: ") + String(label).slice(0, 36), "active");
+      scheduleIdleStatusReset(4000);
+      var reloadP = loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
+        if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.refreshOpsDrawer) {
+          state.refreshOpsDrawer();
+        }
+        if (typeof opts.onDeleted === "function") opts.onDeleted();
+      });
+      if (!hard) {
+        showEventNotification({
+          badge: "🗑 Memory Deleted",
+          tone: "warn",
+          title: label,
+          summary: "Moved to Trash · removed from recall & 3D view",
+          detail: "Click Undo Restore below to bring this memory back into your brain.",
+          hideDeleteAction: true,
+          customActionLabel: "↺ Undo Restore",
+          onCustomAction: function (closeToast) {
+            FG.api.restoreMemory(base, deleteKey).then(function (rr) {
+              if (rr && rr.ok !== false) {
+                if (typeof closeToast === "function") closeToast();
+                setFiringStatus("Restored: " + String(label).slice(0, 36), "active");
+                scheduleIdleStatusReset(4000);
+                loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
+                  if ($("opsDrawer") && !$("opsDrawer").classList.contains("hidden") && state.refreshOpsDrawer) {
+                    state.refreshOpsDrawer();
+                  }
+                });
+              }
+            });
+          },
+        });
+      }
+      return reloadP.then(function () { return true; });
+    });
+  }
+
   function renderPopup(node, opts) {
     var pop = $("memPopup");
     if (!node || !node.item) {
@@ -163,9 +253,15 @@
           b.className = "col-badge col-" + c.rel;
           b.textContent = c.rel;
           itemDiv.appendChild(b);
+          var relLabels = {
+            contradicts: "Contradicts this memory",
+            collides_at_limit: "Edge-case conflict at boundary limits",
+            incompatible_parameterization: "Different scope / incompatible setup",
+            caveat_for: "Important caveat to keep in mind",
+          };
           var txt = document.createElement("span");
           txt.className = "pop-extra-val";
-          txt.textContent = c.reason || "(active collision edge)";
+          txt.textContent = c.reason || relLabels[c.rel] || "Related caution link";
           itemDiv.appendChild(txt);
           if (c.peerNode) {
             var pBtn = document.createElement("button");
@@ -215,6 +311,12 @@
     }
 
     var rawId = (it.id >= 1000000000) ? (it.id % 1000000000) : it.id;
+    if ($("popDeleteQuick")) {
+      $("popDeleteQuick").onclick = function (e) {
+        if (e) e.stopPropagation();
+        deleteMemoryItem(it, { hard: false });
+      };
+    }
     var actBox = $("popActions");
     actBox.innerHTML = "";
     if (it.lesson_stage && state.data && state.data.baseUrl) {
@@ -253,6 +355,26 @@
       };
       actBox.appendChild(btnTraceMem);
     }
+
+    var btnDelSoft = document.createElement("button");
+    btnDelSoft.type = "button";
+    btnDelSoft.className = "btn btn-danger";
+    btnDelSoft.textContent = "🗑 Delete (Undoable)";
+    btnDelSoft.setAttribute("data-tip", "Delete Memory (Undoable)|Moves this memory to Trash and removes it immediately from recall and the 3D brain (with Undo).");
+    btnDelSoft.onclick = function () {
+      deleteMemoryItem(it, { hard: false });
+    };
+    actBox.appendChild(btnDelSoft);
+
+    var btnDelHard = document.createElement("button");
+    btnDelHard.type = "button";
+    btnDelHard.className = "btn btn-sm btn-danger";
+    btnDelHard.textContent = "✕ Erase Permanently";
+    btnDelHard.setAttribute("data-tip", "Erase Memory Permanently|Hard-deletes this memory, vectors, links, and cached thumbnails permanently.");
+    btnDelHard.onclick = function () {
+      deleteMemoryItem(it, { hard: true });
+    };
+    actBox.appendChild(btnDelHard);
 
     pop.classList.remove("hidden");
     setMemPopupExpanded(!!(opts && opts.expanded === true));
@@ -612,7 +734,11 @@
       var mk = (it.media && it.media.kind) || it.kind;
       var icon = mk === "image" ? "🖼 " : (mk === "audio" ? "🎵 " : (mk === "video" ? "🎬 " : ""));
       var rankNum = (stop.rank != null ? stop.rank : idx) + 1;
-      var btn = document.createElement("button");
+      var wrap = document.createElement("div");
+      wrap.className = "rt-mem-item-wrap";
+      var btn = document.createElement("div");
+      btn.setAttribute("role", "button");
+      btn.setAttribute("tabindex", "0");
       btn.className = "rt-mem-item" + (st.stopIndex === idx ? " active" : "");
       btn.style.borderLeftColor = stop.color || "#38bdf8";
 
@@ -645,7 +771,26 @@
         if (stop.node) renderPopup(stop.node);
         renderRetraceMemories();
       };
-      box.appendChild(btn);
+      btn.onkeydown = function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          btn.onclick();
+        }
+      };
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "rt-mem-del";
+      delBtn.title = "Delete Memory";
+      delBtn.textContent = "🗑";
+      delBtn.setAttribute("data-tip", "Delete Memory|Moves this memory to Trash and removes it from the brain (with Undo).");
+      delBtn.onclick = function (ev) {
+        ev.stopPropagation();
+        deleteMemoryItem(it, { hard: false, onDeleted: renderRetraceMemories });
+      };
+      wrap.appendChild(btn);
+      wrap.appendChild(delBtn);
+      box.appendChild(wrap);
     });
   }
 
@@ -685,7 +830,7 @@
       var left = document.createElement("span");
       left.textContent = [tr.source || "engine", tr.intent || "recall", (tr.item_count || (tr.selected_ids || []).length) + " hits"].join(" · ");
       var right = document.createElement("span");
-      right.textContent = [formatTraceTime(tr.created_at), Number(tr.total_ms || 0).toFixed(1) + " milliseconds"].filter(Boolean).join(" · ");
+      right.textContent = [formatTraceTime(tr.created_at), Number(tr.total_ms || 0).toFixed(1) + " ms"].filter(Boolean).join(" · ");
       mDiv.appendChild(left);
       mDiv.appendChild(right);
 
@@ -762,7 +907,7 @@
     if ($("rtDetailQuery")) $("rtDetailQuery").textContent = trace.query || "(query)";
     if ($("rtDetailMeta")) {
       var interns = (trace.intern_hits || []).map(function (h) { return brainPartLabel(h.intern) + "(" + (h.node_ids || []).length + ")"; }).join(" · ");
-      $("rtDetailMeta").textContent = [trace.intent, trace.source, Number(trace.total_ms || 0).toFixed(1) + " milliseconds", interns].filter(Boolean).join(" · ");
+      $("rtDetailMeta").textContent = [trace.intent, trace.source, Number(trace.total_ms || 0).toFixed(1) + " ms", interns].filter(Boolean).join(" · ");
     }
     setRetraceDrawerView("detail");
     renderRetraceList();
@@ -962,43 +1107,71 @@
       det.textContent = opts.detail;
       body.appendChild(det);
     }
-    if (opts.itemId != null || opts.itemUid) {
+    if (opts.itemId != null || opts.itemUid || opts.customActionLabel) {
       var actRow = document.createElement("div");
       actRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;";
-      var bFly = document.createElement("button");
-      bFly.type = "button";
-      bFly.className = "btn btn-sm btn-accent";
-      bFly.textContent = opts.actionLabel || "Inspect in 3D";
-      bFly.onclick = function (e) {
-        e.stopPropagation();
-        function focusNode(nd) {
-          if (!nd) return false;
-          if (state.brain && state.brain.flyTo) state.brain.flyTo(nd);
-          renderPopup(nd, { expanded: true });
-          return true;
-        }
-        var curBrain = FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core";
-        var needSwitchBrain = opts.brainId && opts.brainId !== curBrain && state.switchBrain;
-        var step = needSwitchBrain ? state.switchBrain(opts.brainId) : Promise.resolve();
-        step.then(function () {
-          if (opts.targetLayerId && FG.api && FG.api.getActiveLayers && FG.api.getActiveLayers().indexOf(opts.targetLayerId) === -1) {
-            var nextLayers = FG.api.getActiveLayers().concat([opts.targetLayerId]);
-            var ensureProj = state.refreshProjectsList ? state.refreshProjectsList({ skipReload: true }) : Promise.resolve();
-            return ensureProj.then(function () {
-              if (state.applyActiveLayers) return state.applyActiveLayers(nextLayers);
-              FG.api.setActiveLayers(nextLayers);
-              return loadBrain(state.filters.priv, { preserveCamera: true });
-            });
+      if (opts.itemId != null || opts.itemUid) {
+        var bFly = document.createElement("button");
+        bFly.type = "button";
+        bFly.className = "btn btn-sm btn-accent";
+        bFly.textContent = opts.actionLabel || "Inspect in 3D";
+        bFly.onclick = function (e) {
+          e.stopPropagation();
+          function focusNode(nd) {
+            if (!nd) return false;
+            if (state.brain && state.brain.flyTo) state.brain.flyTo(nd);
+            renderPopup(nd, { expanded: true });
+            return true;
           }
-        }).then(function () {
-          var nd = findNodeForEvent(opts);
-          if (focusNode(nd)) return;
-          return loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
-            focusNode(findNodeForEvent(opts));
+          var curBrain = FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core";
+          var needSwitchBrain = opts.brainId && opts.brainId !== curBrain && state.switchBrain;
+          var step = needSwitchBrain ? state.switchBrain(opts.brainId) : Promise.resolve();
+          step.then(function () {
+            if (opts.targetLayerId && FG.api && FG.api.getActiveLayers && FG.api.getActiveLayers().indexOf(opts.targetLayerId) === -1) {
+              var nextLayers = FG.api.getActiveLayers().concat([opts.targetLayerId]);
+              var ensureProj = state.refreshProjectsList ? state.refreshProjectsList({ skipReload: true }) : Promise.resolve();
+              return ensureProj.then(function () {
+                if (state.applyActiveLayers) return state.applyActiveLayers(nextLayers);
+                FG.api.setActiveLayers(nextLayers);
+                return loadBrain(state.filters.priv, { preserveCamera: true });
+              });
+            }
+          }).then(function () {
+            var nd = findNodeForEvent(opts);
+            if (focusNode(nd)) return;
+            return loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
+              focusNode(findNodeForEvent(opts));
+            });
           });
-        });
-      };
-      actRow.appendChild(bFly);
+        };
+        actRow.appendChild(bFly);
+
+        if (!opts.hideDeleteAction) {
+          var bDelToast = document.createElement("button");
+          bDelToast.type = "button";
+          bDelToast.className = "btn btn-sm btn-danger";
+          bDelToast.textContent = "🗑 Delete";
+          bDelToast.onclick = function (e) {
+            e.stopPropagation();
+            deleteMemoryItem({ id: opts.itemId, uid: opts.itemUid, title: opts.title }, {
+              hard: false,
+              onDeleted: removeCardNow,
+            });
+          };
+          actRow.appendChild(bDelToast);
+        }
+      }
+      if (opts.customActionLabel && typeof opts.onCustomAction === "function") {
+        var bCustom = document.createElement("button");
+        bCustom.type = "button";
+        bCustom.className = "btn btn-sm btn-accent";
+        bCustom.textContent = opts.customActionLabel;
+        bCustom.onclick = function (e) {
+          e.stopPropagation();
+          opts.onCustomAction(removeCardNow);
+        };
+        actRow.appendChild(bCustom);
+      }
       body.appendChild(actRow);
     }
     card.appendChild(body);
@@ -1342,6 +1515,7 @@
 
 
   H.applyFilters = applyFilters;
+  H.deleteMemoryItem = deleteMemoryItem;
   H.brainPartLabel = brainPartLabel;
   H.buildFallbackBriefText = buildFallbackBriefText;
   H.clearSearchFocusUI = clearSearchFocusUI;

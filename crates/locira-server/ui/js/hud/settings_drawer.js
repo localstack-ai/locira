@@ -291,6 +291,36 @@
       };
     }
 
+    if ($("btnSaveSleepAsDefault")) {
+      $("btnSaveSleepAsDefault").onclick = function () {
+        var base = resolveDreamBase();
+        if (!base) {
+          setSleepModelStatus("Demo mode — start live server to save defaults.", "err");
+          return;
+        }
+        var patch = buildSleepPatch();
+        setSleepModelStatus("Saving Sleep LLM & full config as default…", "info");
+        FG.api.saveSettings(base, patch).then(function (res) {
+          if (!res) {
+            setSleepModelStatus("Save error — verify API connection.", "err");
+            return null;
+          }
+          return FG.api.saveSettingsAsDefault(base);
+        }).then(function (defRes) {
+          if (!defRes || defRes.error) {
+            if (defRes !== null) setSleepModelStatus("Failed to save default template.", "err");
+            return;
+          }
+          state.hasSavedDefault = true;
+          if ($("btnRestoreSavedDefault")) $("btnRestoreSavedDefault").classList.remove("hidden");
+          setSleepModelStatus("Saved Sleep LLM & full config as default ✓", "ok");
+          syncSettingsUI(base);
+        }).catch(function (err) {
+          setSleepModelStatus("Save error: " + (err && err.message ? err.message : String(err)), "err");
+        });
+      };
+    }
+
     if ($("btnClearSleepKey")) {
       $("btnClearSleepKey").onclick = function () {
         if ($("setSleepApiKey")) $("setSleepApiKey").value = "";
@@ -307,14 +337,67 @@
       $("btnFetchSleepModels").onclick = function () {
         var base = resolveDreamBase();
         if (!base) {
-          setSleepModelStatus("Demo mode — start live server to fetch models.", "err");
+          setSleepModelStatus("Demo mode — start live server to probe models.", "err");
           return;
         }
         var btn = $("btnFetchSleepModels");
+        var ov = getSleepOverride();
         btn.disabled = true;
-        setSleepModelStatus("Fetching models from provider…", "info");
-        FG.api.fetchSleepModels(base, getSleepOverride()).then(function (r) {
+        btn.textContent = "Probing…";
+        setSleepModelStatus("Probing endpoint API type & served models…", "info");
+        var mp = H.modelPicker;
+        if (mp && mp.probe && ov.api_base) {
+          mp.probe(base, ov.api_base, ov.provider, ov.api_key).then(function (ep) {
+            btn.disabled = false;
+            btn.textContent = "Probe";
+            if (ep && (ep.ok || (ep.models && ep.models.length))) {
+              mp.upsertEndpoint(ep);
+              if (ep.sleep_provider && $("setSleepProvider") && Array.from($("setSleepProvider").options).some(function (o) { return o.value === ep.sleep_provider; })) {
+                $("setSleepProvider").value = ep.sleep_provider;
+                updateSleepProviderVisibility(ep.sleep_provider);
+              }
+              if (ep.api_base && $("setSleepApiBase")) $("setSleepApiBase").value = ep.api_base;
+              var chatModels = mp.filterModelsForRole(ep.models, "chat");
+              setSleepDatalist(chatModels.map(function (m) { return m.id; }));
+              mp.populateModelSelectForRole($("sleepModelSelect"), ep.models, "chat", $("setSleepModel") ? $("setSleepModel").value.trim() : "", "Pick model…");
+              mp.updateApiBadge($("sleepApiTypeBadge"), ep);
+              if (chatModels.length && $("setSleepModel") && !$("setSleepModel").value.trim()) {
+                $("setSleepModel").value = chatModels[0].id;
+              }
+              setSleepModelStatus(
+                "Detected " + ep.label + " [" + ep.api_type + "] · " + chatModels.length + " model(s).",
+                "ok"
+              );
+              return;
+            }
+            if (ep && ep.api_type && ep.api_type !== "unknown") {
+              mp.updateApiBadge($("sleepApiTypeBadge"), ep);
+            }
+            // Fallback to curated provider model list
+            FG.api.fetchSleepModels(base, ov).then(function (r) {
+              if (!r) {
+                setSleepModelStatus("Probe failed: " + ((ep && ep.error) || "unreachable"), "err");
+                return;
+              }
+              setSleepDatalist(r.models || []);
+              mp.populateModelSelectForRole($("sleepModelSelect"), (r.models || []).map(function (id) { return { id: id, role: "chat" }; }), "chat", $("setSleepModel") ? $("setSleepModel").value.trim() : "", "Pick model…");
+              setSleepModelStatus(
+                r.ok
+                  ? ("Fetched " + (r.models || []).length + " models (" + r.source + ")")
+                  : ("Using curated presets (" + ((ep && ep.error) || r.error || "endpoint unreachable") + ")"),
+                r.ok ? "ok" : "err"
+              );
+            });
+          }).catch(function (err) {
+            btn.disabled = false;
+            btn.textContent = "Probe";
+            setSleepModelStatus("Probe failed: " + (err && err.message ? err.message : String(err)), "err");
+          });
+          return;
+        }
+        FG.api.fetchSleepModels(base, ov).then(function (r) {
           btn.disabled = false;
+          btn.textContent = "Probe";
           if (!r) {
             setSleepModelStatus("Failed to query /v1/sleep/models.", "err");
             return;
@@ -331,6 +414,7 @@
           );
         }).catch(function (err) {
           btn.disabled = false;
+          btn.textContent = "Probe";
           setSleepModelStatus("Fetch failed: " + (err && err.message ? err.message : String(err)), "err");
         });
       };
@@ -347,14 +431,25 @@
         btn.disabled = true;
         btn.textContent = "Testing…";
         setSleepModelStatus("Testing sleep model connection…", "info");
-        FG.api.testSleepModel(base, getSleepOverride()).then(function (r) {
+        var ov = getSleepOverride();
+        var mp = H.modelPicker;
+        var runPromise = (mp && mp.test)
+          ? mp.test(base, Object.assign({ role: "chat" }, ov))
+          : FG.api.testSleepModel(base, ov);
+        runPromise.then(function (r) {
           btn.disabled = false;
           btn.textContent = "Test LLM";
           if (!r) {
             setSleepModelStatus("Connection test failed (empty server response).", "err");
             return;
           }
-          if (r.ok) {
+          if (mp && mp.updateApiBadge && r.api_type) {
+            mp.updateApiBadge($("sleepApiTypeBadge"), { ok: !!r.ok, server_kind: r.server_kind || r.provider, api_type: r.api_type, error: r.error });
+          }
+          if (mp && mp.formatTestResult) {
+            var fmt = mp.formatTestResult(r);
+            setSleepModelStatus(fmt.text, fmt.tone);
+          } else if (r.ok) {
             setSleepModelStatus(
               "Connected \u2713 (" + r.provider + "/" + r.model + " in " + Math.round(r.latency_ms || 0) + "ms): " + (r.sample || "OK"),
               "ok"
@@ -877,10 +972,22 @@
         else if (activeKey === "discoveries") mountOpsInto("opsHostReviewDiscoveries", "discoveries");
       } else if (tabName === "dreamlab") {
         updateDreamActiveTargetsUi();
-        if (activeKey === "runs") loadDreamRuns();
+        if (activeKey === "runs") {
+          loadDreamRuns();
+          loadDreamProposals();
+        }
       } else if (tabName === "settings") {
         state.settingsTab = activeKey;
-        if (activeKey === "harnesses" && renderHarnessesPanel) renderHarnessesPanel();
+        if (activeKey === "sleep" && H.modelPicker) {
+          H.modelPicker.bindSleepPanelControls();
+          if (!state.detectedAt && state.data && state.data.baseUrl) H.modelPicker.discover(state.data.baseUrl, [], false);
+        } else if (activeKey === "harnesses") {
+          if (renderHarnessesPanel) renderHarnessesPanel();
+          if (H.modelPicker) H.modelPicker.mountHarnessModelControls();
+        } else if (activeKey === "system" && H.modelPicker) {
+          H.modelPicker.mountInferenceModelControls();
+          if (!state.detectedAt && state.data && state.data.baseUrl) H.modelPicker.discover(state.data.baseUrl, [], false);
+        }
       } else if (tabName === "retrace") {
         if (activeKey === "calls") {
           if ($("retraceDrawer")) $("retraceDrawer").classList.remove("hidden");

@@ -317,6 +317,9 @@ To measure whether your trained sub-brain genuinely beats the bare base model on
 - **Domain Namespace Isolation & Output Sanitization:** Both `researcher.rs` and the Hermes plugin (`<locira_output_rules>`) prevent unrelated Permanent Brain formatting/branding `Preference` items from leaking into scientific domain queries and strip internal `#<digits>` memory/poke/lesson IDs from co-packed `[Schema Constraints]` / `[Active Cross-Memory Collisions]` and user-facing synthesis.
 - **Direct SQLite Audit Patching:** Because `items_fts` is a standalone FTS5 virtual table and Locira uses `tier IN ('core', 'active', 'decaying', 'archived')`, `compression IN ('L0', 'L1', 'L2')`, and `decay_score = 0.0` (fresh) to `1.0` (decayed), always checkpoint WAL + back up `.db` files first, update `items_fts` explicitly when patching offline DBs, and finish with `locira reindex` and `locira pack export`.
 
+- **Saving Trainer Defaults (`~/.locira/defaults/trainer.json`):** Inside the 3D Viewer's **Trainer** tab, click **★ Save Default** (or **★ Save Trainer Config as Default** under **Advanced Settings**) to persist your endpoint, model, research style, sampling settings (`temperature`, `top_p`, `top_k`, `sleep_temperature`), cadence, and schedule server-side via `POST /v1/trainer/defaults`. Use **↺ Load Saved Default** (`GET /v1/trainer/defaults`) or **↺ Reset Trainer Defaults** (`DELETE /v1/trainer/defaults`) anytime. If no `trainer.json` exists yet, `endpoint` and `model` automatically pre-populate from your saved loopback Sleep LLM config.
+- **Auto Local Model Detection:** Click **⚡ Detect Local**, **Probe**, or **Test Model** directly inside Brain Trainer to scan local LLM servers (`Switchgear`, `Ollama`, `llama.cpp`, `vLLM`, `LM Studio`, `SGLang`, etc.), auto-fill served chat models, and run a live connectivity test before starting a study run.
+
 ---
 
 ## 13. Troubleshooting

@@ -160,6 +160,10 @@ pub(crate) fn slugify_question(raw: &str) -> anyhow::Result<String> {
     Ok(slug.chars().take(36).collect::<String>().trim_matches(|c| c == '-' || c == '_').to_string())
 }
 
+pub(crate) fn trainer_defaults_path(primary_home: &FsPath) -> PathBuf {
+    primary_home.join("defaults").join("trainer.json")
+}
+
 pub(crate) fn trainer_defaults_json() -> Value {
     json!({
         "topic": "food",
@@ -183,6 +187,197 @@ pub(crate) fn trainer_defaults_json() -> Value {
     })
 }
 
+fn sanitize_trainer_defaults(raw: &Value, base: Value) -> Value {
+    let mut out = base.as_object().cloned().unwrap_or_default();
+    let Some(src) = raw.as_object() else {
+        return Value::Object(out);
+    };
+    for key in ["topic", "question", "model", "endpoint", "schedule"] {
+        if let Some(s) = src.get(key).and_then(|v| v.as_str()) {
+            out.insert(key.into(), Value::String(s.trim().to_string()));
+        }
+    }
+    if let Some(r) = src.get("reasoning").and_then(|v| v.as_str()) {
+        let low = r.trim().to_ascii_lowercase();
+        let norm = match low.as_str() {
+            "max" | "xhigh" | "high" | "medium" | "low" | "minimal" | "none" => low,
+            _ => "max".to_string(),
+        };
+        out.insert("reasoning".into(), Value::String(norm));
+    }
+    if let Some(p) = src.get("research_profile").and_then(|v| v.as_str()) {
+        let norm = match p.trim().to_ascii_lowercase().as_str() {
+            "exact" => "exact",
+            "balanced" => "balanced",
+            "creative" => "creative",
+            "frontier" => "frontier",
+            _ => "auto",
+        };
+        out.insert("research_profile".into(), json!(norm));
+    }
+    if let Some(d) = src.get("curiosity_depth").and_then(|v| v.as_str()) {
+        let norm = match d.trim().to_ascii_lowercase().as_str() {
+            "practical" => "practical",
+            "deep" => "deep",
+            "unlimited" => "unlimited",
+            _ => "auto",
+        };
+        out.insert("curiosity_depth".into(), json!(norm));
+    }
+    if let Some(pm) = src.get("plug_mode").and_then(|v| v.as_str()) {
+        let norm = if pm.trim().eq_ignore_ascii_case("merge") {
+            "merge"
+        } else {
+            "sub-brain"
+        };
+        out.insert("plug_mode".into(), json!(norm));
+    }
+    if let Some(ap) = src.get("auto_plug").and_then(|v| v.as_bool()) {
+        out.insert("auto_plug".into(), json!(ap));
+    }
+    if let Some(v) = src.get("temperature") {
+        if v.is_null() {
+            out.insert("temperature".into(), Value::Null);
+        } else if let Some(n) = v.as_f64().filter(|x| x.is_finite()) {
+            out.insert("temperature".into(), json!(n.clamp(0.0, 2.0)));
+        }
+    }
+    if let Some(v) = src.get("top_p") {
+        if v.is_null() {
+            out.insert("top_p".into(), Value::Null);
+        } else if let Some(n) = v.as_f64().filter(|x| x.is_finite()) {
+            out.insert("top_p".into(), json!(n.clamp(0.05, 1.0)));
+        }
+    }
+    if let Some(v) = src.get("top_k") {
+        if v.is_null() {
+            out.insert("top_k".into(), Value::Null);
+        } else if let Some(n) = v.as_u64() {
+            out.insert("top_k".into(), json!(n.min(500)));
+        }
+    }
+    if let Some(v) = src.get("sleep_temperature") {
+        if v.is_null() {
+            out.insert("sleep_temperature".into(), Value::Null);
+        } else if let Some(n) = v.as_f64().filter(|x| x.is_finite()) {
+            out.insert("sleep_temperature".into(), json!(n.clamp(0.0, 1.5)));
+        }
+    }
+    if let Some(n) = src.get("study_minutes").and_then(|v| v.as_f64()).filter(|x| x.is_finite()) {
+        out.insert("study_minutes".into(), json!(n.clamp(0.5, 240.0)));
+    }
+    if let Some(n) = src.get("max_turns").and_then(|v| v.as_u64()) {
+        out.insert("max_turns".into(), json!(n.clamp(1, 200)));
+    }
+    if let Some(n) = src.get("cooldown_secs").and_then(|v| v.as_u64()) {
+        out.insert("cooldown_secs".into(), json!(n.min(3600)));
+    }
+    if let Some(n) = src.get("max_cycles").and_then(|v| v.as_u64()) {
+        out.insert("max_cycles".into(), json!(n.min(100_000)));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn load_trainer_defaults(primary_home: &FsPath) -> (Value, bool) {
+    let base = trainer_defaults_json();
+    let path = trainer_defaults_path(primary_home);
+    if path.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                if val.is_object() {
+                    return (sanitize_trainer_defaults(&val, base), true);
+                }
+            }
+        }
+    }
+    let mut pre = base;
+    if let Ok(cfg) = LociraConfig::load_effective_default(primary_home) {
+        if cfg.sleep.is_llm_enabled() {
+            let api_base = cfg.sleep.effective_api_base();
+            if locira_core::model_probe::is_loopback_url(&api_base) {
+                if let Some(obj) = pre.as_object_mut() {
+                    obj.insert("endpoint".into(), Value::String(api_base));
+                    obj.insert("model".into(), Value::String(cfg.sleep.model.trim().to_string()));
+                }
+            }
+        }
+    }
+    (pre, false)
+}
+
+pub(crate) fn save_trainer_defaults(primary_home: &FsPath, raw: &Value) -> anyhow::Result<Value> {
+    let (current, _) = load_trainer_defaults(primary_home);
+    let sanitized = sanitize_trainer_defaults(raw, current);
+    let path = trainer_defaults_path(primary_home);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string_pretty(&sanitized)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(sanitized)
+}
+
+pub(crate) async fn get_trainer_defaults(State(st): State<ServerState>) -> impl IntoResponse {
+    let (defaults, has_saved_defaults) = load_trainer_defaults(&st.primary_home);
+    Json(json!({
+        "ok": true,
+        "has_saved_defaults": has_saved_defaults,
+        "defaults": defaults,
+        "path": trainer_defaults_path(&st.primary_home).display().to_string(),
+    }))
+    .into_response()
+}
+
+pub(crate) async fn post_trainer_defaults(
+    State(st): State<ServerState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if !body.is_object() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Request body must be a JSON object" })),
+        )
+            .into_response();
+    }
+    match save_trainer_defaults(&st.primary_home, &body) {
+        Ok(defaults) => Json(json!({
+            "ok": true,
+            "saved": true,
+            "has_saved_defaults": true,
+            "defaults": defaults,
+            "path": trainer_defaults_path(&st.primary_home).display().to_string(),
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+pub(crate) async fn delete_trainer_defaults(State(st): State<ServerState>) -> impl IntoResponse {
+    let path = trainer_defaults_path(&st.primary_home);
+    if path.exists() {
+        if let Err(e) = std::fs::remove_file(&path) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    }
+    let (defaults, _) = load_trainer_defaults(&st.primary_home);
+    Json(json!({
+        "ok": true,
+        "reset": true,
+        "has_saved_defaults": false,
+        "defaults": defaults,
+    }))
+    .into_response()
+}
+
 pub(crate) async fn get_trainer_status(
     State(st): State<ServerState>,
     Query(bq): Query<BrainOnlyQuery>,
@@ -192,6 +387,7 @@ pub(crate) async fn get_trainer_status(
         Ok(triple) => triple,
         Err(resp) => return resp,
     };
+    let (defaults_val, has_saved_defaults) = load_trainer_defaults(&st.primary_home);
     let Some(trainer_dir) = resolve_trainer_dir(&base_store.locira_home) else {
         return Json(json!({
             "ok": true,
@@ -199,13 +395,15 @@ pub(crate) async fn get_trainer_status(
             "trainer_dir": null,
             "topics": [],
             "trainers": [],
-            "defaults": trainer_defaults_json(),
+            "defaults": defaults_val,
+            "has_saved_defaults": has_saved_defaults,
         }))
         .into_response();
     };
 
     let tdir_clone = trainer_dir.clone();
     let st_for_block = st.clone();
+    let defaults_for_block = defaults_val.clone();
     let payload = tokio::task::spawn_blocking(move || {
         let mut topics: Vec<Value> = Vec::new();
         let topics_dir = tdir_clone.join("topics");
@@ -512,7 +710,8 @@ pub(crate) async fn get_trainer_status(
             "trainer_dir": tdir_clone.display().to_string(),
             "topics": topics,
             "trainers": trainers,
-            "defaults": trainer_defaults_json(),
+            "defaults": defaults_for_block,
+            "has_saved_defaults": has_saved_defaults,
         })
     })
     .await;
@@ -606,11 +805,13 @@ pub(crate) async fn post_trainer_start(
         ("food".to_string(), "food".to_string())
     };
 
+    let (tr_defs, _) = load_trainer_defaults(&st.primary_home);
     let model = body
         .model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| tr_defs.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
         .unwrap_or("Qwen4-35B-A3B-Unbound")
         .to_string();
     let endpoint = body
@@ -618,6 +819,7 @@ pub(crate) async fn post_trainer_start(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| tr_defs.get("endpoint").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
         .unwrap_or("http://127.0.0.1:8000/v1")
         .to_string();
     let reasoning = body
@@ -625,13 +827,19 @@ pub(crate) async fn post_trainer_start(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| tr_defs.get("reasoning").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
         .unwrap_or("max")
         .to_string();
+    let def_prof = tr_defs
+        .get("research_profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto");
     let research_profile = match body
         .research_profile
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
         .as_deref()
+        .or(Some(def_prof))
     {
         Some("exact") => "exact".to_string(),
         Some("balanced") => "balanced".to_string(),
@@ -639,27 +847,71 @@ pub(crate) async fn post_trainer_start(
         Some("frontier") => "frontier".to_string(),
         _ => "auto".to_string(),
     };
+    let def_depth = tr_defs
+        .get("curiosity_depth")
+        .and_then(|v| v.as_str())
+        .unwrap_or("auto");
     let explicit_depth = match body
         .curiosity_depth
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
         .as_deref()
+        .or(Some(def_depth))
     {
         Some("practical") => Some("practical".to_string()),
         Some("deep") => Some("deep".to_string()),
         Some("unlimited") => Some("unlimited".to_string()),
         _ => None,
     };
-    let study_minutes = body.study_minutes.unwrap_or(10.0).clamp(0.5, 240.0);
-    let max_turns = body.max_turns.unwrap_or(40).clamp(1, 200);
-    let cooldown_secs = body.cooldown_secs.unwrap_or(15).min(3600);
-    let max_cycles = body.max_cycles.unwrap_or(0);
-    let schedule = body.schedule.unwrap_or_default().trim().to_string();
-    let plug_mode = match body.plug_mode.as_deref().map(str::trim) {
+    let study_minutes = body
+        .study_minutes
+        .or_else(|| tr_defs.get("study_minutes").and_then(|v| v.as_f64()))
+        .unwrap_or(10.0)
+        .clamp(0.5, 240.0);
+    let max_turns = body
+        .max_turns
+        .or_else(|| tr_defs.get("max_turns").and_then(|v| v.as_u64()).map(|n| n as u32))
+        .unwrap_or(40)
+        .clamp(1, 200);
+    let cooldown_secs = body
+        .cooldown_secs
+        .or_else(|| tr_defs.get("cooldown_secs").and_then(|v| v.as_u64()).map(|n| n as u32))
+        .unwrap_or(15)
+        .min(3600);
+    let max_cycles = body
+        .max_cycles
+        .or_else(|| tr_defs.get("max_cycles").and_then(|v| v.as_u64()).map(|n| n as u32))
+        .unwrap_or(0);
+    let schedule = body
+        .schedule
+        .or_else(|| tr_defs.get("schedule").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let def_plug = tr_defs
+        .get("plug_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("sub-brain");
+    let plug_mode = match body.plug_mode.as_deref().map(str::trim).or(Some(def_plug)) {
         Some("merge") => "merge".to_string(),
         _ => "sub-brain".to_string(),
     };
-    let auto_plug = body.auto_plug.unwrap_or(false);
+    let auto_plug = body
+        .auto_plug
+        .or_else(|| tr_defs.get("auto_plug").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+    let eff_temperature = body
+        .temperature
+        .or_else(|| tr_defs.get("temperature").and_then(|v| v.as_f64()));
+    let eff_top_p = body
+        .top_p
+        .or_else(|| tr_defs.get("top_p").and_then(|v| v.as_f64()));
+    let eff_top_k = body
+        .top_k
+        .or_else(|| tr_defs.get("top_k").and_then(|v| v.as_u64()).map(|n| n as u32));
+    let eff_sleep_temperature = body
+        .sleep_temperature
+        .or_else(|| tr_defs.get("sleep_temperature").and_then(|v| v.as_f64()));
     let main_home = base_store.locira_home.display().to_string();
     let script_path = trainer_dir.join("brain_trainer.py");
 
@@ -696,19 +948,19 @@ pub(crate) async fn post_trainer_start(
         args.push("--curiosity-depth".to_string());
         args.push(depth);
     }
-    if let Some(t) = body.temperature.filter(|x| x.is_finite()) {
+    if let Some(t) = eff_temperature.filter(|x| x.is_finite()) {
         args.push("--temperature".to_string());
         args.push(format!("{:.3}", t.clamp(0.0, 2.0)));
     }
-    if let Some(tp) = body.top_p.filter(|x| x.is_finite()) {
+    if let Some(tp) = eff_top_p.filter(|x| x.is_finite()) {
         args.push("--top-p".to_string());
         args.push(format!("{:.3}", tp.clamp(0.05, 1.0)));
     }
-    if let Some(tk) = body.top_k {
+    if let Some(tk) = eff_top_k {
         args.push("--top-k".to_string());
         args.push(tk.min(500).to_string());
     }
-    if let Some(st_temp) = body.sleep_temperature.filter(|x| x.is_finite()) {
+    if let Some(st_temp) = eff_sleep_temperature.filter(|x| x.is_finite()) {
         args.push("--sleep-temperature".to_string());
         args.push(format!("{:.3}", st_temp.clamp(0.0, 1.5)));
     }
@@ -1415,60 +1667,36 @@ pub(crate) async fn post_trainer_models(Json(body): Json<TrainerModelsBody>) -> 
         .unwrap_or("http://127.0.0.1:8000/v1")
         .trim_end_matches('/')
         .to_string();
-    let url = format!("{endpoint}/models");
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
-            )
-                .into_response();
-        }
-    };
-
-    match client.get(&url).send().await {
-        Ok(resp) => match resp.error_for_status() {
-            Ok(ok_resp) => match ok_resp.json::<Value>().await {
-                Ok(v) => {
-                    let mut models: Vec<String> = Vec::new();
-                    if let Some(arr) = v.get("data").and_then(|d| d.as_array()) {
-                        for item in arr {
-                            if let Some(id) = item.get("id").and_then(|s| s.as_str()) {
-                                let t = id.trim();
-                                if !t.is_empty() && !models.iter().any(|m| m == t) {
-                                    models.push(t.to_string());
-                                }
-                            }
-                        }
-                    }
-                    Json(json!({
-                        "ok": true,
-                        "endpoint": endpoint,
-                        "models": models,
-                    }))
-                    .into_response()
-                }
-                Err(e) => (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
-                )
-                    .into_response(),
-            },
-            Err(e) => (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
-            )
-                .into_response(),
-        },
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": e.to_string(), "models": [] })),
-        )
-            .into_response(),
+    let probed = locira_core::model_probe::probe_endpoint(&endpoint, None, 5000).await;
+    let models: Vec<String> = probed.models.iter().map(|m| m.id.clone()).collect();
+    if probed.ok || !models.is_empty() {
+        return Json(json!({
+            "ok": true,
+            "endpoint": if probed.api_base.is_empty() { endpoint } else { probed.api_base },
+            "models": models,
+            "api_type": probed.api_type,
+            "server_kind": probed.server_kind,
+            "sleep_provider": probed.sleep_provider,
+            "inference_provider": probed.inference_provider,
+            "capabilities": probed.capabilities,
+            "detailed_models": probed.models,
+            "error": probed.error,
+        }))
+        .into_response();
     }
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(json!({
+            "ok": false,
+            "endpoint": endpoint,
+            "models": [],
+            "api_type": probed.api_type,
+            "server_kind": probed.server_kind,
+            "capabilities": probed.capabilities,
+            "detailed_models": [],
+            "error": probed.error.unwrap_or_else(|| "Endpoint unreachable".into()),
+        })),
+    )
+        .into_response()
 }
 

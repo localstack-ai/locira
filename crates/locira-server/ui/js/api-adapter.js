@@ -294,21 +294,21 @@
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
-    saveSettingsAsDefault: function (base) {
+    saveSettingsAsDefault: function (base, opts) {
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/settings/save-default", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: "{}",
+        body: JSON.stringify(opts || {}),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
-    resetSettingsDefaults: function (base) {
+    resetSettingsDefaults: function (base, mode) {
       if (!base) return Promise.resolve(null);
       return fetch(base + "/v1/settings/reset", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: "{}",
+        body: JSON.stringify({ mode: mode || "factory" }),
       }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
@@ -403,6 +403,86 @@
           return r.json().catch(function () { return { ok: false, models: [], error: "HTTP " + r.status }; });
         })
         .catch(function (err) { return { ok: false, models: [], error: String(err) }; });
+    },
+
+    discoverLocalModels: function (base, extraEndpoints) {
+      if (!base) return Promise.resolve({ ok: false, scanned_count: 0, elapsed_ms: 0, endpoints: [], error: "Demo mode — live server required" });
+      return fetch(base + "/v1/models/discover", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ extra_endpoints: Array.isArray(extraEndpoints) ? extraEndpoints : [] }),
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, endpoints: [], error: "HTTP " + r.status }; });
+        })
+        .catch(function (err) { return { ok: false, endpoints: [], error: String(err) }; });
+    },
+
+    probeModelEndpoint: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, models: [], error: "Demo mode — live server required" });
+      return fetch(base + "/v1/models/probe", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, models: [], error: "HTTP " + r.status }; });
+        })
+        .catch(function (err) { return { ok: false, models: [], error: String(err) }; });
+    },
+
+    testModel: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode — live server required" });
+      return fetch(base + "/v1/models/test", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
+        })
+        .catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    deleteMemory: function (base, idOrUid, opts) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      opts = opts || {};
+      var q = new URLSearchParams();
+      if (opts.hard) q.set("hard", "true");
+      if (opts.permanent === true) q.set("permanent", "true");
+      else if (opts.permanent === false) q.set("permanent", "false");
+      var qs = q.toString();
+      return fetch(base + "/v1/memory/" + encodeURIComponent(String(idOrUid)) + (qs ? ("?" + qs) : ""), {
+        method: "DELETE",
+        headers: brainHeaders(),
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; }).then(function (body) {
+            if (!r.ok) return Object.assign({ ok: false, error: "HTTP " + r.status }, body || {});
+            return body;
+          });
+        })
+        .catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    restoreMemory: function (base, idOrUid, opts) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      opts = opts || {};
+      var q = new URLSearchParams();
+      if (opts.permanent === true) q.set("permanent", "true");
+      else if (opts.permanent === false) q.set("permanent", "false");
+      var qs = q.toString();
+      return fetch(base + "/v1/memory/" + encodeURIComponent(String(idOrUid)) + "/restore" + (qs ? ("?" + qs) : ""), {
+        method: "POST",
+        headers: brainHeaders(),
+      })
+        .then(function (r) {
+          return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; }).then(function (body) {
+            if (!r.ok) return Object.assign({ ok: false, error: "HTTP " + r.status }, body || {});
+            return body;
+          });
+        })
+        .catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
     reportOutcome: function (base, itemId, outcome) {
@@ -837,6 +917,31 @@
         headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ endpoint: endpoint || "" }),
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, models: [], error: String(err) }; });
+    },
+
+    trainerGetDefaults: function (base) {
+      if (!base) return Promise.resolve({ ok: false, has_saved_defaults: false, defaults: null });
+      return fetch(base + "/v1/trainer/defaults", {
+        headers: brainHeaders({ Accept: "application/json" }),
+        cache: "no-store",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    trainerSaveDefaults: function (base, payload) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/defaults", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    },
+
+    trainerResetDefaults: function (base) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/trainer/defaults", {
+        method: "DELETE",
+        headers: brainHeaders({ Accept: "application/json" }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
     trainerPlug: function (base, payload) {

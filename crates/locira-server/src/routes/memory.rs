@@ -789,25 +789,67 @@ pub(crate) fn default_purge_days() -> u64 {
     30
 }
 
+fn build_layer_store_candidates(
+    layers: &ResolvedLayers,
+    permanent_filter: Option<bool>,
+) -> Vec<(StoreTarget, Arc<DualBrainStore>)> {
+    let mut out: Vec<(StoreTarget, Arc<DualBrainStore>)> = Vec::new();
+    let mut seen: HashSet<(String, PathBuf)> = HashSet::new();
+    let mut push_unique = |target: StoreTarget, store: &Arc<DualBrainStore>| {
+        let dir = match target {
+            StoreTarget::Permanent => store.permanent_dir.clone(),
+            StoreTarget::Project => match store.project_dir.as_ref() {
+                Some(d) => d.clone(),
+                None => return,
+            },
+        };
+        if seen.insert((target.as_str().to_string(), dir)) {
+            out.push((target, store.clone()));
+        }
+    };
+
+    match permanent_filter {
+        Some(true) => {
+            push_unique(StoreTarget::Permanent, &layers.base_store);
+        }
+        Some(false) => {
+            for (_, _, _, ps, _) in &layers.projects {
+                push_unique(StoreTarget::Project, ps);
+            }
+            if layers.base_store.project_db.is_some() {
+                push_unique(StoreTarget::Project, &layers.base_store);
+            }
+        }
+        None => {
+            for (_, _, _, ps, _) in &layers.projects {
+                push_unique(StoreTarget::Project, ps);
+            }
+            if layers.base_store.project_db.is_some() {
+                push_unique(StoreTarget::Project, &layers.base_store);
+            }
+            push_unique(StoreTarget::Permanent, &layers.base_store);
+        }
+    }
+    out
+}
+
 pub(crate) async fn delete_memory_item(
     State(st): State<ServerState>,
     Path(id_or_uid): Path<String>,
     Query(q): Query<ForgetQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _researcher) = match st.resolve(&headers, q.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
-    let targets = match q.permanent {
-        Some(true) => vec![StoreTarget::Permanent],
-        Some(false) => vec![StoreTarget::Project],
-        None if store.project_db.is_some() => vec![StoreTarget::Project, StoreTarget::Permanent],
-        None => vec![StoreTarget::Permanent],
-    };
-    for t in targets {
+    let candidates = build_layer_store_candidates(&layers, q.permanent);
+    for (t, store) in candidates {
         match store.forget_item(t, &id_or_uid, q.hard) {
             Ok(Some(rep)) => {
+                layers
+                    .base_store
+                    .close_attention_for_item(rep.item_id, &rep.store, "Deleted by user");
                 return Json(json!({ "ok": true, "report": rep })).into_response();
             }
             Ok(None) => continue,
@@ -859,17 +901,12 @@ pub(crate) async fn post_memory_restore(
     Query(q): Query<ForgetQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let (store, _researcher) = match st.resolve(&headers, q.brain.as_deref()) {
-        Ok(pair) => pair,
+    let layers = match st.resolve_layers(&headers, q.brain.as_deref()) {
+        Ok(l) => l,
         Err(resp) => return resp,
     };
-    let targets = match q.permanent {
-        Some(true) => vec![StoreTarget::Permanent],
-        Some(false) => vec![StoreTarget::Project],
-        None if store.project_db.is_some() => vec![StoreTarget::Project, StoreTarget::Permanent],
-        None => vec![StoreTarget::Permanent],
-    };
-    for t in targets {
+    let candidates = build_layer_store_candidates(&layers, q.permanent);
+    for (t, store) in candidates {
         match store.restore_item(t, &id_or_uid) {
             Ok(true) => {
                 return Json(json!({ "ok": true, "store": t.as_str(), "id": id_or_uid }))

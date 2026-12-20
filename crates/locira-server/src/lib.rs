@@ -132,6 +132,12 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/memory/{id}", axum::routing::delete(delete_memory_item))
         .route("/v1/memory/{id}/restore", post(post_memory_restore))
         .route("/v1/models/recommend", get(get_models_recommend))
+        .route(
+            "/v1/models/discover",
+            get(get_models_discover).post(post_models_discover),
+        )
+        .route("/v1/models/probe", post(post_models_probe))
+        .route("/v1/models/test", post(post_models_test))
         .route("/v1/attention/pokes", get(get_attention_pokes))
         .route("/v1/attention/scan", post(post_attention_scan))
         .route("/v1/attention/pokes/{id}/resolve", post(post_attention_resolve))
@@ -159,6 +165,12 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/rsi/tune-recall", post(post_rsi_tune_recall))
         .route("/v1/rsi/rollback/{id}", post(post_rsi_rollback))
         .route("/v1/trainer/status", get(get_trainer_status))
+        .route(
+            "/v1/trainer/defaults",
+            get(get_trainer_defaults)
+                .post(post_trainer_defaults)
+                .delete(delete_trainer_defaults),
+        )
         .route("/v1/trainer/start", post(post_trainer_start))
         .route("/v1/trainer/stop", post(post_trainer_stop))
         .route("/v1/trainer/log", get(get_trainer_log))
@@ -3277,6 +3289,558 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         assert_eq!(tls_art.fingerprint_sha256.len(), 64);
         assert!(home.join("tls/cert.pem").exists());
         assert!(home.join("tls/key.pem").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn models_discover_probe_test_and_multilayer_memory_delete_restore() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        // 1. Spawn a mock Ollama-compatible server on an ephemeral loopback port
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = listener.local_addr().unwrap().port();
+        let mock_origin = format!("http://127.0.0.1:{mock_port}");
+        let mock_handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let Ok(n) = sock.read(&mut buf).await else { return; };
+                    if n == 0 { return; }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let mut parts = first.split_whitespace();
+                    let method = parts.next().unwrap_or("GET");
+                    let path = parts.next().unwrap_or("/");
+                    let (status, body) = match (method, path) {
+                        ("GET", "/api/tags") => (
+                            200,
+                            json!({
+                                "models": [
+                                    { "name": "qwen2.5:7b", "size": 4500000000u64 },
+                                    { "name": "nomic-embed-text:latest", "size": 274000000u64 }
+                                ]
+                            })
+                            .to_string(),
+                        ),
+                        ("GET", "/v1/models") => (
+                            200,
+                            json!({ "data": [{ "id": "qwen2.5:7b", "owned_by": "library" }] }).to_string(),
+                        ),
+                        ("POST", "/v1/chat/completions") => (
+                            200,
+                            json!({ "choices": [{ "message": { "content": "OK" } }] }).to_string(),
+                        ),
+                        ("POST", "/v1/embeddings") => (
+                            200,
+                            json!({ "data": [{ "embedding": [0.1, 0.2, 0.3] }] }).to_string(),
+                        ),
+                        ("POST", "/v1/rerank") => (
+                            200,
+                            json!({ "results": [{ "index": 0, "relevance_score": 0.91 }] }).to_string(),
+                        ),
+                        _ => (404, "{}".to_string()),
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let raw = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(raw.as_bytes()).await;
+                });
+            }
+        });
+
+        let base = std::env::temp_dir().join(format!("locira_models_del_test_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj_a = base.join("proj-a");
+        let proj_b = base.join("proj-b");
+        std::fs::create_dir_all(&proj_a).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj_a, "proj-a", None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let researcher = Arc::new(LeadResearcher::new(store.clone(), infer.clone(), store.config.read().clone()));
+        let (tx, _) = broadcast::channel(64);
+        let app = build_router(AppState {
+            store: store.clone(),
+            researcher,
+            telemetry_tx: tx.clone(),
+            telemetry_sink: Arc::new(BroadcastTelemetrySink { tx }),
+        });
+
+        // 2. Register secondary project layer proj-b and store a memory inside it
+        let store_b = DualBrainStore::init_project(&home, &proj_b, "proj-b", None).unwrap();
+        let proj_b_uid = store_b.project_uid.clone().unwrap();
+        let (_t_b, _id_b, uid_b, _r_b) = store_b
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Secondary Layer Secret Note".into(),
+                    content: "Stored inside proj-b.".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        drop(store_b);
+        store
+            .register_project(&ProjectEntry {
+                uid: proj_b_uid.clone(),
+                name: "proj-b".to_string(),
+                root_path: proj_b.to_string_lossy().to_string(),
+                summary: None,
+                tags: Vec::new(),
+                created_at: 1,
+                last_active: 1,
+            })
+            .unwrap();
+
+        // 3. Test /v1/models/discover with extra_endpoints pointing to mock server
+        let disc_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/models/discover")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "extra_endpoints": [mock_origin] }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disc_res.status(), StatusCode::OK);
+        let disc_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(disc_res.into_body(), 200_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(disc_json["ok"], json!(true));
+        let found = disc_json["endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["origin"] == json!(mock_origin))
+            .expect("mock Ollama endpoint should be discovered");
+        assert_eq!(found["server_kind"], json!("ollama"));
+        assert_eq!(found["api_type"], json!("ollama_openai_compatible"));
+
+        // 4. Test /v1/models/probe
+        let probe_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/models/probe")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "endpoint": format!("{mock_origin}/v1") }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(probe_res.status(), StatusCode::OK);
+        let probe_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(probe_res.into_body(), 200_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(probe_json["ok"], json!(true));
+        assert_eq!(probe_json["server_kind"], json!("ollama"));
+
+        // 5. Test /v1/models/test for chat, embed, rerank
+        for (role, model, expected_substr) in [
+            ("chat", "qwen2.5:7b", "OK"),
+            ("embed", "nomic-embed-text:latest", "3d vector"),
+            ("rerank", "bge-reranker-v2-m3", "0.910"),
+        ] {
+            let tst_res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/models/test")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({
+                                "role": role,
+                                "provider": "auto",
+                                "api_base": format!("{mock_origin}/v1"),
+                                "model": model
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(tst_res.status(), StatusCode::OK);
+            let tst_json: Value = serde_json::from_slice(
+                &axum::body::to_bytes(tst_res.into_body(), 200_000).await.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(tst_json["ok"], json!(true), "role={role} failed: {tst_json}");
+            assert!(
+                tst_json["sample"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains(expected_substr),
+                "role={role} sample mismatch: {tst_json}"
+            );
+        }
+
+        // 6. Test multi-layer DELETE (soft) -> RESTORE -> DELETE (hard) on secondary layer proj-b
+        let layers_hdr = format!("permanent,{proj_b_uid}");
+        let del_soft = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/memory/{uid_b}"))
+                    .header("x-locira-layers", &layers_hdr)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_soft.status(), StatusCode::OK);
+        let del_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(del_soft.into_body(), 100_000).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(del_json["ok"], json!(true));
+        assert_eq!(del_json["report"]["uid"], json!(uid_b));
+
+        // Confirm it is gone from viewer/items with those layers
+        let items_after = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer/items?limit=100")
+                    .header("x-locira-layers", &layers_hdr)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let items_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(items_after.into_body(), 200_000).await.unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !items_json["items"].as_array().unwrap().iter().any(|i| i["uid"] == json!(uid_b)),
+            "soft-deleted item should not appear in viewer/items"
+        );
+
+        // Restore via multi-layer POST /v1/memory/{uid}/restore
+        let restore_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/memory/{uid_b}/restore"))
+                    .header("x-locira-layers", &layers_hdr)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(restore_res.status(), StatusCode::OK);
+
+        // Hard delete permanently
+        let del_hard = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/memory/{uid_b}?hard=true"))
+                    .header("x-locira-layers", &layers_hdr)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_hard.status(), StatusCode::OK);
+        let hard_restore = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/memory/{uid_b}/restore"))
+                    .header("x-locira-layers", &layers_hdr)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hard_restore.status(), StatusCode::NOT_FOUND);
+
+        // 7. Verify UI assets are embedded & served cleanly
+        let idx_res = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(idx_res.status(), StatusCode::OK);
+        let idx_html = String::from_utf8(
+            axum::body::to_bytes(idx_res.into_body(), 200_000).await.unwrap().to_vec(),
+        )
+        .unwrap();
+        assert!(idx_html.contains("js/hud/model_picker.js"));
+        assert!(idx_html.contains("popDeleteQuick"));
+
+        let mp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/js/hud/model_picker.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mp_res.status(), StatusCode::OK);
+
+        mock_handle.abort();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn saved_defaults_survive_factory_reset_and_trainer_defaults_roundtrip() {
+        let base = std::env::temp_dir().join(format!(
+            "locira_srv_saved_defaults_{}",
+            uuid::Uuid::now_v7()
+        ));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store =
+            Arc::new(DualBrainStore::init_project(&home, &proj, "saved-def", None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        // Patch settings and save as persistent user default template
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"recall.default_token_budget":4750,"sleep.provider":"switchgear","sleep.model":"qwen-local","sleep.api_base":"http://127.0.0.1:8899/v1"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+
+        let save_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings/save-default")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_res.status(), StatusCode::OK);
+        let save_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(save_res.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(save_json["_saved_as_default"], json!(true));
+        assert_eq!(save_json["_has_saved_default"], json!(true));
+        assert!(home.join("defaults").join("config.toml").is_file());
+
+        // Factory reset clears active config but preserves saved default template
+        let reset_factory_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings/reset")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_factory_res.status(), StatusCode::OK);
+        let rf_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(reset_factory_res.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rf_json["_reset_mode"], json!("factory"));
+        assert_eq!(rf_json["_has_saved_default"], json!(true));
+        assert_eq!(rf_json["recall.default_token_budget"], json!(3500));
+
+        // Reset mode="saved" restores from defaults/config.toml
+        let reset_saved_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/settings/reset")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"mode":"saved"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reset_saved_res.status(), StatusCode::OK);
+        let rs_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(reset_saved_res.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rs_json["_reset_mode"], json!("saved"));
+        assert_eq!(rs_json["recall.default_token_budget"], json!(4750));
+        assert_eq!(rs_json["sleep.model"], json!("qwen-local"));
+
+        // Trainer defaults GET (pre-populated from saved sleep loopback model), POST, DELETE
+        let tr_get_init = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/trainer/defaults")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tr_get_init.status(), StatusCode::OK);
+        let tr_init_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(tr_get_init.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tr_init_json["has_saved_defaults"], json!(false));
+        assert_eq!(tr_init_json["defaults"]["endpoint"], json!("http://127.0.0.1:8899/v1"));
+        assert_eq!(tr_init_json["defaults"]["model"], json!("qwen-local"));
+
+        let tr_post = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/trainer/defaults")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"endpoint":"http://127.0.0.1:11434/v1","model":"qwen3:8b","research_profile":"creative","temperature":0.7,"top_k":64,"study_minutes":15}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tr_post.status(), StatusCode::OK);
+        let tr_post_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(tr_post.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tr_post_json["saved"], json!(true));
+        assert_eq!(tr_post_json["defaults"]["model"], json!("qwen3:8b"));
+        assert_eq!(tr_post_json["defaults"]["top_k"], json!(64));
+
+        // Clear optional sampling field back to null (Auto)
+        let tr_clear = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/trainer/defaults")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"top_k":null}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tr_clear.status(), StatusCode::OK);
+        let tr_clear_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(tr_clear.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(tr_clear_json["defaults"]["top_k"].is_null());
+
+        let tr_status = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/trainer/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tr_status.status(), StatusCode::OK);
+        let tr_st_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(tr_status.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tr_st_json["has_saved_defaults"], json!(true));
+        assert_eq!(tr_st_json["defaults"]["model"], json!("qwen3:8b"));
+
+        let tr_del = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/trainer/defaults")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tr_del.status(), StatusCode::OK);
+        let tr_del_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(tr_del.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tr_del_json["reset"], json!(true));
+        assert_eq!(tr_del_json["has_saved_defaults"], json!(false));
 
         let _ = std::fs::remove_dir_all(&base);
     }

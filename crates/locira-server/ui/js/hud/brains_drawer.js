@@ -570,16 +570,6 @@
           acts.appendChild(bAct);
         }
 
-        var bAssign = document.createElement("button");
-        bAssign.className = "btn btn-sm";
-        bAssign.textContent = "Connect Agents";
-        bAssign.setAttribute("data-tip", "Connect Hermes Profiles|Choose which Hermes profiles read from and write to this brain.");
-        bAssign.onclick = function () {
-          state.editingBrainId = state.editingBrainId === b.id ? null : b.id;
-          renderBrainsModal();
-        };
-        acts.appendChild(bAssign);
-
         var bTrainBrain = document.createElement("button");
         bTrainBrain.className = "btn btn-sm";
         bTrainBrain.textContent = "Retrain \u2192";
@@ -590,6 +580,28 @@
           if (state.openControlPanel) state.openControlPanel("trainer");
         };
         acts.appendChild(bTrainBrain);
+        card.appendChild(acts);
+
+        var moreDet = document.createElement("details");
+        moreDet.className = "brain-more-tools";
+        if (state.editingBrainId === b.id || state.renamingModalKey === "brain:" + b.id) {
+          moreDet.open = true;
+        }
+        var moreSum = document.createElement("summary");
+        moreSum.textContent = "More tools ▾";
+        moreDet.appendChild(moreSum);
+        var moreActs = document.createElement("div");
+        moreActs.className = "brain-card-actions";
+
+        var bAssign = document.createElement("button");
+        bAssign.className = "btn btn-sm";
+        bAssign.textContent = "Connect Agents";
+        bAssign.setAttribute("data-tip", "Connect Hermes Profiles|Choose which Hermes profiles read from and write to this brain.");
+        bAssign.onclick = function () {
+          state.editingBrainId = state.editingBrainId === b.id ? null : b.id;
+          renderBrainsModal();
+        };
+        moreActs.appendChild(bAssign);
 
         var bRenameBrain = document.createElement("button");
         bRenameBrain.className = "btn btn-sm";
@@ -600,7 +612,7 @@
           state.renamingModalKey = state.renamingModalKey === rKey ? null : rKey;
           renderBrainsModal();
         };
-        acts.appendChild(bRenameBrain);
+        moreActs.appendChild(bRenameBrain);
 
         if (!b.trainer_slug) {
           var bGuard = document.createElement("button");
@@ -618,14 +630,14 @@
               refreshBrainsList();
             });
           };
-          acts.appendChild(bGuard);
+          moreActs.appendChild(bGuard);
 
           var bScan = document.createElement("button");
           bScan.className = "btn btn-sm";
           bScan.textContent = "Clean Noise";
           bScan.setAttribute("data-tip", "Scan & Clean System Noise|Scans this brain for leaked host OS, GPU, test-probe, or harness meta items and lets you remove them.");
           bScan.onclick = function () { runNoiseCleanAction(b, statusEl); };
-          acts.appendChild(bScan);
+          moreActs.appendChild(bScan);
         }
 
         var bEnv = document.createElement("button");
@@ -639,7 +651,7 @@
           }
           if (statusEl) statusEl.textContent = "Copied: " + snippet;
         };
-        acts.appendChild(bEnv);
+        moreActs.appendChild(bEnv);
 
         if (b.id !== "core" && !b.trainer_slug) {
           var bUnreg = document.createElement("button");
@@ -647,16 +659,17 @@
           bUnreg.textContent = "Unregister";
           bUnreg.setAttribute("data-tip", "Unregister Brain|Hides this brain from the registry switcher while keeping its database files intact on disk.");
           bUnreg.onclick = function () { confirmDeleteBrainAction(b, false, statusEl); };
-          acts.appendChild(bUnreg);
+          moreActs.appendChild(bUnreg);
 
           var bDelPerm = document.createElement("button");
           bDelPerm.className = "btn btn-sm btn-danger";
           bDelPerm.textContent = "Delete";
           bDelPerm.setAttribute("data-tip", "Delete Brain Permanently|Removes this brain from the registry AND permanently deletes its folder and SQLite database on disk.");
           bDelPerm.onclick = function () { confirmDeleteBrainAction(b, true, statusEl); };
-          acts.appendChild(bDelPerm);
+          moreActs.appendChild(bDelPerm);
         }
-        card.appendChild(acts);
+        moreDet.appendChild(moreActs);
+        card.appendChild(moreDet);
 
         if (state.renamingModalKey === "brain:" + b.id) {
           var renRow = document.createElement("div");

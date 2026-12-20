@@ -157,6 +157,20 @@ impl DualBrainStore {
         Ok(())
     }
 
+    /// Mark any open attention items referencing a deleted memory as done.
+    pub fn close_attention_for_item(&self, source_item_id: i64, source_store: &str, reason: &str) {
+        let now = Utc::now().timestamp();
+        let _ = self.permanent_db.write(|conn| {
+            conn.execute(
+                "UPDATE attention_items
+                 SET status = 'done', last_dispatch_result = ?1, updated_at = ?2
+                 WHERE status != 'done' AND source_item_id = ?3 AND COALESCE(source_store, 'permanent') = ?4",
+                params![reason, now, source_item_id, source_store],
+            )?;
+            Ok(())
+        });
+    }
+
     /// Resolve an item by numeric ID or UID string in a store, even if soft-deleted.
     pub fn resolve_item_any_state(
         &self,

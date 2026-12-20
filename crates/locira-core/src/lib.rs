@@ -6,6 +6,7 @@ pub mod config;
 pub mod contamination;
 pub mod dream_sandbox;
 pub mod mastery;
+pub mod model_probe;
 pub mod region;
 pub mod researcher;
 pub mod router;

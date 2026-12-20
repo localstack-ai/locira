@@ -64,6 +64,7 @@
       </div>
       <div class="pop-head-acts">
         <button id="popToggleExpand" type="button" class="btn btn-sm hidden" data-tip="Expand / Collapse Memory Card|Toggles full metadata, score breakdown, schema, and links.">Less</button>
+        <button id="popDeleteQuick" type="button" class="btn btn-sm btn-danger" data-tip="Delete Memory|Moves this memory to Trash and removes it immediately from the brain (with Undo).">🗑</button>
         <button id="popClose" class="btn btn-sm" data-tip="Close Inspector|Dismisses this memory node inspector.">✕</button>
       </div>
     </div>
@@ -269,7 +270,7 @@
       </svg>
       <span>Settings</span>
     </button>
-    <button id="btnPanelToggle" type="button" class="dock-btn" data-tip="Toggle Full Inspector Panel|Opens or closes the right-side detailed drawer for Review, Dream Lab, Settings, Trainer, Retrace, and Brains.">
+    <button id="btnPanelToggle" type="button" class="dock-btn" data-tip="Toggle Full Inspector Panel|Opens or closes the right-side detailed drawer for Review, Dream Lab, Settings, Trainer, Retrace, and Manage.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="2"></rect>
         <line x1="15" y1="3" x2="15" y2="21"></line>
@@ -327,20 +328,6 @@
     <input id="setShowEdges" type="checkbox" checked />
     <input id="setShowCortex" type="checkbox" checked />
     <button id="btnResetView" type="button"></button>
-    <select id="setSleepProvider">
-      <option value="switchgear">Switchgear (Local)</option>
-      <option value="openai_compatible">Local / Custom</option>
-      <option value="openai">OpenAI</option>
-      <option value="anthropic">Anthropic</option>
-      <option value="gemini">Google Gemini</option>
-      <option value="openrouter">OpenRouter</option>
-      <option value="cpu_default">CPU Only</option>
-    </select>
-    <input id="setSleepModel" type="text" list="sleepModelOptions" />
-    <input id="setSleepApiBase" type="text" />
-    <button id="btnSaveSleepModel" type="button">Save Sleep</button>
-    <button id="btnTestSleepModel" type="button">Test LLM</button>
-    <div id="sleepModelStatus"></div>
     <select id="brainSelect"><option value="core">Shared Core</option></select>
     <button id="btnSleepAllProjects" type="button">Sleep All Projects</button>
   </div>
@@ -460,16 +447,41 @@
 
             <div class="cp-subpane hidden" data-cp-subpane="sleep">
               <div class="cp-card">
-                <div class="cp-card-title">Sleep LLM (Keys &amp; Limits)</div>
+                <div class="cp-card-title">Sleep LLM (Detect, Select &amp; Test)</div>
                 <div id="paneSetSleep" class="set-pane">
+                  <div class="model-probe-bar">
+                    <button id="btnDetectSleepModels" type="button" class="btn btn-sm btn-accent" data-tip="Auto-Detect Local Model Servers|Scans common local ports (Switchgear, Ollama, llama.cpp, vLLM, LM Studio, Jan, SGLang, Infinity) and identifies API type and served models.">⚡ Detect Local</button>
+                    <select id="sleepDetectedSelect" data-tip="Detected Local Servers|Pick any discovered server to auto-fill provider, API base, and model list."><option value="">Click ⚡ Detect Local to scan…</option></select>
+                    <span id="sleepApiTypeBadge" class="model-api-badge hidden"></span>
+                  </div>
+                  <div class="set-row" data-tip="Sleep Provider|Select the LLM backend used for Sleep consolidation and Dreaming."><span>Provider</span>
+                    <select id="setSleepProvider">
+                      <option value="switchgear">Switchgear (Local)</option>
+                      <option value="ollama">Ollama (Local)</option>
+                      <option value="openai_compatible">Local / Custom</option>
+                      <option value="openai">OpenAI</option>
+                      <option value="anthropic">Anthropic</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openrouter">OpenRouter</option>
+                      <option value="cpu_default">CPU Only</option>
+                    </select>
+                  </div>
                   <div id="sleepLlmFields">
-                    <div class="set-row" data-tip="Available Models|Fetches the live model list from your selected Sleep LLM provider/endpoint."><span>Available Models</span><div class="set-wide-row"><datalist id="sleepModelOptions"></datalist><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Fetch Model List</button></div></div>
+                    <div class="set-row" data-tip="API Base URL|Base URL for your local or cloud LLM endpoint. Click Probe to detect its API type and served models."><span>API Base</span><div class="set-wide-row"><input id="setSleepApiBase" type="text" placeholder="http://127.0.0.1:11434/v1" /><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Probe</button></div></div>
+                    <div class="set-row" data-tip="Sleep Model|Type a model ID or pick one from the dropdown after Detect/Probe."><span>Model</span><div class="set-wide-row"><input id="setSleepModel" type="text" list="sleepModelOptions" placeholder="Model ID…" /><datalist id="sleepModelOptions"></datalist></div></div>
+                    <div class="set-row" data-tip="Served Models|Quick dropdown populated by Detect Local or Probe."><span>Pick Model</span><select id="sleepModelSelect"><option value="">Detect or Probe to load models…</option></select></div>
                     <div class="set-row" data-tip="Access Key|API key for cloud providers or protected local endpoints (you can also enter env:VAR_NAME)."><span>Access Key</span><div class="set-wide-row"><input id="setSleepApiKey" type="password" autocomplete="off" /><button id="btnClearSleepKey" type="button" class="btn btn-sm" data-tip="Clear Saved Key|Removes the stored Sleep LLM access key.">Clear</button></div></div>
                     <div id="sleepKeyHint" class="set-status"></div>
                     <div class="set-row" data-tip="Max Items Per Sleep Run|Caps how many recent memories are sent to the Sleep LLM per consolidation pass.|up:Processes larger backlogs|down:Faster, lower-cost sleep runs"><span>Max Items / Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
                     <div class="set-row" data-tip="Sleep LLM Temperature|Controls creativity vs strict fidelity during consolidation and dreaming.|up:Looser synthesis|down:Strict faithful compression (0.15–0.25 recommended)"><span>Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
                     <div class="set-row" data-tip="Sleep LLM Timeout|Seconds before aborting a slow Sleep LLM request."><span>Timeout (s)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
                   </div>
+                  <div class="set-btn-row" style="margin-top:6px;">
+                    <button id="btnSaveSleepModel" type="button" class="btn btn-sm btn-accent">Save Sleep</button>
+                    <button id="btnSaveSleepAsDefault" type="button" class="btn btn-sm" data-tip="Save Model &amp; Config as Default|Saves this Sleep LLM config and updates your saved default template (~/.locira/defaults/config.toml).">★ Save as Default</button>
+                    <button id="btnTestSleepModel" type="button" class="btn btn-sm">Test LLM</button>
+                  </div>
+                  <div id="sleepModelStatus" class="model-status-line"></div>
                   <div class="set-sec">// OVERNIGHT AUTO-SLEEP SCHEDULE</div>
                   <div class="set-row" data-tip="Sleep Window Start Hour|Local 24h hour when overnight auto-sleep &amp; active-brain dreaming may start (0–23)."><span>Sleep Window Start (h)</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
                   <div class="set-row" data-tip="Sleep Window End Hour|Local 24h hour when overnight auto-sleep stops starting new sweeps (0–23)."><span>Sleep Window End (h)</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
@@ -567,6 +579,7 @@
                   <div class="set-sec">// EXECUTOR OVERRIDES</div>
                   <div class="set-row" data-tip="Binary Path Override|Optional custom executable path for the selected executor."><span>Binary Path</span><input id="setAttBin" type="text" /></div>
                   <div class="set-row" data-tip="Model Override|Optional model flag passed to the executor."><span>Model Override</span><input id="setAttModel" type="text" /></div>
+                  <div id="attModelTools"></div>
                   <div class="set-row" data-tip="Extra CLI Args|Additional command-line flags appended to the executor."><span>Extra Args</span><input id="setAttArgs" type="text" /></div>
                   <div class="set-row" data-tip="Webhook URL|Target HTTP endpoint when Executor is set to Webhook."><span>Webhook URL</span><input id="setAttWebhook" type="text" /></div>
                   <div class="set-row" data-tip="Custom Shell Command|Command executed via sh -lc when Executor is Custom."><span>Custom Cmd</span><input id="setAttCmd" type="text" /></div>
@@ -642,6 +655,7 @@
                   <div class="set-row" data-tip="Embedding Model|Model ID used to vectorize memories and queries."><span>Embedding Model</span><input id="setInferEmbedModel" type="text" /></div>
                   <div class="set-row" data-tip="Reranker Model|Cross-encoder model ID used for Stage 2 recall reranking."><span>Reranker Model</span><input id="setInferRerankModel" type="text" /></div>
                   <div class="set-row" data-tip="Inference API Base|Base URL for external embedding/reranking endpoints."><span>Inference API Base</span><input id="setInferApiBase" type="text" /></div>
+                  <div id="inferModelTools"></div>
                   <div class="set-row" data-tip="Inference Timeout|Timeout in seconds for embedding/reranking HTTP calls."><span>Inference Timeout (s)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
                   <div class="set-sec">// RETENTION &amp; VALUE FILTER</div>
                   <div class="set-row" data-tip="Deadline Grace Hours|Hours after a comet deadline expires before Microglia archives it."><span>Deadline Grace (h)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
@@ -654,10 +668,15 @@
           </div>
 
           <div class="set-foot">
-            <button id="btnSaveGlobalDefault" type="button" class="btn btn-accent" data-tip="Save Global Default|Writes current settings as the default template for all future brains/projects.">✓ Save Global Default</button>
-            <button id="btnResetDefaults" type="button" class="btn" data-tip="Reset Defaults|Restores all settings in this brain to global defaults.">↺ Reset Defaults</button>
-            <button id="btnBackupBrain" type="button" class="btn" data-tip="Download Brain Backup|Exports a full .tar.gz snapshot of databases, media, and settings.">⬇ Backup</button>
-            <button id="btnRestoreBrain" type="button" class="btn" data-tip="Restore Brain Backup|Restores a brain snapshot from a .tar.gz archive.">⬆ Restore</button>
+            <div class="set-foot-row">
+              <button id="btnSaveGlobalDefault" type="button" class="btn btn-accent" data-tip="Save as Default|Saves the full active config to ~/.locira/defaults/config.toml as your persistent default template for future brains (survives factory reset).">✓ Save as Default</button>
+              <button id="btnRestoreSavedDefault" type="button" class="btn hidden" data-tip="Load Saved Default|Restores this brain from your saved default template (~/.locira/defaults/config.toml) without erasing it.">↺ Load Saved Default</button>
+              <button id="btnResetDefaults" type="button" class="btn" data-tip="Factory Reset|Resets active settings back to Locira factory defaults (your saved default template in ~/.locira/defaults/config.toml is preserved).">↺ Factory Reset</button>
+            </div>
+            <div class="set-foot-row">
+              <button id="btnBackupBrain" type="button" class="btn" data-tip="Download Brain Backup|Exports a full .tar.gz snapshot of databases, media, and settings.">⬇ Backup</button>
+              <button id="btnRestoreBrain" type="button" class="btn" data-tip="Restore Brain Backup|Restores a brain snapshot from a .tar.gz archive.">⬆ Restore</button>
+            </div>
             <input id="restoreBackupInput" type="file" accept=".tar.gz,.tgz,.gz" class="hidden" />
           </div>
         </div>
@@ -669,19 +688,36 @@
           <div class="cp-card">
             <div class="cp-card-title">How Dreaming Works</div>
             <div id="dreamExplainerCard" class="dream-explainer">
-              <div><strong>Dreaming runs only on your Active Brains</strong> — inactive brains stay completely untouched until you activate them.</div>
-              <ul>
-                <li><strong>Consolidate &amp; Deduplicate:</strong> Merges near-duplicate memories, links related ideas, and promotes 3/3 verified lessons to Basal Ganglia.</li>
-                <li><strong>Collision Audit:</strong> Scans topic clusters for contradictions, limit collisions, or caveats and wires warning edges.</li>
-                <li><strong>Safe Proposals &amp; Rollback:</strong> Protected/pinned memories and repo fixes stay as Review Proposals, and every Dream run can be rolled back.</li>
-              </ul>
+              <div><strong>Dream Lab is Locira's safe maintenance &amp; self-check workshop</strong> — it tidies your Active Brains without silently rewriting pinned rules.</div>
+              <div class="dream-flow-grid">
+                <div class="dream-step-card">
+                  <strong>1. Sleep (Clean &amp; Link)</strong>
+                  <span>Merges duplicates, links related ideas, graduates 3/3 lessons.</span>
+                </div>
+                <div class="dream-step-card">
+                  <strong>2. Conflict Check</strong>
+                  <span>Finds contradictions, edge clashes, and caveats across topics.</span>
+                </div>
+                <div class="dream-step-card">
+                  <strong>3. Review &amp; Rollback</strong>
+                  <span>Protected edits become Proposals; every run is undoable.</span>
+                </div>
+              </div>
+              <div class="dream-diff-note">
+                <strong>Sleep vs. Dream:</strong> <em>Sleep</em> cleans only the brain you're viewing right now. <em>Dream</em> runs Sleep + Conflict Check across all Active Brains with safety guardrails and 1-click Rollback.
+              </div>
               <div id="dreamActiveTargetsBadge" class="dream-targets-bar" data-tip="Active Dreaming Scope|Only brains marked Active run during Dreaming and overnight Auto-Sleep.">Active Dream Targets: loading…</div>
               <div class="set-btn-row">
-                <button id="btnRunDreamActive" type="button" class="btn btn-sm btn-accent" data-tip="Dream Active Brains Now|Runs Sleep Consolidation + Collision Audit strictly across your Active Brains (skips all inactive brains).">✦ Dream Active Brains Now</button>
-                <button id="btnDreamAuditActive" type="button" class="btn btn-sm" data-tip="Collision Audit (Active Brains)|Runs the Cross-Chunk Collision Audit only on your Active Brains.">⚡ Collision Audit (Active)</button>
-                <button id="btnDreamChooseBrains" type="button" class="btn btn-sm" data-tip="Choose Active Brains|Opens Brains management so you can toggle which brains are Active or Inactive.">Manage Active Brains →</button>
+                <button id="btnRunDreamActive" type="button" class="btn btn-sm btn-accent" data-tip="Dream Active Brains Now|Runs Sleep Consolidation + Conflict Check strictly across your Active Brains (skips all inactive brains).">✦ Dream Active Brains Now</button>
+                <button id="btnDreamAuditActive" type="button" class="btn btn-sm" data-tip="Check Conflicts (Active Brains)|Runs the Cross-Chunk Collision Audit only on your Active Brains.">⚡ Check Conflicts (Active)</button>
+                <button id="btnDreamChooseBrains" type="button" class="btn btn-sm" data-tip="Choose Active Brains|Opens Manage -> Brains &amp; Projects so you can toggle which brains are Active or Inactive.">Manage Active Brains →</button>
               </div>
             </div>
+          </div>
+
+          <div id="dreamLabPendingBanner" class="dream-pending-banner hidden">
+            <span id="dreamLabPendingText">✦ Pending proposals waiting for review</span>
+            <button id="btnDreamOpenProposals" type="button" class="btn btn-sm btn-accent" data-tip="Open Review Proposals|Jump straight to Review -> Proposals to approve or reject staged Dream edits.">Review Proposals →</button>
           </div>
 
           <div class="cp-card">
@@ -697,7 +733,12 @@
         <div class="cp-subpane hidden" data-cp-subpane="sleeplog">
           <div class="cp-card">
             <div class="cp-card-title">Live Sleep Consolidation Log</div>
-            <div id="sleepStatus" class="set-status"></div>
+            <div id="sleepStatus" class="set-status">No Sleep or Dream pass is running right now. Launch one below or schedule overnight auto-sleep in Settings → Sleep LLM.</div>
+            <div class="set-btn-row">
+              <button id="btnLogRunDreamActive" type="button" class="btn btn-sm btn-accent" data-tip="Dream Active Brains Now|Starts a Dream consolidation pass across Active Brains and streams the log here.">✦ Dream Active Brains</button>
+              <button id="btnLogRunSleepCurrent" type="button" class="btn btn-sm" data-tip="Sleep Current Brain|Cleans up only the brain/layers you are currently viewing.">🌙 Sleep Current Brain</button>
+              <button id="btnLogRefreshSleep" type="button" class="btn btn-sm" data-tip="Check Latest Log|Loads the most recent Sleep/Dream output from the server.">↻ Check Latest Log</button>
+            </div>
             <div id="sleepLogWrap" class="poke-term-wrap hidden">
               <div class="poke-term-head">
                 <span><span id="sleepLogDot" class="poke-live-dot hidden"></span>Live Sleep Log</span>
@@ -857,12 +898,14 @@
                   <button id="btnCloseHelp" class="btn btn-sm"></button>
                 </div>
                 <div class="help-body">
-                  <div class="help-card"><h4>Dual Brain &amp; 8 Regions</h4><p>Permanent Memory (~/.locira/permanent/) + Project Memory (.locira/) across Prefrontal Cortex, Neocortex, Hippocampus, Basal Ganglia, Occipital, Temporal, Corpus Callosum, and Amygdala.</p></div>
-                  <div class="help-card"><h4>3D Controls &amp; 5s Bolts</h4><p>Left-drag to orbit, right-drag to pan, scroll to zoom. Clicking a neuron or running Recall fires a 2s electric bolt + 2s fade and resets cleanly after 5s without freezing. Use the bottom-left Legend to toggle individual regions, string types, or Solid strings.</p></div>
-                  <div class="help-card"><h4>Attention &amp; Autonomy</h4><p>Notify Only, Propose First (read-only), or Automatic Action.</p></div>
-                  <div class="help-card"><h4>Sleep &amp; Collision Audit</h4><p>Deduplicates, graduates 3/3 lessons, and runs the revolving topic-clustered collision audit.</p></div>
-                  <div class="help-card"><h4>Mastery Gate &amp; Quarantine</h4><p>3+ wins across 2+ sessions graduate to Basal Ganglia; repeated failures quarantine in Amygdala.</p></div>
-                  <div class="help-card"><h4>Harnesses &amp; Backups</h4><p>Auto-detects Hermes, Claude, Codex, Gemini, and others; full tar.gz backup &amp; restore supported.</p></div>
+                  <div class="help-card"><h4>Dual Brain &amp; Regions</h4><p>Permanent Memory (~/.locira/permanent/) + Project Memory (.locira/) organized across Prefrontal Cortex, Neocortex, Hippocampus, Basal Ganglia, Occipital, Temporal, Corpus Callosum, and Amygdala.</p></div>
+                  <div class="help-card"><h4>3D Controls &amp; 5s Bolts</h4><p>Left-drag to orbit, right-drag to pan, scroll to zoom. Clicking a neuron or running Recall fires a 2s electric bolt + 2s fade and resets cleanly after 5s without freezing. Use the left-edge Legend rail to toggle individual regions, string types, or Solid strings.</p></div>
+                  <div class="help-card"><h4>Sleep vs. Dream Lab</h4><p><strong>Sleep</strong> cleans only the brain you are currently viewing (merges duplicates, links ideas, promotes 3/3 lessons). <strong>Dream Lab</strong> runs Sleep + Conflict Check across all Active Brains with safety guardrails: pinned/graduated edits go to Review → Proposals, and every Dream run has 1-click Rollback.</p></div>
+                  <div class="help-card"><h4>Auto Local Model Detection</h4><p>Click <strong>⚡ Detect Local</strong> in Quick Dock Settings, Settings → Sleep LLM, Harnesses, System, or Brain Trainer to scan local ports, fingerprint API types (Switchgear, Ollama, llama.cpp, vLLM, etc.), pick models by role, and run live connection tests.</p></div>
+                  <div class="help-card"><h4>Saving Your Config as Default</h4><p>Click <strong>✓ Save as Default</strong> to snapshot your full config to <code>~/.locira/defaults/config.toml</code> (and Trainer defaults to <code>trainer.json</code>). New brains inherit your template automatically, and it survives <strong>↺ Factory Reset</strong>. Click <strong>↺ Load Saved Default</strong> anytime to restore it.</p></div>
+                  <div class="help-card"><h4>Deleting &amp; Restoring Memories</h4><p>Every memory offers undoable <strong>Delete</strong> (from Recall hits, Retrace stops, Discoveries, toasts, and Node Inspector) with an instant Undo button. Expand the Node Inspector for <strong>✕ Erase Permanently</strong> when you want a memory gone for good.</p></div>
+                  <div class="help-card"><h4>Mastery Gate &amp; Quarantine</h4><p>3+ wins across 2+ sessions graduate to Basal Ganglia; repeated failures quarantine in Amygdala as explicit warnings.</p></div>
+                  <div class="help-card"><h4>Attention, Harnesses &amp; Backups</h4><p>Autonomy modes: Notify Only, Propose First, or Automatic Action. Auto-detects Hermes, Claude, Codex, Gemini, and others; full <code>.tar.gz</code> backup &amp; restore supported.</p></div>
                 </div>
               </div>
             </div>
@@ -921,6 +964,7 @@
   <script src="js/hud/brains_drawer.js"></script>
   <script src="js/hud/cognitive_drawer.js"></script>
   <script src="js/hud/settings_drawer.js"></script>
+  <script src="js/hud/model_picker.js"></script>
   <script src="js/hud.js"></script>
   <script src="js/hud/onboarding.js"></script>
 </body>

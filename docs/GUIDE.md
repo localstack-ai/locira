@@ -132,19 +132,30 @@ Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..=8797` i
   <img src="./assets/locira-node-inspector-schema.png" alt="Node Inspector — Model Schema & Cross-Memory Collisions" width="49%" />
 </p>
 
-### Configuring the Sleep Consolidation Model
+### Configuring the Sleep Consolidation Model & Auto Local Detection
 
 Open **`Settings`** in the bottom dock → **`Sleep LLM`** tab (or open the right slide-out drawer **`Settings` -> `Sleep LLM`**, or edit `~/.locira/config.toml` under `[sleep]`):
 
+- **Auto Local Model Detection (`⚡ Detect Local` / `Probe` / `Test`):** Available in Quick Dock Settings, Settings → Sleep LLM, Settings → Harnesses, Settings → System (Embeddings & Reranker), and Brain Trainer. Scans common local ports (`Switchgear :8899`, `Ollama :11434`, `8000`, `llama.cpp :8080/:8081`, `LM Studio :1234`, `Jan :1337`, `TabbyAPI/WebUI :5000`, `SGLang :30000`, `Infinity :7997`) plus configured loopback bases, fingerprints server API types, filters models by role (`chat` / `embed` / `rerank`), and runs live round-trip connection tests.
 - **`switchgear`:** Local Switchgear OpenAI-compatible router (`http://127.0.0.1:8899/v1`).
-- **`openai_compatible`:** Local OpenAI-compatible endpoints (`llama-server`, Ollama on `http://127.0.0.1:11434/v1`, vLLM, llama.cpp).
+- **`ollama`:** Local Ollama server (`http://127.0.0.1:11434/v1`, with native `/api/chat` fallback).
+- **`openai_compatible`:** Local OpenAI-compatible endpoints (`llama-server`, vLLM, SGLang, LM Studio, llama.cpp).
 - **`openai`:** OpenAI (`https://api.openai.com/v1`, reads `sleep.api_key` or `OPENAI_API_KEY`).
 - **`anthropic`:** Anthropic Messages API (`https://api.anthropic.com`, reads `sleep.api_key` or `ANTHROPIC_API_KEY`).
 - **`gemini`:** Google Gemini API (`https://generativelanguage.googleapis.com`, reads `sleep.api_key` or `GEMINI_API_KEY` / `GOOGLE_API_KEY`).
 - **`openrouter`:** OpenRouter (`https://openrouter.ai/api/v1`, reads `sleep.api_key` or `OPENROUTER_API_KEY`).
 - **`cpu_default`:** Zero-network deterministic CPU consolidation (also used automatically as a graceful fallback if a remote LLM is unreachable).
 
-API keys support `env:VAR_NAME` indirection and are never echoed in plaintext by `GET /v1/settings`. Any procedural lessons extracted by the Sleep Model strictly enter through the Mastery Gate as `candidate` (`1/3`). Use **Fetch** to query live models, **Test Model** to verify latency, and **Save Sleep Model** to persist globally to `~/.locira/config.toml`.
+API keys support `env:VAR_NAME` indirection, are stored separately in `secrets.toml` (`0600`), and are never echoed in plaintext by `GET /v1/settings`. Any procedural lessons extracted by the Sleep Model strictly enter through the Mastery Gate as `candidate` (`1/3`).
+
+### Persistent Save-as-Default Templates (`~/.locira/defaults/`)
+
+- **`✓ Save as Default` (`POST /v1/settings/save-default`):** Snapshots your full non-identity config to `~/.locira/defaults/config.toml` (with literal keys scrubbed to `~/.locira/defaults/secrets.toml` at `0600`). Newly created brains and projects automatically inherit this template.
+- **`↺ Load Saved Default` (`POST /v1/settings/reset` with `{"mode":"saved"}`):** Restores the active brain from `~/.locira/defaults/config.toml` without deleting the template.
+- **`↺ Factory Reset` (`POST /v1/settings/reset` with `{"mode":"factory"}`):** Resets active settings back to Locira factory defaults while **preserving** your saved template in `~/.locira/defaults/config.toml`.
+- **Brain Trainer Defaults (`GET/POST/DELETE /v1/trainer/defaults`):** Stores your preferred Trainer endpoint, model, sampling profile, cadence, and schedule in `~/.locira/defaults/trainer.json` (falling back to your saved loopback Sleep LLM config when unset).
+
+For a full screenshot-illustrated walkthrough of every button, popover, and drawer tab, see the **[Visual Help Guide](./HELP_GUIDE.md)**.
 
 ---
 
@@ -262,17 +273,26 @@ locira dream rollback <run_id> [--permanent]
 - `POST /v1/dream/proposals/reject-all` — bulk-reject pending proposals (optionally filtered by `kind`)
 - `POST /v1/dream/runs/{id}/rollback` — single-transaction rollback of a Dream run (also marks that run's pending proposals `rejected`)
 - `POST /v1/dream/audit-collisions` — trigger a revolving topic-cluster collision audit pass (supports `?scope=active_brains`)
+- `GET / POST /v1/models/discover` | `POST /v1/models/probe` | `POST /v1/models/test` — auto-detect local model servers, fingerprint API types (`switchgear`, `ollama`, `llama.cpp`, `vllm`, `sglang`, `lmstudio`, `infinity`, cloud APIs), classify model roles (`chat` / `embed` / `rerank`), and run live chat/embed/rerank connection tests
+- `GET / POST /v1/settings` | `POST /v1/settings/save-default` (optional `{"apply_to_all_brains":true}`) | `POST /v1/settings/reset` (`{"mode":"saved"|"factory"}`) — manage settings and persistent `~/.locira/defaults/config.toml` templates
+- `GET / POST / DELETE /v1/trainer/defaults` — manage persistent server-side Brain Trainer defaults (`~/.locira/defaults/trainer.json`)
+- `DELETE /v1/memory/{id}` (optional `?hard=true`) | `POST /v1/memory/{id}/restore` — multi-layer-safe soft delete (closing open attention items targeting deleted memories), Undo restore, and permanent hard erase
 - `PUT /v1/brains/active` | `POST /v1/brains/{id}/active` — activate or deactivate brains so Dreaming and Auto-Sleep target Active Brains only
 - `POST /v1/brains/merge` — merge multiple source brains into an existing or newly created target brain
 - `DELETE /v1/brains/{id}?delete_files=true|false` — unregister a brain (keeping files) or permanently remove its directory
 - `POST /v1/brains/{id}/guard` | `POST /v1/brains/{id}/scan-noise` — update per-brain system Contamination Guard settings and dry-run or clean system/harness noise
 - `POST /v1/brains/{id}/rename` | `POST /v1/projects/{uid}/rename` — rename registered brains or project layers inline
 
+### Sleep vs. Dream Lab (Plain-English Summary)
+- **Sleep** runs consolidation (deduplicate near-identical memories, link related ideas, graduate 3/3 lessons) on **only the brain/layers you are currently viewing**.
+- **Dream Lab** is Locira's safe multi-brain maintenance workshop: it runs **1. Sleep (Clean & Link) → 2. Conflict Check → 3. Review & Rollback** strictly across your **Active Brains** (skipping inactive brains). Protected/pinned/graduated edits are always staged in **Review → Proposals**, and every Dream run has 1-click **Rollback**.
+
 ### Web Viewer (`Simple` & `Advanced` Modes)
+See the full screenshot-illustrated **[Visual Help Guide](./HELP_GUIDE.md)** for every button, dock icon, and tab.
 - **Information-Only Top Bar & `10s` Returned Brief:** Minimal telemetry pill showing `Live` count, active brain, and `Brain Idle` / firing status (including the target brain name when incoming memories arrive); whenever a recall runs, a **Returned to LLM** brief card slides down for `10s` (pinnable & copyable).
 - **Hover / Pin Left Legend Rail:** Toggle visibility of **Brain Shell**, **7 Interns**, **Boss**, all **7 Brain Regions**, **Solid** strings, **Collisions** isolation, and the **7 plain-English Connection Strings** (`Contradicts`, `Edge-Case Clash`, `Apples vs Oranges`, `Important Catch`, `Backs It Up`, `Cause & Updates`, `Related Ideas`).
-- **12-Icon Bottom Quick-Access Dock (4 Workflow Groups):** Instant click-outside popovers with hover tooltips for **Brains & Data** (`Brains`, `Backup`), **Explore & View** (`Recall`, `Retrace`, `Filter`, `View`), **Sleep, Dream & Learning** (`Sleep`, `Dream` with plain-English Explainer & Active-Brains-only controls, `Curiosity`, `Trainer`), and **System** (`Settings`, `Panel`).
-- **Right-Edge Slide-Out 2-Layer Drawer, `30s` Cards & Floating Workers:** Click-outside-closing drawer with **Simple** (`Review`, `Dream Lab`, `Settings`) and **Advanced** (`Trainer`, `Retrace`, `Manage` including `Merge`, plus 8 Settings sub-tabs with `// SECTION` dividers) modes, compact click-to-expand `30s` memory/notification cards (with **Model Schema**, clickable **Cross-Memory Collisions**, and target brain badges), draggable floating Curiosity worker cards with **⤢ Bigger Terminal** and **↗ Pop Out** controls, and non-freezing `2s` bolt + `2s` fade + `5s` automatic idle reset.
+- **12-Icon Bottom Quick-Access Dock (4 Workflow Groups):** Instant click-outside popovers with hover tooltips for **Brains & Data** (`Brains`, `Backup`), **Explore & View** (`Recall`, `Retrace`, `Filter`, `View`), **Sleep, Dream & Learning** (`Sleep`, `Dream` with 3-step explainer, Pending Proposals banner & Active-Brains-only controls, `Curiosity`, `Trainer`), and **System** (`Settings` with `⚡ Detect Local` & `★ Save Default`, `Panel`).
+- **Right-Edge Slide-Out 2-Layer Drawer, `30s` Cards & Floating Workers:** Click-outside-closing drawer with **Simple** (`Review`, `Dream Lab`, `Settings`) and **Advanced** (`Trainer`, `Retrace`, `Manage` including `Merge`, plus 8 Settings sub-tabs with `// SECTION` dividers) modes, single-row primary tabs, dark thin scrollbars, compact click-to-expand `30s` memory/notification cards (with **Model Schema**, clickable **Cross-Memory Collisions**, undoable **Delete**, **Erase Permanently**, and target brain badges), draggable floating Curiosity worker cards with **⤢ Bigger Terminal** and **↗ Pop Out** controls, and non-freezing `2s` bolt + `2s` fade + `5s` automatic idle reset.
 
 ### `[dream]` Configuration (`config.toml`)
 ```toml

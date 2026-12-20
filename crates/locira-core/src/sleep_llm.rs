@@ -220,11 +220,12 @@ CRITICAL SCIENTIFIC & PLAYBOOK INTEGRITY RULES:
 1. ANTI-SCALAR-FLATTENING: Never flatten an evolving physical, mathematical, or engineering model into a bare scalar snapshot (e.g., never collapse evolving w(z) with w_a != 0 into constant w = -0.93). Always preserve primary_citation (authors + arXiv/DOI), IR/UV cutoff or domain assumptions, governing_equation, snapshot_and_derivative_tuple (w_0, w_a), and taxonomy_class.
 2. CONTRADICTION HYGIENE: When newer primary-source verified memories refute an older playbook or note (wrong author attribution, wrong cutoff/equation, wrong derivative sign, or overturned paper verdict), emit a `contradicts` / `supersedes` edge targeting the stale item and keep `summary_l1` aligned with the verified primary source."#;
 
-fn build_client(timeout_secs: u64) -> Result<Client> {
-    Client::builder()
-        .timeout(Duration::from_secs(timeout_secs.clamp(5, 300)))
-        .build()
-        .map_err(Into::into)
+fn build_client_for_url(timeout_secs: u64, url: &str) -> Result<Client> {
+    let mut builder = Client::builder().timeout(Duration::from_secs(timeout_secs.clamp(5, 300)));
+    if crate::model_probe::is_loopback_url(url) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(Into::into)
 }
 
 fn openai_endpoint(base: &str, suffix: &str) -> String {
@@ -378,8 +379,8 @@ async fn send_chat_prompt(
         return Err(anyhow!("sleep.model is empty"));
     }
 
-    let client = build_client(cfg.timeout_secs)?;
     let base = cfg.effective_api_base();
+    let client = build_client_for_url(cfg.timeout_secs, &base)?;
     let api_key = cfg.resolve_api_key();
 
     match cfg.provider.as_str() {
@@ -491,6 +492,90 @@ async fn send_chat_prompt(
                 .ok_or_else(|| anyhow!("Gemini response missing candidates[0].content.parts"))?;
             Ok(content)
         }
+        "ollama" => {
+            let url = openai_endpoint(&base, "/chat/completions");
+            let mut body = json!({
+                "model": cfg.model.trim(),
+                "temperature": cfg.temperature,
+                "max_tokens": max_tokens,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ]
+            });
+            if json_mode {
+                body["response_format"] = json!({ "type": "json_object" });
+            }
+            let mut req = client
+                .post(&url)
+                .header("content-type", "application/json")
+                .json(&body);
+            if let Some(ref key) = api_key {
+                req = req.bearer_auth(key);
+            }
+            let oai_err = match req.send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    let text = resp.text().await.unwrap_or_default();
+                    if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                        if let Some(out) = extract_openai_text(&val) {
+                            return Ok(out);
+                        }
+                    }
+                    format!("Ollama OpenAI-compatible response missing text: {text}")
+                }
+                Ok(resp) => {
+                    let status = resp.status();
+                    let text = resp.text().await.unwrap_or_default();
+                    format!("Ollama HTTP {status}: {text}")
+                }
+                Err(e) => e.to_string(),
+            };
+
+            let (origin, _) = crate::model_probe::normalize_endpoint_url(&base)
+                .unwrap_or_else(|_| (base.trim_end_matches("/v1").to_string(), base.clone()));
+            let native_url = format!("{origin}/api/chat");
+            let mut native_body = json!({
+                "model": cfg.model.trim(),
+                "stream": false,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ],
+                "options": {
+                    "temperature": cfg.temperature,
+                    "num_predict": max_tokens
+                }
+            });
+            if json_mode {
+                native_body["format"] = json!("json");
+            }
+            let resp = client
+                .post(&native_url)
+                .header("content-type", "application/json")
+                .json(&native_body)
+                .send()
+                .await
+                .with_context(|| format!("Ollama request failed ({oai_err}; native {native_url})"))?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(anyhow!("Ollama HTTP {status}: {text} (prev: {oai_err})"));
+            }
+            let val: Value = serde_json::from_str(&text)
+                .with_context(|| format!("Invalid Ollama JSON response: {text}"))?;
+            let content = val
+                .pointer("/message/content")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    val.pointer("/message/thinking")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .map(|s| s.to_string())
+                .ok_or_else(|| anyhow!("Ollama native response missing message.content"))?;
+            Ok(content)
+        }
         _ => {
             if matches!(cfg.provider.as_str(), "openai" | "openrouter") && api_key.is_none() {
                 return Err(anyhow!(
@@ -563,6 +648,11 @@ fn extract_openai_text(val: &Value) -> Option<String> {
         }
     }
     if let Some(r) = msg.get("reasoning_content").and_then(|c| c.as_str()) {
+        if !r.trim().is_empty() {
+            return Some(r.to_string());
+        }
+    }
+    if let Some(r) = msg.get("reasoning").and_then(|c| c.as_str()) {
         if !r.trim().is_empty() {
             return Some(r.to_string());
         }
@@ -775,7 +865,7 @@ pub async fn test_sleep_model(cfg: &SleepSection) -> SleepModelTestResult {
         cfg,
         "You are a concise health-check responder.",
         "Reply with OK and nothing else.",
-        24,
+        48,
         false,
     )
     .await
@@ -813,6 +903,11 @@ pub fn curated_models_for(provider: &str) -> Vec<String> {
             "qwen3.8-iqr4".into(),
             "qwen3-coder-next".into(),
             "gpt-oss-20b".into(),
+        ],
+        "ollama" => vec![
+            "qwen2.5:7b".into(),
+            "llama3.2:3b".into(),
+            "qwen3:8b".into(),
         ],
         "openai_compatible" => vec![
             "qwen4".into(),
@@ -854,7 +949,8 @@ pub async fn fetch_provider_models(cfg: &SleepSection) -> SleepModelsListResult 
         };
     }
 
-    let client = match build_client(cfg.timeout_secs.min(15)) {
+    let base = cfg.effective_api_base();
+    let client = match build_client_for_url(cfg.timeout_secs.min(15), &base) {
         Ok(c) => c,
         Err(e) => {
             return SleepModelsListResult {
@@ -866,7 +962,6 @@ pub async fn fetch_provider_models(cfg: &SleepSection) -> SleepModelsListResult 
             };
         }
     };
-    let base = cfg.effective_api_base();
     let api_key = cfg.resolve_api_key();
 
     let fetched: Result<Vec<String>> = match cfg.provider.as_str() {
@@ -934,13 +1029,23 @@ pub async fn fetch_provider_models(cfg: &SleepSection) -> SleepModelsListResult 
                 Err(anyhow!("No API key set; showing curated Gemini models"))
             }
         }
+        "ollama" => {
+            let probed = crate::model_probe::probe_endpoint(&base, api_key.as_deref(), 4000).await;
+            if !probed.models.is_empty() {
+                Ok(probed.models.into_iter().map(|m| m.id).collect())
+            } else if let Some(err) = probed.error {
+                Err(anyhow!(err))
+            } else {
+                Err(anyhow!("Ollama endpoint returned empty model list"))
+            }
+        }
         _ => {
             let url = openai_endpoint(&base, "/models");
             let mut req = client.get(&url);
-            if let Some(key) = api_key {
+            if let Some(ref key) = api_key {
                 req = req.bearer_auth(key);
             }
-            match req.send().await {
+            let direct = match req.send().await {
                 Ok(r) if r.status().is_success() => {
                     let val: Value = r.json().await.unwrap_or_default();
                     let ids: Vec<String> = val
@@ -961,6 +1066,18 @@ pub async fn fetch_provider_models(cfg: &SleepSection) -> SleepModelsListResult 
                 }
                 Ok(r) => Err(anyhow!("HTTP {} from {url}", r.status())),
                 Err(e) => Err(e.into()),
+            };
+            if direct.is_ok() {
+                direct
+            } else if matches!(cfg.provider.as_str(), "openai_compatible" | "switchgear" | "switchyard") {
+                let probed = crate::model_probe::probe_endpoint(&base, api_key.as_deref(), 4000).await;
+                if !probed.models.is_empty() {
+                    Ok(probed.models.into_iter().map(|m| m.id).collect())
+                } else {
+                    direct
+                }
+            } else {
+                direct
             }
         }
     };
