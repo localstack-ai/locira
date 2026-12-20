@@ -22,10 +22,10 @@
       <span class="top-info-lbl">Core</span>
     </div>
 
-    <div id="firingStatusPill" class="hud-status-chip is-idle" data-tip="Live Brain Telemetry|Displays real-time recall traces, sleep consolidation, curiosity waves, and memory creation events.">
+    <div id="firingStatusPill" class="hud-status-chip is-idle" data-tip="Live Brain Telemetry|Displays real-time recall traces, sleep consolidation, curiosity waves, and incoming memories with target brain name.">
       <span id="firingDot" class="status-dot"></span>
       <span id="firingStatus" class="hud-state">Brain Idle</span>
-      <button id="topBriefToggleBtn" type="button" class="top-brief-btn hidden" title="Show or hide the last memory brief returned to the LLM">Last Brief</button>
+      <button id="topBriefToggleBtn" type="button" class="top-brief-btn hidden" data-tip="Toggle Last Memory Brief|Shows or hides the most recent context brief returned to the LLM.">Last Brief</button>
     </div>
   </header>
 
@@ -38,9 +38,9 @@
         <span id="topBriefMeta" class="top-brief-meta"></span>
       </div>
       <div class="top-brief-actions">
-        <button id="btnTopBriefPin" type="button" class="legend-btn" aria-pressed="false" title="Keep brief card open instead of auto-hiding">Pin</button>
-        <button id="btnTopBriefCopy" type="button" class="legend-btn" title="Copy exact brief text">Copy</button>
-        <button id="btnTopBriefClose" type="button" class="btn btn-sm" title="Close brief">✕</button>
+        <button id="btnTopBriefPin" type="button" class="legend-btn" aria-pressed="false" data-tip="Pin Brief Card|Keeps the brief card open instead of auto-hiding after recall.|on:Stays open|off:Auto-hides">Pin</button>
+        <button id="btnTopBriefCopy" type="button" class="legend-btn" data-tip="Copy Brief Text|Copies the exact memory brief sent to the LLM into your clipboard.">Copy</button>
+        <button id="btnTopBriefClose" type="button" class="btn btn-sm" data-tip="Close Brief|Hides this returned brief card.">✕</button>
       </div>
     </div>
     <pre id="topBriefContent" class="top-brief-pre"></pre>
@@ -63,8 +63,8 @@
         <h3 id="popTitle" class="pop-title">Title</h3>
       </div>
       <div class="pop-head-acts">
-        <button id="popToggleExpand" type="button" class="btn btn-sm hidden" title="Collapse card">Less</button>
-        <button id="popClose" class="btn btn-sm" title="Close Memory Details">✕</button>
+        <button id="popToggleExpand" type="button" class="btn btn-sm hidden" data-tip="Expand / Collapse Memory Card|Toggles full metadata, score breakdown, schema, and links.">Less</button>
+        <button id="popClose" class="btn btn-sm" data-tip="Close Inspector|Dismisses this memory node inspector.">✕</button>
       </div>
     </div>
     <div id="popPreview" class="pop-preview"></div>
@@ -163,25 +163,44 @@
   <section id="dockPopover" class="glass hidden" role="dialog" aria-label="Quick Control Settings">
     <div class="dock-pop-head">
       <div id="dockPopTitle" class="dock-pop-title">Quick Settings</div>
-      <button id="btnDockPopClose" type="button" class="btn btn-sm" title="Close">✕</button>
+      <button id="btnDockPopClose" type="button" class="btn btn-sm" data-tip="Close Quick Popover|Closes this popup menu.">✕</button>
     </div>
     <div id="dockPopBody" class="dock-pop-body"></div>
   </section>
 
   <!-- Bottom Floating Quick-Access Toolbar (Grouped by Workflow) -->
   <nav id="quickDock" class="glass" role="toolbar" aria-label="Quick Controls">
-    <button type="button" class="dock-btn" data-dock="brains" data-tip="Brains &amp; Layers|Switch between profile or trainer brains, toggle project layers, rename brains, or create a new brain.">
+    <!-- Group 1: Brains & Data -->
+    <button type="button" class="dock-btn" data-dock="brains" data-tip="Brains &amp; Active Scope|Switch viewed brain, activate/deactivate brains for Dreaming, clean system noise, merge, or delete brains.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9.5 4.5a3.5 3.5 0 0 1 5 0 4 4 0 0 1 5 3.9 3.6 3.6 0 0 1-.4 6.9A3.5 3.5 0 0 1 14 20h-4a3.5 3.5 0 0 1-5.1-4.7 3.6 3.6 0 0 1-.4-6.9A4 4 0 0 1 9.5 4.5Z"></path>
         <path d="M12 4.5V20"></path>
       </svg>
       <span>Brains</span>
     </button>
+    <button type="button" class="dock-btn" data-dock="backup" data-tip="Backup, Export &amp; Defaults|Export .tar.gz brain backups, restore snapshots, export .ctxpack plugins, or save global defaults.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12"></path>
+        <path d="m7 10 5 5 5-5"></path>
+        <path d="M5 21h14"></path>
+      </svg>
+      <span>Backup</span>
+    </button>
+    <div class="dock-sep" aria-hidden="true"></div>
+    <!-- Group 2: Explore & View -->
     <button type="button" class="dock-btn" data-dock="recall" data-tip="Search &amp; Recall|Search loaded memories live, fire a live recall query to see what returns to the LLM, or replay recent traces.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
       </svg>
       <span>Recall</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="retrace" data-tip="Retrace Recall Flights|Replay recent recall paths, send 3D neural bolts, inspect returned briefs, or start Cinema flight.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+        <path d="M3 3v5h5"></path>
+        <path d="M12 7v5l3 2"></path>
+      </svg>
+      <span>Retrace</span>
     </button>
     <button type="button" class="dock-btn" data-dock="filter" data-tip="Filter Memories|Filter visible neurons by Brain Region, Category, Collisions Only, Private sensitivity, or As-Of history date.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -197,7 +216,6 @@
       </svg>
       <span>Filter</span>
     </button>
-    <div class="dock-sep" aria-hidden="true"></div>
     <button type="button" class="dock-btn" data-dock="view" data-tip="3D Scene &amp; Camera|Toggle Brain Shell, Interns, Boss, Solid Strings, Labels, Auto-Rotate, Orbit Speed, Zoom, and Layout.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"></path>
@@ -206,13 +224,21 @@
       <span>View</span>
     </button>
     <div class="dock-sep" aria-hidden="true"></div>
-    <button type="button" class="dock-btn" data-dock="sleep" data-tip="Sleep &amp; Collision Audit|Run Sleep Consolidation across layers or all projects, trigger Cross-Chunk Collision Audits, and watch Sleep settings.">
+    <!-- Group 3: Sleep, Dream & Learning -->
+    <button type="button" class="dock-btn" data-dock="sleep" data-tip="Sleep Consolidation|Run Sleep Consolidation on selected layers or all active brains and watch live Sleep logs.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
       </svg>
       <span>Sleep</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="curiosity" data-tip="Proactive Curiosity|Seed a question, run a live Curiosity research cycle (launches floating progress card), and browse discoveries.">
+    <button type="button" class="dock-btn" data-dock="dreamlab" data-tip="Dream Lab &amp; Proposals|Learn what Dreaming does, dream on active brains only, run Collision Audits, and approve or roll back proposals.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2l2.4 6.2L21 9l-5 4.2L17.5 20 12 16.5 6.5 20 8 13.2 3 9l6.6-.8L12 2z"></path>
+      </svg>
+      <span>Dream</span>
+      <span id="dockDreamBadge" class="dock-badge hidden">0</span>
+    </button>
+    <button type="button" class="dock-btn" data-dock="curiosity" data-tip="Proactive Curiosity|Seed a question, run a live Curiosity research cycle (launches floating card with pop-out terminal), and browse discoveries.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3v3"></path>
         <path d="M12 18v3"></path>
@@ -226,13 +252,6 @@
       </svg>
       <span>Curiosity</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="dreamlab" data-tip="Dream Lab &amp; Proposals|Review, approve, or reject pending Dream proposals inline and inspect or roll back Dream runs.">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 2l2.4 6.2L21 9l-5 4.2L17.5 20 12 16.5 6.5 20 8 13.2 3 9l6.6-.8L12 2z"></path>
-      </svg>
-      <span>Dream</span>
-      <span id="dockDreamBadge" class="dock-badge hidden">0</span>
-    </button>
     <button type="button" class="dock-btn" data-dock="trainer" data-tip="Brain Trainer (In-Place)|Start or stop autonomous trainers and attach any brain for direct in-place retraining without sandbox copies.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9 3h6"></path>
@@ -242,30 +261,15 @@
       <span>Trainer</span>
     </button>
     <div class="dock-sep" aria-hidden="true"></div>
-    <button type="button" class="dock-btn" data-dock="retrace" data-tip="Retrace Recall Flights|Replay recent recall paths, send 3D neural bolts, inspect returned briefs, or start Cinema flight.">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
-        <path d="M3 3v5h5"></path>
-        <path d="M12 7v5l3 2"></path>
-      </svg>
-      <span>Retrace</span>
-    </button>
-    <button type="button" class="dock-btn" data-dock="backup" data-tip="Backup, Export &amp; Defaults|Export .tar.gz brain backups, restore snapshots, export .ctxpack plugins, or save global defaults.">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3v12"></path>
-        <path d="m7 10 5 5 5-5"></path>
-        <path d="M5 21h14"></path>
-      </svg>
-      <span>Backup</span>
-    </button>
-    <button type="button" class="dock-btn" data-dock="settings" data-tip="Quick Settings &amp; LLM|Switch Simple vs. Advanced UI, configure and test the Sleep LLM, and adjust Dreaming guardrails.">
+    <!-- Group 4: System -->
+    <button type="button" class="dock-btn" data-dock="settings" data-tip="Quick Settings &amp; LLM|Switch Simple vs. Advanced UI, configure and test the Sleep LLM, and open full settings.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3"></circle>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
       </svg>
       <span>Settings</span>
     </button>
-    <button id="btnPanelToggle" type="button" class="dock-btn" data-tip="Toggle Full Inspector Panel|Opens or closes the right-side detailed drawer for Dream Lab, Trainer logs, Retrace timeline, and full settings.">
+    <button id="btnPanelToggle" type="button" class="dock-btn" data-tip="Toggle Full Inspector Panel|Opens or closes the right-side detailed drawer for Review, Dream Lab, Settings, Trainer, Retrace, and Brains.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="2"></rect>
         <line x1="15" y1="3" x2="15" y2="21"></line>
@@ -345,14 +349,14 @@
   <aside id="controlPanel" class="glass hidden" aria-label="Locira Control Panel">
     <div class="cp-tabs">
       <div class="cp-tabs-list">
-        <button class="cp-tab active" data-cp-tab="review">Review</button>
-        <button class="cp-tab" data-cp-tab="dreamlab">Dream Lab</button>
-        <button class="cp-tab" data-cp-tab="settings">Settings</button>
-        <button class="cp-tab cp-adv-only" data-cp-tab="trainer">Trainer</button>
-        <button class="cp-tab cp-adv-only" data-cp-tab="retrace">Retrace</button>
-        <button class="cp-tab cp-adv-only" data-cp-tab="brains">Manage</button>
+        <button class="cp-tab active" data-cp-tab="review" data-tip="Review &amp; Inbox|Approve Dream proposals, handle Attention Pokes, and verify Curiosity Discoveries.">Review</button>
+        <button class="cp-tab" data-cp-tab="dreamlab" data-tip="Dream Lab &amp; Sleep Logs|See what Dreaming does, run Dreaming on active brains only, inspect runs, and view live Sleep logs.">Dream Lab</button>
+        <button class="cp-tab" data-cp-tab="settings" data-tip="Settings &amp; Models|Configure Dreaming guardrails, Sleep LLM, Privacy, Recall weights, Curiosity, Harnesses, Alerts, and System.">Settings</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="trainer" data-tip="Brain Trainer|Configure and run autonomous study cycles or attach existing brains for in-place retraining.">Trainer</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="retrace" data-tip="Retrace &amp; Diagnostics|Replay Recall paths, inspect Self-Model taste, Failure Memory (SIM), and Optimizer (RSI).">Retrace</button>
+        <button class="cp-tab cp-adv-only" data-cp-tab="brains" data-tip="Manage Brains|Activate/deactivate brains for Dreaming, delete, merge, clean noise, install .ctxpack plugins, and create brains.">Manage</button>
       </div>
-      <button id="btnCloseControlPanel" type="button" class="btn btn-sm cp-close-btn" title="Close Panel">✕</button>
+      <button id="btnCloseControlPanel" type="button" class="btn btn-sm cp-close-btn" data-tip="Close Panel|Closes the right-side Control Panel drawer.">✕</button>
     </div>
     <div id="cpSubtabs" class="cp-subtabs" role="tablist" aria-label="Section Tabs"></div>
 
@@ -362,12 +366,12 @@
         <div class="cp-subpane" data-cp-subpane="proposals">
           <div id="topStats" class="viewer-stats-box">
             <div class="viewer-stats-grid">
-              <div class="stat-box"><label>MEMORIES</label><b id="stItems">·</b></div>
-              <div class="stat-box"><label>TRACTS</label><b id="stLinks">·</b></div>
-              <div class="stat-box"><label>GRADUATED</label><b id="stGraduated">·</b></div>
-              <div class="stat-box"><label>CANDIDATES</label><b id="stCandidates">·</b></div>
+              <div class="stat-box" data-tip="Loaded Memories|Total active memory neurons currently loaded in the 3D brain view."><label>MEMORIES</label><b id="stItems">·</b></div>
+              <div class="stat-box" data-tip="Neural Tracts|Total relational and similarity edges connecting memories in this view."><label>TRACTS</label><b id="stLinks">·</b></div>
+              <div class="stat-box" data-tip="Graduated Playbooks|Lessons that cleared the Mastery Gate and promoted into Basal Ganglia."><label>GRADUATED</label><b id="stGraduated">·</b></div>
+              <div class="stat-box" data-tip="Candidate &amp; Probationary Lessons|Provisional lessons still building verified wins before graduating."><label>CANDIDATES</label><b id="stCandidates">·</b></div>
             </div>
-            <div class="tier-bars">
+            <div class="tier-bars" data-tip="Memory Temperature Tiers|Distribution of Hot (frequently/recently used), Warm, and Cold memories.">
               <div class="tier-row"><label>HOT</label><div class="tier-bar"><i id="tbHot"></i></div></div>
               <div class="tier-row"><label>WARM</label><div class="tier-bar"><i id="tbWarm"></i></div></div>
               <div class="tier-row"><label>COLD</label><div class="tier-bar"><i id="tbCold"></i></div></div>
@@ -379,8 +383,8 @@
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <span class="set-status" id="dreamProposalsStatus" style="margin:0;">Pending Dream Lab proposals</span>
                 <div style="display:flex;gap:6px;align-items:center;">
-                  <button id="btnRejectAllDreamProposals" class="btn btn-sm hidden">Reject All</button>
-                  <button id="btnRefreshDreamProposals" class="btn btn-sm">↻ Refresh</button>
+                  <button id="btnRejectAllDreamProposals" class="btn btn-sm hidden" data-tip="Reject All Proposals|Marks all pending Dream proposals in the current view as rejected.">Reject All</button>
+                  <button id="btnRefreshDreamProposals" class="btn btn-sm" data-tip="Refresh Proposals|Reloads pending Dream Lab proposals from the server.">↻ Refresh</button>
                 </div>
               </div>
               <div id="dreamProposalsList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -405,7 +409,7 @@
               </div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
                 <div id="opsStatus" class="set-status" style="margin:0;"></div>
-                <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;"><input id="chkDemoMode" type="checkbox" />Hide Sensitive</label>
+                <label style="font-size:11px;display:flex;align-items:center;gap:4px;color:var(--muted);cursor:pointer;" data-tip="Hide Sensitive Text|Redacts private memory content on screen for demos or screenshots."><input id="chkDemoMode" type="checkbox" />Hide Sensitive</label>
               </div>
               <div id="opsBody" class="ops-body"></div>
             </aside>
@@ -431,7 +435,7 @@
             <div class="cp-subpane" data-cp-subpane="dream">
               <div class="cp-card">
                 <div class="cp-card-title">Dreaming Guardrails</div>
-                <div class="set-row">
+                <div class="set-row" data-tip="Project Write Mode|Controls when Dreaming may propose or apply sandboxed repository fixes.|options:Auto (Untracked Only) / Ask Before Writing / Auto">
                   <span>Project Write Mode</span>
                   <select id="setDreamWriteMode">
                     <option value="auto_untracked">Auto (Untracked Only)</option>
@@ -439,7 +443,7 @@
                     <option value="auto">Auto</option>
                   </select>
                 </div>
-                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
+                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;" data-tip="Sandbox Backend|Isolation wrapper used when Dreaming tests code/repo fixes safely without touching your live working tree.">
                   <span>Sandbox Backend</span>
                   <select id="setDreamSandboxBackend">
                     <option value="auto">Auto (bwrap → git_shared)</option>
@@ -447,7 +451,7 @@
                     <option value="git_shared">git clone --shared</option>
                   </select>
                 </div>
-                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;">
+                <div class="set-row cp-adv-only" style="width:100%;justify-content:space-between;" data-tip="Max Consolidations Per Run|Caps how many duplicate/similar memory clusters Dreaming may consolidate in a single cycle.|up:More aggressive deduplication|down:Slower, smaller batches">
                   <span>Max Consolidations / Run</span>
                   <input id="setDreamMaxConsolidations" type="number" min="1" max="100" step="1" />
                 </div>
@@ -459,15 +463,16 @@
                 <div class="cp-card-title">Sleep LLM (Keys &amp; Limits)</div>
                 <div id="paneSetSleep" class="set-pane">
                   <div id="sleepLlmFields">
-                    <div class="set-row"><span>Available Models</span><div class="set-wide-row"><datalist id="sleepModelOptions"></datalist><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Fetch Model List</button></div></div>
-                    <div class="set-row"><span>Access Key</span><div class="set-wide-row"><input id="setSleepApiKey" type="password" autocomplete="off" /><button id="btnClearSleepKey" type="button" class="btn btn-sm">Clear</button></div></div>
+                    <div class="set-row" data-tip="Available Models|Fetches the live model list from your selected Sleep LLM provider/endpoint."><span>Available Models</span><div class="set-wide-row"><datalist id="sleepModelOptions"></datalist><button id="btnFetchSleepModels" type="button" class="btn btn-sm">Fetch Model List</button></div></div>
+                    <div class="set-row" data-tip="Access Key|API key for cloud providers or protected local endpoints (you can also enter env:VAR_NAME)."><span>Access Key</span><div class="set-wide-row"><input id="setSleepApiKey" type="password" autocomplete="off" /><button id="btnClearSleepKey" type="button" class="btn btn-sm" data-tip="Clear Saved Key|Removes the stored Sleep LLM access key.">Clear</button></div></div>
                     <div id="sleepKeyHint" class="set-status"></div>
-                    <div class="set-row"><span>Max Items / Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
-                    <div class="set-row"><span>Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
-                    <div class="set-row"><span>Timeout (s)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
+                    <div class="set-row" data-tip="Max Items Per Sleep Run|Caps how many recent memories are sent to the Sleep LLM per consolidation pass.|up:Processes larger backlogs|down:Faster, lower-cost sleep runs"><span>Max Items / Run</span><input id="setSleepMaxItems" type="number" min="1" max="200" step="1" /></div>
+                    <div class="set-row" data-tip="Sleep LLM Temperature|Controls creativity vs strict fidelity during consolidation and dreaming.|up:Looser synthesis|down:Strict faithful compression (0.15–0.25 recommended)"><span>Temperature (<span id="valSleepTemp">0.20</span>)</span><input id="setSleepTemp" type="range" min="0" max="1.2" step="0.05" /></div>
+                    <div class="set-row" data-tip="Sleep LLM Timeout|Seconds before aborting a slow Sleep LLM request."><span>Timeout (s)</span><input id="setSleepTimeout" type="number" min="5" max="300" step="5" /></div>
                   </div>
-                  <div class="set-row"><span>Sleep Window Start (h)</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
-                  <div class="set-row"><span>Sleep Window End (h)</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-sec">// OVERNIGHT AUTO-SLEEP SCHEDULE</div>
+                  <div class="set-row" data-tip="Sleep Window Start Hour|Local 24h hour when overnight auto-sleep &amp; active-brain dreaming may start (0–23)."><span>Sleep Window Start (h)</span><input id="setSleepWinStart" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row" data-tip="Sleep Window End Hour|Local 24h hour when overnight auto-sleep stops starting new sweeps (0–23)."><span>Sleep Window End (h)</span><input id="setSleepWinEnd" type="number" min="0" max="23" step="1" /></div>
                 </div>
               </div>
             </div>
@@ -476,13 +481,13 @@
               <div class="cp-card">
                 <div class="cp-card-title">Privacy &amp; Retrace Defaults</div>
                 <div id="paneSetViewer" class="set-pane">
-                  <div class="set-row"><span>Hide Sensitive Text (Privacy)</span><input id="setDefDemoRedact" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Hide Sensitive Text|Redacts private memory content on screen by default for demos or screen-sharing.|on:Private text blurred/hidden|off:Shown normally"><span>Hide Sensitive Text (Privacy)</span><input id="setDefDemoRedact" type="checkbox" /></div>
                   <div class="cp-adv-block">
                     <div class="set-sec">// RETRACE PLAYBACK DEFAULTS</div>
-                    <div class="set-row"><span>Default Ride Speed (<span id="valDefRideSpeed">0.50</span>×)</span><input id="setDefRideSpeed" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /></div>
-                    <div class="set-row"><span>Default Retrace Camera</span><select id="setDefRideCam"><option value="ride">Ride Along Path</option><option value="orbit">Free Orbit Camera</option></select></div>
-                    <div class="set-row"><span>Show Region Signal Lines</span><input id="setDefRideLines" type="checkbox" checked /></div>
-                    <div class="set-row"><span>Loop Playback by Default</span><input id="setDefRideLoop" type="checkbox" /></div>
+                    <div class="set-row" data-tip="Default Ride Speed|Playback speed multiplier for 3D Retrace memory flight animations."><span>Default Ride Speed (<span id="valDefRideSpeed">0.50</span>×)</span><input id="setDefRideSpeed" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /></div>
+                    <div class="set-row" data-tip="Default Retrace Camera|Choose whether Retrace flies along the recall path or lets you orbit freely."><span>Default Retrace Camera</span><select id="setDefRideCam"><option value="ride">Ride Along Path</option><option value="orbit">Free Orbit Camera</option></select></div>
+                    <div class="set-row" data-tip="Show Region Signal Lines|Renders luminous signal arcs between regions during Retrace playback."><span>Show Region Signal Lines</span><input id="setDefRideLines" type="checkbox" checked /></div>
+                    <div class="set-row" data-tip="Loop Playback by Default|Repeats Retrace flights continuously until stopped."><span>Loop Playback by Default</span><input id="setDefRideLoop" type="checkbox" /></div>
                   </div>
                 </div>
               </div>
@@ -493,29 +498,30 @@
                 <div class="cp-card-title">Recall &amp; Ranking</div>
                 <div id="paneSetRecall" class="set-pane">
                   <div class="set-sec">// BRAIN REGION SEARCH WEIGHTS</div>
-                  <div class="set-row"><span>Neocortex (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Occipital (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Temporal (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Hippocampus (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Corpus Callosum (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Basal Ganglia (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-row"><span>Amygdala (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
-                  <div class="set-sec">// RANKING &amp; LINKS</div>
-                  <div class="set-row"><span>Default Recall Depth</span><select id="setRecallDepth"><option value="fast">Fast</option><option value="deep">Deep</option></select></div>
-                  <div class="set-row"><span>Rerank Candidate Limit</span><input id="setRerankTopN" type="number" min="5" max="100" step="1" /></div>
-                  <div class="set-row"><span>Convergence Bonus (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Spreading Activation (<span id="valBetaSpread">0.30</span>)</span><input id="setBetaSpread" type="range" min="0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Result Diversity (<span id="valMmrLambda">0.72</span>)</span><input id="setMmrLambda" type="range" min="0.2" max="1.0" step="0.02" /></div>
-                  <div class="set-row"><span>Min Reranker Score (<span id="valMinRerank">0.15</span>)</span><input id="setMinRerank" type="range" min="0" max="0.9" step="0.05" /></div>
-                  <div class="set-row"><span>Context Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
-                  <div class="set-row"><span>Max Playbooks Packed</span><input id="setMaxPlaybooks" type="number" min="1" max="16" step="1" /></div>
-                  <div class="set-row"><span>Link Threshold (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
-                  <div class="set-row"><span>Near-Dup Threshold (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
-                  <div class="set-row"><span>Media Importance (<span id="valMediaSalience">0.55</span>)</span><input id="setMediaSalience" type="range" min="0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Same-Event Window (s)</span><input id="setMediaSameEvent" type="number" min="10" max="86400" step="60" /></div>
-                  <div class="set-row"><span>Voice Activity Detection</span><input id="setMediaVad" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Automatic Face Linking</span><input id="setFacesAutoLink" type="checkbox" /></div>
-                  <div class="set-row"><span>Face Threshold (<span id="valFacesThresh">0.62</span>)</span><input id="setFacesThreshold" type="range" min="0.30" max="0.95" step="0.01" /></div>
+                  <div class="set-row" data-tip="Neocortex Weight|Boosts permanent facts, rules, and core principles during recall."><span>Neocortex (<span id="valIntPerm">1.15</span>)</span><input id="setIntPerm" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Occipital Weight|Boosts visual memories, images, and diagrams."><span>Occipital (<span id="valIntVis">0.85</span>)</span><input id="setIntVis" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Temporal Weight|Boosts audio transcripts, voice memos, and video timelines."><span>Temporal (<span id="valIntArch">0.90</span>)</span><input id="setIntArch" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Hippocampus Weight|Boosts recent episodes and associative semantic matches."><span>Hippocampus (<span id="valIntAssoc">1.00</span>)</span><input id="setIntAssoc" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Corpus Callosum Weight|Boosts multi-hop graph-linked connector memories."><span>Corpus Callosum (<span id="valIntConn">0.95</span>)</span><input id="setIntConn" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Basal Ganglia Weight|Boosts graduated, repeatable playbooks and procedures."><span>Basal Ganglia (<span id="valIntHist">0.95</span>)</span><input id="setIntHist" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-row" data-tip="Amygdala Weight|Boosts warnings, pitfalls, and failure safeguards so mistakes aren't repeated."><span>Amygdala (<span id="valIntAud">1.10</span>)</span><input id="setIntAud" type="range" min="0" max="2.5" step="0.05" /></div>
+                  <div class="set-sec">// RANKING &amp; DIVERSITY</div>
+                  <div class="set-row" data-tip="Default Recall Depth|Fast runs local CPU retrieval; Deep adds cross-project expansion and deeper graph traversal."><span>Default Recall Depth</span><select id="setRecallDepth"><option value="fast">Fast</option><option value="deep">Deep</option></select></div>
+                  <div class="set-row" data-tip="Rerank Candidate Limit|How many top candidates are scored by the cross-encoder reranker."><span>Rerank Candidate Limit</span><input id="setRerankTopN" type="number" min="5" max="100" step="1" /></div>
+                  <div class="set-row" data-tip="Convergence Bonus|Extra score awarded when multiple brain regions agree on the same memory."><span>Convergence Bonus (<span id="valAlphaConv">0.25</span>)</span><input id="setAlphaConv" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Spreading Activation|How strongly linked neighbors propagate activation across graph edges."><span>Spreading Activation (<span id="valBetaSpread">0.30</span>)</span><input id="setBetaSpread" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Result Diversity (MMR)|Balances relevance vs variety so recall doesn't pack near-identical chunks.|up:Tighter relevance|down:More topic diversity"><span>Result Diversity (<span id="valMmrLambda">0.72</span>)</span><input id="setMmrLambda" type="range" min="0.2" max="1.0" step="0.02" /></div>
+                  <div class="set-row" data-tip="Min Reranker Score|Minimum confidence threshold required to include a memory in the returned brief."><span>Min Reranker Score (<span id="valMinRerank">0.15</span>)</span><input id="setMinRerank" type="range" min="0" max="0.9" step="0.05" /></div>
+                  <div class="set-row" data-tip="Context Token Budget|Maximum tokens packed into the recall brief returned to the LLM."><span>Context Token Budget</span><input id="setTokenBudget" type="number" min="300" max="16000" step="100" /></div>
+                  <div class="set-row" data-tip="Max Playbooks Packed|Maximum graduated playbooks packed per recall brief."><span>Max Playbooks Packed</span><input id="setMaxPlaybooks" type="number" min="1" max="16" step="1" /></div>
+                  <div class="set-sec">// AUTO-LINKING &amp; MULTIMODAL</div>
+                  <div class="set-row" data-tip="Similarity Link Threshold|Cosine threshold for automatically creating similar_to links during Sleep.|up:Fewer, stricter links|down:Denser graph"><span>Link Threshold (<span id="valLinkThresh">0.78</span>)</span><input id="setLinkThresh" type="range" min="0.50" max="0.95" step="0.01" /></div>
+                  <div class="set-row" data-tip="Near-Duplicate Threshold|Cosine threshold above which Sleep treats two memories as near-duplicates."><span>Near-Dup Threshold (<span id="valNearDup">0.92</span>)</span><input id="setNearDup" type="range" min="0.70" max="0.99" step="0.01" /></div>
+                  <div class="set-row" data-tip="Media Importance|Base salience score assigned to newly ingested image/audio/video assets."><span>Media Importance (<span id="valMediaSalience">0.55</span>)</span><input id="setMediaSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Same-Event Window|Seconds within which ingested files are linked as same_event."><span>Same-Event Window (s)</span><input id="setMediaSameEvent" type="number" min="10" max="86400" step="60" /></div>
+                  <div class="set-row" data-tip="Voice Activity Detection|Filters silent stretches when ingesting audio/video transcripts."><span>Voice Activity Detection</span><input id="setMediaVad" type="checkbox" checked /></div>
+                  <div class="set-row" data-tip="Automatic Face Linking|Automatically links photos containing matching detected faces."><span>Automatic Face Linking</span><input id="setFacesAutoLink" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Face Match Threshold|Minimum similarity required for automatic face linking."><span>Face Threshold (<span id="valFacesThresh">0.62</span>)</span><input id="setFacesThreshold" type="range" min="0.30" max="0.95" step="0.01" /></div>
                 </div>
               </div>
             </div>
@@ -524,19 +530,21 @@
               <div class="cp-card">
                 <div class="cp-card-title">Proactive Curiosity</div>
                 <div id="paneSetCuriosity" class="set-pane">
-                  <div class="set-row"><span>Enable Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
-                  <div class="set-row"><span>Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
-                  <div class="set-row"><span>Max Runs / Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
-                  <div class="set-row"><span>Max Follow-Up Depth</span><input id="setCuriosityMaxHop" type="number" min="1" max="5" step="1" /></div>
-                  <div class="set-row"><span>Score Cap (<span id="valCuriosityScoreCap">0.62</span>)</span><input id="setCuriosityScoreCap" type="range" min="0.2" max="1.0" step="0.02" /></div>
-                  <div class="set-row"><span>Min Importance (<span id="valCuriosityMinSal">0.45</span>)</span><input id="setCuriosityMinSalience" type="range" min="0.0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Max Thin-Stub Edges</span><input id="setCuriosityMaxStubEdges" type="number" min="0" max="10" step="1" /></div>
-                  <div class="set-row"><span>Initial Trust (<span id="valCuriosityInitTrust">0.65</span>)</span><input id="setCuriosityInitTrust" type="range" min="0.1" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Run Only When Idle</span><input id="setCuriosityIdleOnly" type="checkbox" /></div>
-                  <div class="set-row"><span>Dream Questions in Sleep</span><input id="setCuriosityDreamInSleep" type="checkbox" /></div>
-                  <div class="set-row"><span>Autonomy</span><select id="setCuriosityAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose Research</option><option value="auto_act">Auto Act</option></select></div>
-                  <div class="set-row"><span>Temperament</span><select id="setCuriosityTemperament"><option value="curious">Curious</option><option value="craftsman">Craftsman</option><option value="synthesizer">Synthesizer</option><option value="blank_slate">Blank Slate</option></select></div>
-                  <div class="set-row"><span>Self-Model Enabled</span><input id="setSelfModelEnabled" type="checkbox" /></div>
+                  <div class="set-sec">// CURIOSITY ENGINE &amp; PACING</div>
+                  <div class="set-row" data-tip="Enable Curiosity|Allows Locira to scan for knowledge gaps and launch autonomous research pokes."><span>Enable Curiosity</span><input id="setCuriosityEnabled" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Proactivity Slider|Controls how eagerly Locira surfaces and investigates open gaps.|up:More frequent curiosity sparks|down:Quiet / selective"><span>Proactivity (<span id="valCuriosityProactivity">0.45</span> · <span id="valCuriosityBand">selective</span>)</span><input id="setCuriosityProactivity" type="range" min="0" max="1" step="0.05" /></div>
+                  <div class="set-row" data-tip="Max Curiosity Runs Per Day|Daily budget cap for autonomous curiosity research pokes."><span>Max Runs / Day</span><input id="setCuriosityMaxDay" type="number" min="0" max="50" step="1" /></div>
+                  <div class="set-row" data-tip="Max Follow-Up Depth|Maximum seed-chain hop depth to prevent runaway rabbit holes."><span>Max Follow-Up Depth</span><input id="setCuriosityMaxHop" type="number" min="1" max="5" step="1" /></div>
+                  <div class="set-row" data-tip="Run Only When Idle|Defers curiosity pokes when urgent non-curiosity alerts are due or the system is busy."><span>Run Only When Idle</span><input id="setCuriosityIdleOnly" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Dream Questions in Sleep|Allows Sleep consolidation to propose new curiosity seeds from gaps."><span>Dream Questions in Sleep</span><input id="setCuriosityDreamInSleep" type="checkbox" /></div>
+                  <div class="set-sec">// SCORING &amp; SELF-MODEL</div>
+                  <div class="set-row" data-tip="Curiosity Score Cap|Maximum priority score a curiosity poke may receive so real deadlines outrank curiosity."><span>Score Cap (<span id="valCuriosityScoreCap">0.62</span>)</span><input id="setCuriosityScoreCap" type="range" min="0.2" max="1.0" step="0.02" /></div>
+                  <div class="set-row" data-tip="Min Importance|Minimum salience required for a memory to trigger a curiosity gap scan."><span>Min Importance (<span id="valCuriosityMinSal">0.45</span>)</span><input id="setCuriosityMinSalience" type="range" min="0.0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Max Thin-Stub Edges|Memories with this many or fewer edges qualify as thin-stub gaps."><span>Max Thin-Stub Edges</span><input id="setCuriosityMaxStubEdges" type="number" min="0" max="10" step="1" /></div>
+                  <div class="set-row" data-tip="Initial Research Trust|Starting trust assigned to newly self-researched facts before repeated wins."><span>Initial Trust (<span id="valCuriosityInitTrust">0.65</span>)</span><input id="setCuriosityInitTrust" type="range" min="0.1" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Curiosity Autonomy|Notify only, Propose (read-only research), or Auto Act."><span>Autonomy</span><select id="setCuriosityAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose Research</option><option value="auto_act">Auto Act</option></select></div>
+                  <div class="set-row" data-tip="Research Temperament|Shapes Locira's curiosity voice and focus style."><span>Temperament</span><select id="setCuriosityTemperament"><option value="curious">Curious</option><option value="craftsman">Craftsman</option><option value="synthesizer">Synthesizer</option><option value="blank_slate">Blank Slate</option></select></div>
+                  <div class="set-row" data-tip="Self-Model Enabled|Tracks emergent likes, dislikes, and curiosity taste in Prefrontal Cortex."><span>Self-Model Enabled</span><input id="setSelfModelEnabled" type="checkbox" /></div>
                 </div>
               </div>
             </div>
@@ -547,24 +555,26 @@
                 <div id="paneSetHarnesses" class="set-pane">
                   <div style="display:flex;align-items:center;justify-content:space-between;">
                     <div class="set-sec" style="margin:4px 0;">// HARNESSES</div>
-                    <button id="btnRefreshHarnesses" type="button" class="btn btn-sm">↻ Rescan</button>
+                    <button id="btnRefreshHarnesses" type="button" class="btn btn-sm" data-tip="Rescan Installed Harnesses|Detects local agent CLIs (Hermes, Claude, Codex, Gemini, Pi, etc.).">↻ Rescan</button>
                   </div>
                   <div id="harnessGrid" class="harness-grid"></div>
-                  <div class="set-row"><span>Executor</span><select id="setAttExecutor"><option value="none">None</option><option value="hermes">Hermes</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="gemini-cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="pi">Pi</option><option value="antigravity">Antigravity</option><option value="openclaw">OpenClaw</option><option value="webhook">Webhook</option><option value="custom">Custom</option></select></div>
-                  <div class="set-row"><span>Hermes Profile</span><select id="setAttHermesProfile"><option value="">Default</option></select></div>
-                  <div class="set-row"><span>Stream Hermes Desktop</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Hermes --yolo</span><input id="setAttHermesYolo" type="checkbox" /></div>
-                  <div class="set-row"><span>Desktop Chat Target</span><select id="setAttHermesSessionMode"><option value="per_poke">Per Poke</option><option value="bot_chat">Bot Chat</option></select></div>
-                  <div class="set-row"><span>Binary Path</span><input id="setAttBin" type="text" /></div>
-                  <div class="set-row"><span>Model Override</span><input id="setAttModel" type="text" /></div>
-                  <div class="set-row"><span>Extra Args</span><input id="setAttArgs" type="text" /></div>
-                  <div class="set-row"><span>Webhook URL</span><input id="setAttWebhook" type="text" /></div>
-                  <div class="set-row"><span>Custom Cmd</span><input id="setAttCmd" type="text" /></div>
+                  <div class="set-sec">// DISPATCH EXECUTOR</div>
+                  <div class="set-row" data-tip="Executor|Agent CLI or webhook invoked to handle Attention and Curiosity pokes."><span>Executor</span><select id="setAttExecutor"><option value="none">None</option><option value="hermes">Hermes</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="gemini-cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="pi">Pi</option><option value="antigravity">Antigravity</option><option value="openclaw">OpenClaw</option><option value="webhook">Webhook</option><option value="custom">Custom</option></select></div>
+                  <div class="set-row" data-tip="Hermes Profile|Selects which Hermes profile runs dispatched pokes."><span>Hermes Profile</span><select id="setAttHermesProfile"><option value="">Default</option></select></div>
+                  <div class="set-row" data-tip="Stream Hermes Desktop|Streams dispatched Hermes sessions directly into Hermes Desktop."><span>Stream Hermes Desktop</span><input id="setAttHermesDesktop" type="checkbox" checked /></div>
+                  <div class="set-row" data-tip="Hermes --yolo|Skips interactive confirmation prompts on dispatched Hermes curiosity/attention runs."><span>Hermes --yolo</span><input id="setAttHermesYolo" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Desktop Chat Target|Route dispatched runs to separate Per-Poke tabs or shared Bot Chat."><span>Desktop Chat Target</span><select id="setAttHermesSessionMode"><option value="per_poke">Per Poke</option><option value="bot_chat">Bot Chat</option></select></div>
+                  <div class="set-sec">// EXECUTOR OVERRIDES</div>
+                  <div class="set-row" data-tip="Binary Path Override|Optional custom executable path for the selected executor."><span>Binary Path</span><input id="setAttBin" type="text" /></div>
+                  <div class="set-row" data-tip="Model Override|Optional model flag passed to the executor."><span>Model Override</span><input id="setAttModel" type="text" /></div>
+                  <div class="set-row" data-tip="Extra CLI Args|Additional command-line flags appended to the executor."><span>Extra Args</span><input id="setAttArgs" type="text" /></div>
+                  <div class="set-row" data-tip="Webhook URL|Target HTTP endpoint when Executor is set to Webhook."><span>Webhook URL</span><input id="setAttWebhook" type="text" /></div>
+                  <div class="set-row" data-tip="Custom Shell Command|Command executed via sh -lc when Executor is Custom."><span>Custom Cmd</span><input id="setAttCmd" type="text" /></div>
                   <div class="set-btn-row">
-                    <button id="btnTestExecDry" type="button" class="btn btn-sm">Preview</button>
-                    <button id="btnTestExecLive" type="button" class="btn btn-sm btn-accent">Live Test</button>
-                    <button id="btnOpenHermesDesktop" type="button" class="btn btn-sm">Desktop</button>
-                    <button id="btnCopyMcpSnippet" type="button" class="btn btn-sm">Copy MCP</button>
+                    <button id="btnTestExecDry" type="button" class="btn btn-sm" data-tip="Preview Dispatch Command|Dry-runs the executor command without spawning an agent.">Preview</button>
+                    <button id="btnTestExecLive" type="button" class="btn btn-sm btn-accent" data-tip="Live Dispatch Test|Sends a test prompt through the configured executor.">Live Test</button>
+                    <button id="btnOpenHermesDesktop" type="button" class="btn btn-sm" data-tip="Open Hermes Desktop|Launches or focuses the Hermes Desktop app.">Desktop</button>
+                    <button id="btnCopyMcpSnippet" type="button" class="btn btn-sm" data-tip="Copy MCP Config|Copies the Locira MCP server JSON snippet to your clipboard.">Copy MCP</button>
                   </div>
                   <div id="attTestStatus" class="set-status"></div>
                 </div>
@@ -575,25 +585,27 @@
               <div class="cp-card">
                 <div class="cp-card-title">Attention &amp; Alerts</div>
                 <div id="paneSetAlerts" class="set-pane">
-                  <div class="set-row"><span>Enable Attention Layer</span><input id="setAttEnabled" type="checkbox" /></div>
-                  <div class="set-row"><span>Autonomy</span><select id="setAttAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose First</option><option value="auto_act">Automatic Action</option></select></div>
-                  <div class="set-row"><span>Desktop Notifications</span><input id="setAttDesktopNotify" type="checkbox" /></div>
-                  <div class="set-row"><span>Notify Command</span><input id="setAttNotifyCmd" type="text" /></div>
-                  <div class="set-row"><span>Quiet Start (h)</span><input id="setAttQuietStart" type="number" min="0" max="23" step="1" /></div>
-                  <div class="set-row"><span>Quiet End (h)</span><input id="setAttQuietEnd" type="number" min="0" max="23" step="1" /></div>
-                  <div class="set-row"><span>Ignore Quiet Hours</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
-                  <div class="set-row"><span>Check Interval (s)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
-                  <div class="set-row"><span>Max / Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
-                  <div class="set-row"><span>Max Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
-                  <div class="set-row"><span>Max Agents (Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
-                  <div class="set-row"><span>Cooldown (h)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
-                  <div class="set-row"><span>Min Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Max Retries</span><input id="setAttMaxAttempts" type="number" min="1" max="20" step="1" /></div>
-                  <div class="set-row"><span>Wait Timeout (s)</span><input id="setAttTimeoutSecs" type="number" min="60" max="7200" step="60" /></div>
-                  <div class="set-row"><span>Stall Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
+                  <div class="set-sec">// ATTENTION DISPATCH</div>
+                  <div class="set-row" data-tip="Enable Attention Layer|Enables background scanning and dispatching of deadlines, 2/3 lessons, SIM failures, and curiosity pokes."><span>Enable Attention Layer</span><input id="setAttEnabled" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Default Autonomy|Notify Only, Propose First (read-only), or Automatic Action."><span>Autonomy</span><select id="setAttAutonomy"><option value="notify">Notify Only</option><option value="propose">Propose First</option><option value="auto_act">Automatic Action</option></select></div>
+                  <div class="set-row" data-tip="Desktop Notifications|Shows OS desktop notifications when an attention alert fires."><span>Desktop Notifications</span><input id="setAttDesktopNotify" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Notify Command|Optional custom shell command for desktop notifications."><span>Notify Command</span><input id="setAttNotifyCmd" type="text" /></div>
+                  <div class="set-sec">// QUIET HOURS &amp; PACING</div>
+                  <div class="set-row" data-tip="Quiet Hours Start|Hour (0–23) when non-urgent attention dispatches pause."><span>Quiet Start (h)</span><input id="setAttQuietStart" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row" data-tip="Quiet Hours End|Hour (0–23) when quiet hours end."><span>Quiet End (h)</span><input id="setAttQuietEnd" type="number" min="0" max="23" step="1" /></div>
+                  <div class="set-row" data-tip="Ignore Quiet Hours|Dispatches attention pokes regardless of quiet hours."><span>Ignore Quiet Hours</span><input id="setAttIgnoreQuiet" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Check Interval|Seconds between background Attention Layer ticks."><span>Check Interval (s)</span><input id="setAttTickSecs" type="number" min="30" max="86400" step="10" /></div>
+                  <div class="set-row" data-tip="Max Pokes Per Cycle|Maximum pokes dispatched in a single Attention tick."><span>Max / Cycle</span><input id="setAttMaxPerTick" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row" data-tip="Max Concurrent Agents (Busy)|Maximum parallel workers when the machine is active."><span>Max Agents (Busy)</span><input id="setAttMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+                  <div class="set-row" data-tip="Max Concurrent Agents (Idle)|Maximum parallel workers when the machine is idle."><span>Max Agents (Idle)</span><input id="setAttIdleMaxConcurrent" type="number" min="1" max="8" step="1" /></div>
+                  <div class="set-row" data-tip="Cooldown Hours|Minimum hours before re-poking an unresolved item."><span>Cooldown (h)</span><input id="setAttCadence" type="number" min="0.1" max="168" step="0.5" /></div>
+                  <div class="set-row" data-tip="Minimum Priority Score|Only pokes scoring at or above this threshold are dispatched automatically."><span>Min Score (<span id="valAttThresh">0.35</span>)</span><input id="setAttThresh" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Max Retries|Maximum dispatch attempts before a poke stops auto-retrying."><span>Max Retries</span><input id="setAttMaxAttempts" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row" data-tip="Wait Timeout|Seconds before an agent dispatch process is timed out."><span>Wait Timeout (s)</span><input id="setAttTimeoutSecs" type="number" min="60" max="7200" step="60" /></div>
+                  <div class="set-row" data-tip="Project Stall Alert Days|Days without activity before flagging a project as stalled."><span>Stall Alert (Days)</span><input id="setProjStallDays" type="number" min="1" max="90" step="1" /></div>
                   <div class="set-btn-row">
-                    <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent">▶ Process Queue</button>
-                    <button id="btnTestNotify" type="button" class="btn btn-sm">🔔 Test Notify</button>
+                    <button id="btnProcessAttentionNow" type="button" class="btn btn-sm btn-accent" data-tip="Process Attention Queue|Immediately scans and dispatches due attention pokes.">▶ Process Queue</button>
+                    <button id="btnTestNotify" type="button" class="btn btn-sm" data-tip="Test Desktop Notification|Sends a sample desktop alert to verify OS notifications.">🔔 Test Notify</button>
                   </div>
                   <div id="attNotifyStatus" class="set-status"></div>
                 </div>
@@ -604,43 +616,48 @@
               <div class="cp-card">
                 <div class="cp-card-title">Mastery Gate &amp; System</div>
                 <div id="paneSetSystem" class="set-pane">
-                  <div class="set-row"><span>Min Successful Uses</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
-                  <div class="set-row"><span>Min Separate Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
-                  <div class="set-row"><span>Min Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
-                  <div class="set-row"><span>Max Fail Ratio (<span id="valMaxFailRatio">0.20</span>)</span><input id="setMaxFailRatio" type="range" min="0.05" max="0.95" step="0.05" /></div>
-                  <div class="set-row"><span>Quarantine Trust</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
-                  <div class="set-row"><span>Session Watcher</span><input id="setAmbEnabled" type="checkbox" /></div>
-                  <div class="set-row"><span>Watcher Poll (s)</span><input id="setAmbPoll" type="number" min="3" max="3600" step="5" /></div>
-                  <div class="set-row"><span>Min Importance (<span id="valAmbSalience">0.55</span>)</span><input id="setAmbSalience" type="range" min="0" max="1.0" step="0.05" /></div>
-                  <div class="set-row"><span>Auto Extract Lessons</span><input id="setAmbExtractLessons" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Auto Extract Alerts</span><input id="setAmbExtractPokes" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Auto Extract Failures</span><input id="setAmbExtractSim" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Enable Optimizer</span><input id="setRsiEnabled" type="checkbox" /></div>
-                  <div class="set-row"><span>Tune During Sleep</span><input id="setRsiAutoSleep" type="checkbox" /></div>
-                  <div class="set-row"><span>Auto-Apply Weights</span><input id="setRsiAutoApply" type="checkbox" /></div>
-                  <div class="set-row"><span>Max Held-Out Drop (<span id="valRsiMaxDrop">0.01</span>)</span><input id="setRsiMaxDrop" type="range" min="0" max="0.2" step="0.005" /></div>
-                  <div class="set-row"><span>Latency Budget (ms)</span><input id="setRsiLatency" type="number" min="5" max="500" step="5" /></div>
-                  <div class="set-row"><span>Allow Prompt Evo</span><input id="setRsiPromptEvo" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Allow Verifier Synth</span><input id="setRsiVerifierSynth" type="checkbox" checked /></div>
-                  <div class="set-row"><span>Inference Provider</span><select id="setInferProvider"><option value="cpu_builtin">CPU Built-In</option><option value="switchgear">Switchgear</option><option value="ollama">Ollama</option><option value="openai_compatible">OpenAI-Compat</option><option value="openai">OpenAI</option></select></div>
-                  <div class="set-row"><span>Embedding Model</span><input id="setInferEmbedModel" type="text" /></div>
-                  <div class="set-row"><span>Reranker Model</span><input id="setInferRerankModel" type="text" /></div>
-                  <div class="set-row"><span>Inference API Base</span><input id="setInferApiBase" type="text" /></div>
-                  <div class="set-row"><span>Inference Timeout (s)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
-                  <div class="set-row"><span>Deadline Grace (h)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
-                  <div class="set-row"><span>Archive Period (yr)</span><input id="setRetYears" type="number" min="1" max="20" step="1" /></div>
-                  <div class="set-row"><span>Raw Retention (days)</span><input id="setRetRawDays" type="number" min="1" max="3650" step="5" /></div>
-                  <div class="set-row"><span>Min Value Score (<span id="valValueMinScore">0.15</span>)</span><input id="setValueMinScore" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-sec">// MASTERY GATE (LESSON PROMOTION)</div>
+                  <div class="set-row" data-tip="Min Successful Uses|Verified wins required before a lesson graduates to Basal Ganglia."><span>Min Successful Uses</span><input id="setMinSucc" type="number" min="1" max="15" /></div>
+                  <div class="set-row" data-tip="Min Separate Sessions|Distinct sessions required so single-session flukes don't graduate."><span>Min Separate Sessions</span><input id="setMinSess" type="number" min="1" max="10" /></div>
+                  <div class="set-row" data-tip="Min Trust Score|Minimum trust score required for Mastery Gate graduation."><span>Min Trust</span><input id="setMinTrust" type="number" min="0.1" max="0.99" step="0.05" /></div>
+                  <div class="set-row" data-tip="Max Failure Ratio|Maximum allowed failure ratio before blocking graduation or quarantining."><span>Max Fail Ratio (<span id="valMaxFailRatio">0.20</span>)</span><input id="setMaxFailRatio" type="range" min="0.05" max="0.95" step="0.05" /></div>
+                  <div class="set-row" data-tip="Quarantine Trust Threshold|Trust below this threshold quarantines a failing lesson in Amygdala."><span>Quarantine Trust</span><input id="setQuarThresh" type="number" min="0.05" max="0.7" step="0.05" /></div>
+                  <div class="set-sec">// SESSION WATCHER (AMBIENT EXTRACTION)</div>
+                  <div class="set-row" data-tip="Session Watcher|Passively watches local AI transcripts, scrubs secrets, and extracts lessons/alerts."><span>Session Watcher</span><input id="setAmbEnabled" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Watcher Poll Interval|Seconds between passive transcript scans."><span>Watcher Poll (s)</span><input id="setAmbPoll" type="number" min="3" max="3600" step="5" /></div>
+                  <div class="set-row" data-tip="Min Salience|Minimum heuristic importance required to store an ambient line."><span>Min Importance (<span id="valAmbSalience">0.55</span>)</span><input id="setAmbSalience" type="range" min="0" max="1.0" step="0.05" /></div>
+                  <div class="set-row" data-tip="Auto Extract Lessons|Extracts 'always/never/must' patterns as candidate lessons."><span>Auto Extract Lessons</span><input id="setAmbExtractLessons" type="checkbox" checked /></div>
+                  <div class="set-row" data-tip="Auto Extract Alerts|Extracts deadlines and reminders into Attention alerts."><span>Auto Extract Alerts</span><input id="setAmbExtractPokes" type="checkbox" checked /></div>
+                  <div class="set-row" data-tip="Auto Extract Failures|Extracts recurring failure signals into Failure Memory (SIM)."><span>Auto Extract Failures</span><input id="setAmbExtractSim" type="checkbox" checked /></div>
+                  <div class="set-sec">// BOUNDED OPTIMIZER (RSI)</div>
+                  <div class="set-row" data-tip="Enable Optimizer|Enables Bounded Continual RSI weight tuning with 5-gate validation."><span>Enable Optimizer</span><input id="setRsiEnabled" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Tune During Sleep|Runs recall weight optimization automatically during Sleep."><span>Tune During Sleep</span><input id="setRsiAutoSleep" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Auto-Apply Weights|Automatically applies 5-gate-approved CPU weight updates."><span>Auto-Apply Weights</span><input id="setRsiAutoApply" type="checkbox" /></div>
+                  <div class="set-row" data-tip="Max Held-Out Drop|Maximum tolerated drop on held-out recall benchmarks before rejecting a change."><span>Max Held-Out Drop (<span id="valRsiMaxDrop">0.01</span>)</span><input id="setRsiMaxDrop" type="range" min="0" max="0.2" step="0.005" /></div>
+                  <div class="set-row" data-tip="Latency Budget|Maximum recall p95 latency (ms) allowed by RSI gates."><span>Latency Budget (ms)</span><input id="setRsiLatency" type="number" min="5" max="500" step="5" /></div>
+                  <div class="set-row" data-tip="Allow Prompt Evolution|Permits RSI to propose prompt template refinements."><span>Allow Prompt Evo</span><input id="setRsiPromptEvo" type="checkbox" checked /></div>
+                  <div class="set-row" data-tip="Allow Verifier Synthesis|Permits RSI to synthesize verification checks for lessons."><span>Allow Verifier Synth</span><input id="setRsiVerifierSynth" type="checkbox" checked /></div>
+                  <div class="set-sec">// EMBEDDINGS &amp; RERANKER INFERENCE</div>
+                  <div class="set-row" data-tip="Inference Provider|Backend used for embedding and reranking memories."><span>Inference Provider</span><select id="setInferProvider"><option value="cpu_builtin">CPU Built-In</option><option value="switchgear">Switchgear</option><option value="ollama">Ollama</option><option value="openai_compatible">OpenAI-Compat</option><option value="openai">OpenAI</option></select></div>
+                  <div class="set-row" data-tip="Embedding Model|Model ID used to vectorize memories and queries."><span>Embedding Model</span><input id="setInferEmbedModel" type="text" /></div>
+                  <div class="set-row" data-tip="Reranker Model|Cross-encoder model ID used for Stage 2 recall reranking."><span>Reranker Model</span><input id="setInferRerankModel" type="text" /></div>
+                  <div class="set-row" data-tip="Inference API Base|Base URL for external embedding/reranking endpoints."><span>Inference API Base</span><input id="setInferApiBase" type="text" /></div>
+                  <div class="set-row" data-tip="Inference Timeout|Timeout in seconds for embedding/reranking HTTP calls."><span>Inference Timeout (s)</span><input id="setInferTimeout" type="number" min="5" max="120" step="5" /></div>
+                  <div class="set-sec">// RETENTION &amp; VALUE FILTER</div>
+                  <div class="set-row" data-tip="Deadline Grace Hours|Hours after a comet deadline expires before Microglia archives it."><span>Deadline Grace (h)</span><input id="setRetGrace" type="number" min="1" max="720" step="1" /></div>
+                  <div class="set-row" data-tip="Archive Period|Years of inactivity before cold items archive."><span>Archive Period (yr)</span><input id="setRetYears" type="number" min="1" max="20" step="1" /></div>
+                  <div class="set-row" data-tip="Raw Retention Days|Days before unpinned raw episodes decay."><span>Raw Retention (days)</span><input id="setRetRawDays" type="number" min="1" max="3650" step="5" /></div>
+                  <div class="set-row" data-tip="Min Value Score|Minimum value score for storing low-signal items."><span>Min Value Score (<span id="valValueMinScore">0.15</span>)</span><input id="setValueMinScore" type="range" min="0" max="1.0" step="0.05" /></div>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="set-foot">
-            <button id="btnSaveGlobalDefault" type="button" class="btn btn-accent">✓ Save Global Default</button>
-            <button id="btnResetDefaults" type="button" class="btn">↺ Reset Defaults</button>
-            <button id="btnBackupBrain" type="button" class="btn">⬇ Backup</button>
-            <button id="btnRestoreBrain" type="button" class="btn">⬆ Restore</button>
+            <button id="btnSaveGlobalDefault" type="button" class="btn btn-accent" data-tip="Save Global Default|Writes current settings as the default template for all future brains/projects.">✓ Save Global Default</button>
+            <button id="btnResetDefaults" type="button" class="btn" data-tip="Reset Defaults|Restores all settings in this brain to global defaults.">↺ Reset Defaults</button>
+            <button id="btnBackupBrain" type="button" class="btn" data-tip="Download Brain Backup|Exports a full .tar.gz snapshot of databases, media, and settings.">⬇ Backup</button>
+            <button id="btnRestoreBrain" type="button" class="btn" data-tip="Restore Brain Backup|Restores a brain snapshot from a .tar.gz archive.">⬆ Restore</button>
             <input id="restoreBackupInput" type="file" accept=".tar.gz,.tgz,.gz" class="hidden" />
           </div>
         </div>
@@ -650,9 +667,27 @@
       <section class="cp-pane hidden" data-cp-pane="dreamlab">
         <div class="cp-subpane" data-cp-subpane="runs">
           <div class="cp-card">
+            <div class="cp-card-title">How Dreaming Works</div>
+            <div id="dreamExplainerCard" class="dream-explainer">
+              <div><strong>Dreaming runs only on your Active Brains</strong> — inactive brains stay completely untouched until you activate them.</div>
+              <ul>
+                <li><strong>Consolidate &amp; Deduplicate:</strong> Merges near-duplicate memories, links related ideas, and promotes 3/3 verified lessons to Basal Ganglia.</li>
+                <li><strong>Collision Audit:</strong> Scans topic clusters for contradictions, limit collisions, or caveats and wires warning edges.</li>
+                <li><strong>Safe Proposals &amp; Rollback:</strong> Protected/pinned memories and repo fixes stay as Review Proposals, and every Dream run can be rolled back.</li>
+              </ul>
+              <div id="dreamActiveTargetsBadge" class="dream-targets-bar" data-tip="Active Dreaming Scope|Only brains marked Active run during Dreaming and overnight Auto-Sleep.">Active Dream Targets: loading…</div>
+              <div class="set-btn-row">
+                <button id="btnRunDreamActive" type="button" class="btn btn-sm btn-accent" data-tip="Dream Active Brains Now|Runs Sleep Consolidation + Collision Audit strictly across your Active Brains (skips all inactive brains).">✦ Dream Active Brains Now</button>
+                <button id="btnDreamAuditActive" type="button" class="btn btn-sm" data-tip="Collision Audit (Active Brains)|Runs the Cross-Chunk Collision Audit only on your Active Brains.">⚡ Collision Audit (Active)</button>
+                <button id="btnDreamChooseBrains" type="button" class="btn btn-sm" data-tip="Choose Active Brains|Opens Brains management so you can toggle which brains are Active or Inactive.">Manage Active Brains →</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="cp-card">
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <span class="cp-card-title">Dream Runs &amp; Rollback</span>
-              <button id="btnRefreshDreamRuns" class="btn btn-sm">↻ Refresh</button>
+              <button id="btnRefreshDreamRuns" class="btn btn-sm" data-tip="Refresh Dream Runs|Reloads recent Dream run history for the current view.">↻ Refresh</button>
             </div>
             <div id="dreamLabStatus" class="set-status"></div>
             <div id="dreamRunsList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -667,9 +702,9 @@
               <div class="poke-term-head">
                 <span><span id="sleepLogDot" class="poke-live-dot hidden"></span>Live Sleep Log</span>
                 <span class="poke-term-btns">
-                  <button id="btnExpandSleepLog" type="button" class="btn btn-sm">⤢ Expand</button>
-                  <button id="btnPopoutSleepLog" type="button" class="btn btn-sm">↗ Pop Out</button>
-                  <button id="btnToggleSleepLog" type="button" class="btn btn-sm">Hide</button>
+                  <button id="btnExpandSleepLog" type="button" class="btn btn-sm" data-tip="Expand Sleep Log|Opens the Sleep &amp; Dreaming log in the large modal viewer.">⤢ Expand</button>
+                  <button id="btnPopoutSleepLog" type="button" class="btn btn-sm" data-tip="Pop Out Sleep Log|Opens the live Sleep &amp; Dreaming log in a dedicated window.">↗ Pop Out</button>
+                  <button id="btnToggleSleepLog" type="button" class="btn btn-sm" data-tip="Hide Sleep Log|Collapses the inline log drawer.">Hide</button>
                 </span>
               </div>
               <pre id="sleepLogBox" class="poke-term"></pre>
@@ -694,22 +729,22 @@
                 </div>
                 <div style="display:flex;gap:6px;">
                   <button id="btnRetraceDrawer" class="btn btn-sm hidden"></button>
-                  <button id="btnRefreshTraces" class="btn btn-sm">↻</button>
-                  <button id="btnCloseRetrace" class="btn btn-sm cp-inline-hide">✕</button>
+                  <button id="btnRefreshTraces" class="btn btn-sm" data-tip="Refresh Recall Traces|Reloads recent recall paths from the server.">↻</button>
+                  <button id="btnCloseRetrace" class="btn btn-sm cp-inline-hide" data-tip="Close Retrace|Closes the Retrace panel.">✕</button>
                 </div>
               </div>
               <div id="rtListView" class="rt-view">
                 <div id="rtActiveBanner" class="rt-active-banner hidden">
                   <span id="rtActiveTitle" class="rt-active-title">Active Trace</span>
-                  <button id="btnRetraceResumeDetail" class="btn btn-sm btn-accent">Stops →</button>
+                  <button id="btnRetraceResumeDetail" class="btn btn-sm btn-accent" data-tip="Inspect Active Stops|Opens the step-by-step recall stop inspector.">Stops →</button>
                 </div>
-                <input id="rtFilter" class="rt-filter" type="search" placeholder="Filter calls…" autocomplete="off" />
+                <input id="rtFilter" class="rt-filter" type="search" placeholder="Filter calls…" autocomplete="off" data-tip="Filter Recall Calls|Filters captured recall traces by query text." />
                 <div id="rtCallList" class="rt-call-list"></div>
               </div>
               <div id="rtDetailView" class="rt-view hidden">
                 <div class="rt-detail-nav">
-                  <button id="btnRetraceBack" class="btn btn-sm">← All Calls</button>
-                  <button id="btnRetraceClear" class="btn btn-sm">✕ Exit Trace</button>
+                  <button id="btnRetraceBack" class="btn btn-sm" data-tip="Back to All Calls|Returns to the full list of recall traces.">← All Calls</button>
+                  <button id="btnRetraceClear" class="btn btn-sm" data-tip="Exit Trace|Stops the active Retrace flight and resets highlights.">✕ Exit Trace</button>
                 </div>
                 <div class="rt-summary-card">
                   <div id="rtDetailQuery" class="rt-detail-query"></div>
@@ -740,35 +775,56 @@
 
             <div class="cp-subpane" data-cp-subpane="list">
               <div id="brainsModalStatus" class="set-status"></div>
-              <div class="set-sec">// REGISTERED BRAINS</div>
+              <div class="set-sec">// REGISTERED BRAINS (ACTIVE = INCLUDED IN DREAMING)</div>
               <div id="brainsList" class="brains-list"></div>
               <div class="set-sec" style="margin-top:8px;">// PROJECT BRAINS</div>
               <div id="projectsList" class="brains-list"></div>
               <div class="brain-create-box">
                 <div class="brain-form-grid">
-                  <label class="brain-field brain-field-wide"><span>Project Folder Path</span><input id="newProjectPath" type="text" placeholder="/path/to/project" /></label>
-                  <label class="brain-field brain-field-wide"><span>Project Name (Optional)</span><input id="newProjectName" type="text" placeholder="Auto-detect" /></label>
+                  <label class="brain-field brain-field-wide" data-tip="Project Folder Path|Filesystem path to a repository or workspace to attach as a Project Brain."><span>Project Folder Path</span><input id="newProjectPath" type="text" placeholder="/path/to/project" /></label>
+                  <label class="brain-field brain-field-wide" data-tip="Project Display Name|Optional custom label for this project layer."><span>Project Name (Optional)</span><input id="newProjectName" type="text" placeholder="Auto-detect" /></label>
                 </div>
-                <div class="brain-form-foot"><button id="btnAddProject" class="btn btn-accent">Attach / Init Project</button></div>
+                <div class="brain-form-foot"><button id="btnAddProject" class="btn btn-accent" data-tip="Attach or Initialize Project|Registers or initializes .locira/ inside the folder as a Project Brain layer.">Attach / Init Project</button></div>
+              </div>
+            </div>
+
+            <div class="cp-subpane hidden" data-cp-subpane="merge">
+              <div class="set-sec">// MERGE MULTIPLE BRAINS</div>
+              <div id="mergeStatus" class="set-status">Select two or more brains to combine, or merge brains into an existing target.</div>
+              <div class="brain-create-box">
+                <div class="brain-sublabel">1. Select Source Brains to Merge From</div>
+                <div id="mergeSourceList" class="merge-list"></div>
+                <div class="brain-form-grid">
+                  <label class="brain-field" data-tip="Merge Into Existing Brain|Combine selected source brains into this destination brain."><span>Target Existing Brain</span><select id="mergeTargetSelect"></select></label>
+                  <label class="brain-field" data-tip="Or Create New Merged Brain|Leave blank to merge into the existing target above, or type a name to create a brand-new brain."><span>Or New Brain Name</span><input id="mergeNewName" type="text" placeholder="e.g. Engineering Master" /></label>
+                  <label class="brain-field brain-field-wide" data-tip="New Brain Description|Optional description if creating a new merged brain."><span>New Brain Description (Optional)</span><input id="mergeNewDesc" type="text" placeholder="Combined knowledge vault" /></label>
+                </div>
+                <div class="brain-form-foot">
+                  <div class="brain-toggles">
+                    <label class="brain-chk" data-tip="Preserve Graduated Playbooks|Keeps graduated Basal Ganglia playbooks as graduated instead of resetting to probationary."><input id="mergeTrustGraduated" type="checkbox" checked /><span>Trust Graduated</span></label>
+                    <label class="brain-chk" data-tip="Delete Source Brains After Merge|Permanently deletes non-core source brain directories after all memories are imported cleanly."><input id="mergeDeleteSources" type="checkbox" /><span>Delete Sources After</span></label>
+                  </div>
+                  <button id="btnMergeBrains" class="btn btn-accent" data-tip="Run Brain Merge|Deduplicates and merges memories from all selected source brains into the target brain.">Merge Selected Brains</button>
+                </div>
               </div>
             </div>
 
             <div class="cp-subpane hidden" data-cp-subpane="packs">
               <div style="display:flex;align-items:center;justify-content:space-between;">
                 <div class="set-sec" style="margin:0;">// .CTXPACK PLUGINS</div>
-                <button id="btnExportPack" class="btn btn-sm">⬇ Export .ctxpack</button>
+                <button id="btnExportPack" class="btn btn-sm" data-tip="Export .ctxpack Bundle|Exports the active brain into a portable, SHA-256 verified .ctxpack file.">⬇ Export .ctxpack</button>
               </div>
               <div class="brain-create-box">
                 <div class="brain-form-grid">
-                  <label class="brain-field brain-field-wide"><span>Pack Path or URL</span><input id="packSourceInput" type="text" /></label>
-                  <label class="brain-field"><span>Upload File</span><input id="packFileInput" type="file" accept=".ctxpack,.gz" /></label>
-                  <label class="brain-field"><span>Mode</span><select id="packInstallMode"><option value="sub-brain">Sub-Brain</option><option value="merge">Merge</option></select></label>
-                  <label class="brain-field"><span>Name</span><input id="packInstallName" type="text" /></label>
-                  <label class="brain-field"><span>Tags (CSV)</span><input id="packInstallTags" type="text" /></label>
+                  <label class="brain-field brain-field-wide" data-tip="Pack Path or URL|Local file path or HTTP(S) URL to a .ctxpack bundle."><span>Pack Path or URL</span><input id="packSourceInput" type="text" /></label>
+                  <label class="brain-field" data-tip="Upload .ctxpack File|Pick a local .ctxpack archive from disk."><span>Upload File</span><input id="packFileInput" type="file" accept=".ctxpack,.gz" /></label>
+                  <label class="brain-field" data-tip="Install Mode|Sub-Brain installs as an isolated tag-routed layer; Merge blends directly into the active brain."><span>Mode</span><select id="packInstallMode"><option value="sub-brain">Sub-Brain</option><option value="merge">Merge</option></select></label>
+                  <label class="brain-field" data-tip="Pack / Sub-Brain Name|Display name for the imported pack."><span>Name</span><input id="packInstallName" type="text" /></label>
+                  <label class="brain-field" data-tip="Trigger Tags|Comma-separated keywords that route queries to this sub-brain."><span>Tags (CSV)</span><input id="packInstallTags" type="text" /></label>
                 </div>
                 <div class="brain-form-foot">
-                  <label class="brain-chk"><input id="packTrustGraduated" type="checkbox" checked /><span>Trust Graduated</span></label>
-                  <button id="btnInstallPack" class="btn btn-accent">⬆ Install Pack</button>
+                  <label class="brain-chk" data-tip="Trust Graduated Playbooks|Preserves graduated status for playbooks inside this .ctxpack."><input id="packTrustGraduated" type="checkbox" checked /><span>Trust Graduated</span></label>
+                  <button id="btnInstallPack" class="btn btn-accent" data-tip="Install .ctxpack|Imports the selected .ctxpack bundle.">⬆ Install Pack</button>
                 </div>
               </div>
             </div>
@@ -777,18 +833,19 @@
               <div class="set-sec">// CREATE AGENT BRAIN</div>
               <div class="brain-create-box">
                 <div class="brain-form-grid">
-                  <label class="brain-field"><span>Name</span><input id="newBrainName" type="text" /></label>
-                  <label class="brain-field"><span>Description</span><input id="newBrainDesc" type="text" /></label>
-                  <label class="brain-field brain-field-wide"><span>Folder (Optional)</span><input id="newBrainPath" type="text" /></label>
+                  <label class="brain-field" data-tip="Brain Name|Human-readable name and slug ID for the new isolated brain."><span>Name</span><input id="newBrainName" type="text" /></label>
+                  <label class="brain-field" data-tip="Description|Domain summary (also informs the system-noise contamination guard)."><span>Description</span><input id="newBrainDesc" type="text" /></label>
+                  <label class="brain-field brain-field-wide" data-tip="Custom Folder Path|Optional path on disk; defaults to ~/.locira-&lt;id&gt;."><span>Folder (Optional)</span><input id="newBrainPath" type="text" /></label>
                 </div>
                 <div class="brain-sublabel">Connect Hermes Profiles</div>
                 <div id="newBrainProfiles" class="brain-profile-grid"></div>
                 <div class="brain-form-foot">
                   <div class="brain-toggles">
-                    <label class="brain-chk"><input id="newBrainIsolated" type="checkbox" checked /><span>0700 Private</span></label>
-                    <label class="brain-chk"><input id="newBrainSyncTurns" type="checkbox" checked /><span>Sync Turns</span></label>
+                    <label class="brain-chk" data-tip="0700 Private Folder|Restricts folder permissions to owner-only (0700)."><input id="newBrainIsolated" type="checkbox" checked /><span>0700 Private</span></label>
+                    <label class="brain-chk" data-tip="Sync Turns|Automatically logs Hermes conversation turns into this brain."><input id="newBrainSyncTurns" type="checkbox" checked /><span>Sync Turns</span></label>
+                    <label class="brain-chk" data-tip="System Noise Guard|Blocks host OS, GPU, and Locira harness errors from contaminating this domain brain."><input id="newBrainBlockNoise" type="checkbox" checked /><span>Block System Noise</span></label>
                   </div>
-                  <button id="btnCreateBrain" class="btn btn-accent">Create Brain</button>
+                  <button id="btnCreateBrain" class="btn btn-accent" data-tip="Create New Brain|Creates the isolated brain directory, initializes SQLite, and switches to it.">Create Brain</button>
                 </div>
               </div>
             </div>
@@ -818,22 +875,22 @@
   <!-- Retrace Cinema Flight Bar (only visible while playing a Retrace ride) -->
   <div id="retraceBar" class="glass hidden">
     <div class="rt-bar-group">
-      <span id="rtBarLead" class="rt-lead-badge">★ 0 stops</span>
-      <button id="rtBarPlay" class="btn btn-sm btn-accent">▶ Play</button>
-      <button id="rtBarStop" class="btn btn-sm">■ Stop</button>
-      <input id="rtScrub" type="range" min="0" max="1000" value="0" />
+      <span id="rtBarLead" class="rt-lead-badge" data-tip="Recall Flight Stops|Number of memories visited along this recall path.">★ 0 stops</span>
+      <button id="rtBarPlay" class="btn btn-sm btn-accent" data-tip="Play / Pause Flight|Starts or pauses the 3D Retrace camera ride.">▶ Play</button>
+      <button id="rtBarStop" class="btn btn-sm" data-tip="Stop Flight|Resets the Retrace playback to the beginning.">■ Stop</button>
+      <input id="rtScrub" type="range" min="0" max="1000" value="0" data-tip="Timeline Scrubber|Drag to jump to any step in the recall flight." />
       <span id="rtNowLabel" class="rt-now-label">Ready</span>
     </div>
     <span class="hud-sep"></span>
     <div class="rt-bar-group">
-      <label class="rt-bar-speed"><span>Speed</span><input id="rtSpeedSlider" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /><b id="rtSpeedVal">0.50×</b></label>
-      <button id="rtBarCam" class="btn btn-sm">Ride Along</button>
-      <button id="rtBarLines" class="btn btn-sm btn-toggle-on">Lines: On</button>
-      <button id="rtBarLoop" class="btn btn-sm">Loop: Off</button>
-      <button id="rtBarCenter" class="btn btn-sm">Recenter</button>
-      <button id="rtBarMute" class="btn btn-sm">🔊 Audio</button>
-      <button id="rtBarDrawer" class="btn btn-sm">Calls</button>
-      <button id="rtBarExit" class="btn btn-sm">✕ Exit</button>
+      <label class="rt-bar-speed" data-tip="Flight Speed|Adjusts playback speed multiplier."><span>Speed</span><input id="rtSpeedSlider" type="range" min="0.1" max="2.0" step="0.05" value="0.5" /><b id="rtSpeedVal">0.50×</b></label>
+      <button id="rtBarCam" class="btn btn-sm" data-tip="Camera Mode|Switch between Ride Along Path and Free Orbit Camera.">Ride Along</button>
+      <button id="rtBarLines" class="btn btn-sm btn-toggle-on" data-tip="Signal Arcs|Toggles glowing signal lines connecting regions.">Lines: On</button>
+      <button id="rtBarLoop" class="btn btn-sm" data-tip="Loop Flight|Repeats this recall flight continuously.">Loop: Off</button>
+      <button id="rtBarCenter" class="btn btn-sm" data-tip="Recenter View|Re-centers the camera on the active brain.">Recenter</button>
+      <button id="rtBarMute" class="btn btn-sm" data-tip="Toggle Spatial Audio|Mutes or unmutes WebAudio synth chimes during flight.">🔊 Audio</button>
+      <button id="rtBarDrawer" class="btn btn-sm" data-tip="Recall Calls List|Opens the Retrace calls drawer.">Calls</button>
+      <button id="rtBarExit" class="btn btn-sm" data-tip="Exit Retrace|Leaves Cinema mode and restores normal brain navigation.">✕ Exit</button>
     </div>
   </div>
 
@@ -841,12 +898,12 @@
     <div class="log-modal-head">
       <div class="log-modal-title-wrap"><span id="logModalDot" class="poke-live-dot hidden"></span><span id="logModalTitle">Live Terminal Output</span></div>
       <div class="log-modal-tools">
-        <label class="log-modal-chk"><input id="logModalAutoScroll" type="checkbox" checked /> Auto-scroll</label>
-        <button id="logModalFontDown" type="button" class="btn btn-sm">A-</button>
-        <button id="logModalFontUp" type="button" class="btn btn-sm">A+</button>
-        <button id="logModalCopy" type="button" class="btn btn-sm">Copy</button>
-        <button id="logModalPopout" type="button" class="btn btn-sm">↗ Pop Out</button>
-        <button id="logModalClose" type="button" class="btn btn-sm">✕ Close</button>
+        <label class="log-modal-chk" data-tip="Auto-Scroll Log|Automatically scrolls to the bottom as new terminal lines stream in."><input id="logModalAutoScroll" type="checkbox" checked /> Auto-scroll</label>
+        <button id="logModalFontDown" type="button" class="btn btn-sm" data-tip="Decrease Font Size|Makes terminal text smaller.">A-</button>
+        <button id="logModalFontUp" type="button" class="btn btn-sm" data-tip="Increase Font Size|Makes terminal text larger.">A+</button>
+        <button id="logModalCopy" type="button" class="btn btn-sm" data-tip="Copy Terminal Log|Copies the full displayed terminal output to clipboard.">Copy</button>
+        <button id="logModalPopout" type="button" class="btn btn-sm" data-tip="Pop Out Browser Window|Opens this live terminal log in a standalone resizable window.">↗ Pop Out</button>
+        <button id="logModalClose" type="button" class="btn btn-sm" data-tip="Close Terminal Modal|Closes the expanded terminal viewer.">✕ Close</button>
       </div>
     </div>
     <pre id="logModalBody" class="log-modal-term">Loading log…</pre>

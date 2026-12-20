@@ -18,12 +18,44 @@ pub struct BrainEntry {
     pub isolated: bool,
     #[serde(default)]
     pub created_at: i64,
+    #[serde(default)]
+    pub block_system_noise: bool,
+    #[serde(default)]
+    pub domain_keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BrainRegistryFile {
     #[serde(default)]
     pub brains: Vec<BrainEntry>,
+    #[serde(default)]
+    pub active_brains: Vec<String>,
+    #[serde(default)]
+    pub ignored_brains: Vec<String>,
+}
+
+impl BrainRegistryFile {
+    pub fn normalized_active_brains(&self) -> Vec<String> {
+        let valid_ids: BTreeSet<&str> = self.brains.iter().map(|b| b.id.as_str()).collect();
+        let mut out: Vec<String> = Vec::new();
+        for id in &self.active_brains {
+            if valid_ids.contains(id.as_str()) && !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        if out.is_empty() {
+            if valid_ids.contains("core") {
+                out.push("core".to_string());
+            } else if let Some(first) = self.brains.first() {
+                out.push(first.id.clone());
+            }
+        }
+        out
+    }
+
+    pub fn is_active(&self, id: &str) -> bool {
+        self.normalized_active_brains().iter().any(|x| x == id)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +87,12 @@ pub struct CreateBrainRequest {
     pub hermes_profiles: Vec<String>,
     #[serde(default)]
     pub sync_turns: Option<bool>,
+    #[serde(default)]
+    pub active: Option<bool>,
+    #[serde(default)]
+    pub block_system_noise: Option<bool>,
+    #[serde(default)]
+    pub domain_keywords: Option<Vec<String>>,
 }
 
 /// Validate and normalize a brain identifier slug (`[a-z0-9][a-z0-9_-]{0,39}`).
@@ -499,6 +537,8 @@ pub fn load_or_init_registry_in(primary_home: &Path, user_home: &Path) -> Result
                 agents: Vec::new(),
                 isolated: false,
                 created_at: now,
+                block_system_noise: false,
+                domain_keywords: Vec::new(),
             },
         );
         dirty = true;
@@ -529,6 +569,13 @@ pub fn load_or_init_registry_in(primary_home: &Path, user_home: &Path) -> Result
             discovered.sort_by(|a, b| a.0.cmp(&b.0));
             for (slug, p) in discovered {
                 let norm_p = normalize_path(&p);
+                let norm_p_str = norm_p.to_string_lossy().to_string();
+                let ignored = reg.ignored_brains.iter().any(|ig| {
+                    ig == &slug || normalize_path(Path::new(ig)) == norm_p || ig == &norm_p_str
+                });
+                if ignored {
+                    continue;
+                }
                 let already = reg.brains.iter().any(|b| {
                     b.id == slug || normalize_path(Path::new(&b.path)) == norm_p
                 });
@@ -541,11 +588,19 @@ pub fn load_or_init_registry_in(primary_home: &Path, user_home: &Path) -> Result
                         agents: Vec::new(),
                         isolated: true,
                         created_at: now,
+                        block_system_noise: true,
+                        domain_keywords: Vec::new(),
                     });
                     dirty = true;
                 }
             }
         }
+    }
+
+    let normalized_active = reg.normalized_active_brains();
+    if reg.active_brains != normalized_active {
+        reg.active_brains = normalized_active;
+        dirty = true;
     }
 
     // Refresh `hermes:<profile>` agent tags from actual Hermes configs
@@ -679,7 +734,17 @@ pub fn create_brain_in(
             .collect(),
         isolated,
         created_at: Utc::now().timestamp(),
+        block_system_noise: req.block_system_noise.unwrap_or(isolated),
+        domain_keywords: req.domain_keywords.unwrap_or_default(),
     };
+    let norm_bp = normalize_path(&brain_path);
+    let norm_bp_str = norm_bp.to_string_lossy().to_string();
+    reg.ignored_brains.retain(|ig| {
+        ig != &id && normalize_path(Path::new(ig)) != norm_bp && ig != &norm_bp_str
+    });
+    if req.active == Some(true) && !reg.active_brains.contains(&id) {
+        reg.active_brains.push(id.clone());
+    }
     reg.brains.push(entry);
     save_registry(primary_home, &reg)?;
 
@@ -766,6 +831,187 @@ pub fn rename_brain_in(
     Ok(updated)
 }
 
+pub fn set_brain_active(
+    primary_home: &Path,
+    brain_id: &str,
+    active: bool,
+) -> Result<Vec<String>> {
+    set_brain_active_in(primary_home, &user_home_dir(), brain_id, active)
+}
+
+pub fn set_brain_active_in(
+    primary_home: &Path,
+    user_home: &Path,
+    brain_id: &str,
+    active: bool,
+) -> Result<Vec<String>> {
+    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+    if !reg.brains.iter().any(|b| b.id == brain_id) {
+        bail!("Unknown brain '{brain_id}'");
+    }
+    let mut active_list = reg.normalized_active_brains();
+    if active {
+        if !active_list.iter().any(|x| x == brain_id) {
+            active_list.push(brain_id.to_string());
+        }
+    } else {
+        if active_list.len() <= 1 && active_list.iter().any(|x| x == brain_id) {
+            bail!("At least one brain must remain active");
+        }
+        active_list.retain(|x| x != brain_id);
+    }
+    reg.active_brains = active_list.clone();
+    save_registry(primary_home, &reg)?;
+    Ok(active_list)
+}
+
+pub fn set_active_brains(primary_home: &Path, ids: &[String]) -> Result<Vec<String>> {
+    set_active_brains_in(primary_home, &user_home_dir(), ids)
+}
+
+pub fn set_active_brains_in(
+    primary_home: &Path,
+    user_home: &Path,
+    ids: &[String],
+) -> Result<Vec<String>> {
+    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+    let valid: BTreeSet<&str> = reg.brains.iter().map(|b| b.id.as_str()).collect();
+    let mut next = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if !valid.contains(id) {
+            bail!("Unknown brain '{id}'");
+        }
+        if !next.iter().any(|x| x == id) {
+            next.push(id.to_string());
+        }
+    }
+    if next.is_empty() {
+        bail!("At least one brain must remain active");
+    }
+    reg.active_brains = next.clone();
+    save_registry(primary_home, &reg)?;
+    Ok(next)
+}
+
+pub fn update_brain_guard(
+    primary_home: &Path,
+    brain_id: &str,
+    block_system_noise: bool,
+    domain_keywords: Option<Vec<String>>,
+) -> Result<BrainEntry> {
+    update_brain_guard_in(
+        primary_home,
+        &user_home_dir(),
+        brain_id,
+        block_system_noise,
+        domain_keywords,
+    )
+}
+
+pub fn update_brain_guard_in(
+    primary_home: &Path,
+    user_home: &Path,
+    brain_id: &str,
+    block_system_noise: bool,
+    domain_keywords: Option<Vec<String>>,
+) -> Result<BrainEntry> {
+    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+    let entry = reg
+        .brains
+        .iter_mut()
+        .find(|b| b.id == brain_id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
+    entry.block_system_noise = block_system_noise;
+    if let Some(kws) = domain_keywords {
+        entry.domain_keywords = kws
+            .into_iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
+    }
+    let updated = entry.clone();
+    save_registry(primary_home, &reg)?;
+    Ok(updated)
+}
+
+pub fn delete_brain(
+    primary_home: &Path,
+    brain_id: &str,
+    delete_files: bool,
+) -> Result<(BrainEntry, bool)> {
+    delete_brain_in(primary_home, &user_home_dir(), brain_id, delete_files)
+}
+
+pub fn delete_brain_in(
+    primary_home: &Path,
+    user_home: &Path,
+    brain_id: &str,
+    delete_files: bool,
+) -> Result<(BrainEntry, bool)> {
+    if brain_id == "core" {
+        bail!("Cannot delete or unregister the primary 'core' brain");
+    }
+    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
+    let pos = reg
+        .brains
+        .iter()
+        .position(|b| b.id == brain_id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
+    let removed = reg.brains.remove(pos);
+    reg.active_brains.retain(|x| x != brain_id);
+    if reg.active_brains.is_empty() && reg.brains.iter().any(|b| b.id == "core") {
+        reg.active_brains.push("core".to_string());
+    }
+
+    let target_path = PathBuf::from(&removed.path);
+    let norm_target = normalize_path(&target_path);
+    let norm_primary = normalize_path(primary_home);
+    let norm_user = normalize_path(user_home);
+
+    let mut deleted_files = false;
+    if delete_files {
+        if norm_target == Path::new("/") || norm_target == norm_user || norm_target == norm_primary {
+            bail!("Refusing to delete protected directory {}", norm_target.display());
+        }
+        let is_sibling_locira = target_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.starts_with(".locira-"))
+            .unwrap_or(false);
+        let has_brain_db = target_path.join("permanent").join("brain.db").is_file()
+            || target_path.join("permanent").is_dir();
+        if !is_sibling_locira && !has_brain_db {
+            bail!(
+                "Refusing to delete directory without brain store signature: {}",
+                target_path.display()
+            );
+        }
+        if target_path.exists() {
+            std::fs::remove_dir_all(&target_path)
+                .with_context(|| format!("remove brain directory {}", target_path.display()))?;
+            deleted_files = true;
+        }
+        let norm_str = norm_target.to_string_lossy().to_string();
+        reg.ignored_brains
+            .retain(|ig| ig != &removed.id && ig != &norm_str);
+    } else {
+        if !reg.ignored_brains.iter().any(|x| x == &removed.id) {
+            reg.ignored_brains.push(removed.id.clone());
+        }
+        let norm_str = norm_target.to_string_lossy().to_string();
+        if !reg.ignored_brains.iter().any(|x| x == &norm_str) {
+            reg.ignored_brains.push(norm_str);
+        }
+    }
+
+    save_registry(primary_home, &reg)?;
+    Ok((removed, deleted_files))
+}
+
 pub fn unregister_brain(primary_home: &Path, brain_id: &str) -> Result<BrainEntry> {
     unregister_brain_in(primary_home, &user_home_dir(), brain_id)
 }
@@ -775,18 +1021,49 @@ pub fn unregister_brain_in(
     user_home: &Path,
     brain_id: &str,
 ) -> Result<BrainEntry> {
-    if brain_id == "core" {
-        bail!("Cannot unregister the primary 'core' brain");
-    }
-    let mut reg = load_or_init_registry_in(primary_home, user_home)?;
-    let pos = reg
-        .brains
-        .iter()
-        .position(|b| b.id == brain_id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown brain '{brain_id}'"))?;
-    let removed = reg.brains.remove(pos);
-    save_registry(primary_home, &reg)?;
+    let (removed, _) = delete_brain_in(primary_home, user_home, brain_id, false)?;
     Ok(removed)
+}
+
+/// Resolve `(brain_id, display_name)` for a given `locira_home` directory against `primary_home`'s registry.
+pub fn resolve_brain_identity(primary_home: &Path, locira_home: &Path) -> (String, String) {
+    let norm_target = normalize_path(locira_home);
+    if let Ok(reg) = load_or_init_registry(primary_home) {
+        if let Some(entry) = reg
+            .brains
+            .iter()
+            .find(|b| normalize_path(Path::new(&b.path)) == norm_target)
+        {
+            return (entry.id.clone(), entry.name.clone());
+        }
+    }
+    let norm_primary = normalize_path(primary_home);
+    if norm_target == norm_primary {
+        return ("core".to_string(), "Core".to_string());
+    }
+    if locira_home.file_name().and_then(|s| s.to_str()) == Some("locira_home") {
+        if let Some(parent) = locira_home.parent() {
+            let grand_is_brains = parent
+                .parent()
+                .and_then(|g| g.file_name())
+                .and_then(|s| s.to_str())
+                == Some("brains");
+            if grand_is_brains {
+                if let Some(slug) = parent.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()) {
+                    return (
+                        format!("trainer:{slug}"),
+                        format!("Trainer: {}", title_case_slug(slug)),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(fname) = locira_home.file_name().and_then(|s| s.to_str()) {
+        if let Some(slug) = fname.strip_prefix(".locira-").filter(|s| !s.is_empty()) {
+            return (slug.to_string(), title_case_slug(slug));
+        }
+    }
+    ("core".to_string(), "Core".to_string())
 }
 
 #[cfg(test)]
@@ -848,6 +1125,7 @@ mod tests {
                 isolated: Some(true),
                 hermes_profiles: vec!["health".to_string()],
                 sync_turns: Some(false),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -907,6 +1185,7 @@ mod tests {
                 isolated: Some(true),
                 hermes_profiles: Vec::new(),
                 sync_turns: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -927,6 +1206,98 @@ mod tests {
         let reloaded = load_or_init_registry_in(&primary, &user_home).unwrap();
         let entry = reloaded.brains.iter().find(|b| b.id == "physics").unwrap();
         assert_eq!(entry.name, "Quantum & Relativity");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn active_brains_guard_and_delete_behave_correctly() {
+        let base = std::env::temp_dir().join(format!("locira_brain_ops_{}", uuid::Uuid::now_v7()));
+        let user_home = base.join("home");
+        let primary = user_home.join(".locira");
+        std::fs::create_dir_all(&primary).unwrap();
+
+        let reg0 = load_or_init_registry_in(&primary, &user_home).unwrap();
+        assert_eq!(reg0.normalized_active_brains(), vec!["core".to_string()]);
+
+        let _ = create_brain_in(
+            &primary,
+            &user_home,
+            CreateBrainRequest {
+                id: "cad".to_string(),
+                name: Some("CAD Brain".to_string()),
+                description: Some("CadQuery & OCCT".to_string()),
+                isolated: Some(true),
+                active: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        std::fs::create_dir_all(user_home.join(".locira-cad").join("permanent")).unwrap();
+
+        let reg1 = load_or_init_registry_in(&primary, &user_home).unwrap();
+        assert!(reg1.is_active("core"));
+        assert!(reg1.is_active("cad"));
+
+        // Can deactivate core while cad stays active, but cannot deactivate the last active brain
+        let active_after = set_brain_active_in(&primary, &user_home, "core", false).unwrap();
+        assert_eq!(active_after, vec!["cad".to_string()]);
+        assert!(set_brain_active_in(&primary, &user_home, "cad", false).is_err());
+
+        let active_set = set_active_brains_in(&primary, &user_home, &["core".into(), "cad".into()]).unwrap();
+        assert_eq!(active_set, vec!["core".to_string(), "cad".to_string()]);
+
+        // Guard update
+        let guarded = update_brain_guard_in(
+            &primary,
+            &user_home,
+            "cad",
+            true,
+            Some(vec!["cadquery".into(), "occt".into()]),
+        )
+        .unwrap();
+        assert!(guarded.block_system_noise);
+        assert_eq!(guarded.domain_keywords, vec!["cadquery", "occt"]);
+
+        // Unregister (delete_files=false): files stay on disk, and reload does NOT re-discover
+        let (unreg, del_files) = delete_brain_in(&primary, &user_home, "cad", false).unwrap();
+        assert_eq!(unreg.id, "cad");
+        assert!(!del_files);
+        assert!(user_home.join(".locira-cad").is_dir());
+        let reg_after_unreg = load_or_init_registry_in(&primary, &user_home).unwrap();
+        assert!(!reg_after_unreg.brains.iter().any(|b| b.id == "cad"));
+
+        // Re-create & delete permanently (delete_files=true)
+        let _ = create_brain_in(
+            &primary,
+            &user_home,
+            CreateBrainRequest {
+                id: "temp-del".to_string(),
+                name: Some("Temp Delete".to_string()),
+                isolated: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(user_home.join(".locira-temp-del").is_dir());
+        let (_, del_perm) = delete_brain_in(&primary, &user_home, "temp-del", true).unwrap();
+        assert!(del_perm);
+        assert!(!user_home.join(".locira-temp-del").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_brain_identity_identifies_trainer_homes() {
+        let base = std::env::temp_dir().join(format!("locira_trainer_id_{}", uuid::Uuid::now_v7()));
+        let primary = base.join("home").join(".locira");
+        let trainer_home = base.join("trainer").join("brains").join("food").join("locira_home");
+        std::fs::create_dir_all(&primary).unwrap();
+        std::fs::create_dir_all(&trainer_home).unwrap();
+
+        let (bid, bname) = resolve_brain_identity(&primary, &trainer_home);
+        assert_eq!(bid, "trainer:food");
+        assert_eq!(bname, "Trainer: Food");
 
         let _ = std::fs::remove_dir_all(&base);
     }

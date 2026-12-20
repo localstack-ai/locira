@@ -1428,6 +1428,18 @@ pub enum TelemetryEvent {
         item_id: i64,
         brain_region: BrainRegion,
         title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        brain_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        brain_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item_uid: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        store_target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_uid: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_name: Option<String>,
     },
     LessonProgress {
         item_id: i64,

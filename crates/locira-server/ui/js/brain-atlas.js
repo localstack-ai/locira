@@ -1046,6 +1046,7 @@
       var layoutTransitioning = false;
       var nodes = [];
       var nodeById = {};
+      var nodeByUid = {};
       var nodesByRawId = {};
       var lastEdges = [];
       var hasInitializedCamera = false;
@@ -1459,6 +1460,7 @@
         lastEdges = data.edges || [];
         nodes = [];
         nodeById = {};
+        nodeByUid = {};
         nodesByRawId = {};
         fireMap = {};
         litNodeMap = {};
@@ -1562,6 +1564,7 @@
           };
           nodes.push(node);
           nodeById[it.id] = node;
+          if (it.uid) nodeByUid[it.uid] = node;
           var rawKey = Math.abs(Number(it.id)) % 1000000000;
           if (!nodesByRawId[rawKey]) nodesByRawId[rawKey] = [];
           nodesByRawId[rawKey].push(node);
@@ -2278,6 +2281,7 @@
           renderer.setSize(window.innerWidth, window.innerHeight);
         },
         getNodeById: function (id) { return resolveNodesForId(id)[0] || null; },
+        getNodeByUid: function (uid) { return (uid && nodeByUid[uid]) || null; },
         getAllNodes: function () { return nodes; },
         setRetraceController: function (ctrl) {
           retraceCtrl = ctrl || null;

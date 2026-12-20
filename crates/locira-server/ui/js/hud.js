@@ -147,6 +147,7 @@
     liveTraceBuf: {},
     playbackSpeed: 1.0,
     brains: [],
+    activeBrains: [],
     projects: [],
     permanentCounts: { items: 0, links: 0 },
     activeStartupProject: null,
@@ -164,6 +165,8 @@
     memPopupTimer: null,
     openControlPanel: null,
     closeControlPanel: null,
+    openLogModal: null,
+    openLogPopout: null,
     panelSubtabs: { review: "proposals", dreamlab: "runs", settings: "dream", retrace: "calls", brains: "list" },
     curiosityCards: {},
     dismissedCuriosityKeys: {},
@@ -173,6 +176,11 @@
     topBriefPinned: false,
     topBriefHideTimer: null,
     updateTopInfoBar: null,
+    refreshBrainsList: null,
+    refreshProjectsList: null,
+    applyActiveLayers: null,
+    switchBrain: null,
+    updateBrainLayersLabel: null,
     refreshDebounceTimer: null,
     pendingBrainRefresh: false,
     pendingBrainRefreshEv: null,
@@ -1119,6 +1127,18 @@
     }
   }
 
+  function findNodeForEvent(opts) {
+    if (!state.brain || !opts) return null;
+    if (opts.itemUid && state.brain.getNodeByUid) {
+      var byUid = state.brain.getNodeByUid(opts.itemUid);
+      if (byUid) return byUid;
+    }
+    if (opts.itemId != null && state.brain.getNodeById) {
+      return state.brain.getNodeById(opts.itemId);
+    }
+    return null;
+  }
+
   function showEventNotification(opts) {
     var stack = $("eventToastStack");
     if (!stack || !opts) return null;
@@ -1167,22 +1187,41 @@
       det.textContent = opts.detail;
       body.appendChild(det);
     }
-    if (opts.itemId != null) {
+    if (opts.itemId != null || opts.itemUid) {
       var actRow = document.createElement("div");
       actRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;";
       var bFly = document.createElement("button");
       bFly.type = "button";
       bFly.className = "btn btn-sm btn-accent";
-      bFly.textContent = "Inspect in 3D";
+      bFly.textContent = opts.actionLabel || "Inspect in 3D";
       bFly.onclick = function (e) {
         e.stopPropagation();
-        if (state.brain && state.brain.getAllNodes) {
-          var nd = state.brain.getAllNodes().find(function (n) { return n.item && n.item.id === opts.itemId; });
-          if (nd) {
-            if (state.brain.flyTo) state.brain.flyTo(nd);
-            renderPopup(nd, { expanded: true });
-          }
+        function focusNode(nd) {
+          if (!nd) return false;
+          if (state.brain && state.brain.flyTo) state.brain.flyTo(nd);
+          renderPopup(nd, { expanded: true });
+          return true;
         }
+        var curBrain = FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core";
+        var needSwitchBrain = opts.brainId && opts.brainId !== curBrain && state.switchBrain;
+        var step = needSwitchBrain ? state.switchBrain(opts.brainId) : Promise.resolve();
+        step.then(function () {
+          if (opts.targetLayerId && FG.api && FG.api.getActiveLayers && FG.api.getActiveLayers().indexOf(opts.targetLayerId) === -1) {
+            var nextLayers = FG.api.getActiveLayers().concat([opts.targetLayerId]);
+            var ensureProj = state.refreshProjectsList ? state.refreshProjectsList({ skipReload: true }) : Promise.resolve();
+            return ensureProj.then(function () {
+              if (state.applyActiveLayers) return state.applyActiveLayers(nextLayers);
+              FG.api.setActiveLayers(nextLayers);
+              return loadBrain(state.filters.priv, { preserveCamera: true });
+            });
+          }
+        }).then(function () {
+          var nd = findNodeForEvent(opts);
+          if (focusNode(nd)) return;
+          return loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
+            focusNode(findNodeForEvent(opts));
+          });
+        });
       };
       actRow.appendChild(bFly);
       body.appendChild(actRow);
@@ -1271,15 +1310,24 @@
 
     var headActs = document.createElement("div");
     headActs.className = "cur-float-head-acts";
+    var btnPopout = null;
+    if (opts.pokeId != null) {
+      btnPopout = document.createElement("button");
+      btnPopout.type = "button";
+      btnPopout.className = "ev-toast-close";
+      btnPopout.textContent = "↗";
+      btnPopout.setAttribute("data-tip", "Pop Out Terminal|Opens this worker's live terminal stream in a larger standalone window.");
+      headActs.appendChild(btnPopout);
+    }
     var btnToggle = document.createElement("button");
     btnToggle.type = "button";
     btnToggle.className = "ev-toast-close";
-    btnToggle.title = "Expand or Collapse";
+    btnToggle.setAttribute("data-tip", "Expand / Collapse Card|Shows or hides the inline live terminal log and task actions.");
     btnToggle.textContent = "⤢";
     var btnCancel = document.createElement("button");
     btnCancel.type = "button";
     btnCancel.className = "ev-toast-close";
-    btnCancel.title = "Cancel / Dismiss";
+    btnCancel.setAttribute("data-tip", "Cancel / Dismiss Task|Marks this curiosity task done and removes the card.");
     btnCancel.textContent = "✕";
     headActs.appendChild(btnToggle);
     headActs.appendChild(btnCancel);
@@ -1315,10 +1363,28 @@
 
     var acts = document.createElement("div");
     acts.className = "cur-float-acts";
+    var btnBiggerTerm = null;
+    var btnPopWin = null;
+    if (opts.pokeId != null) {
+      btnBiggerTerm = document.createElement("button");
+      btnBiggerTerm.type = "button";
+      btnBiggerTerm.className = "btn btn-sm btn-accent";
+      btnBiggerTerm.textContent = "⤢ Bigger Terminal";
+      btnBiggerTerm.setAttribute("data-tip", "Open Large Terminal Modal|Opens a full-size terminal viewer right inside the HUD.");
+      acts.appendChild(btnBiggerTerm);
+
+      btnPopWin = document.createElement("button");
+      btnPopWin.type = "button";
+      btnPopWin.className = "btn btn-sm";
+      btnPopWin.textContent = "↗ Pop Out";
+      btnPopWin.setAttribute("data-tip", "Pop Out Browser Window|Opens a dedicated resizable terminal window you can move anywhere.");
+      acts.appendChild(btnPopWin);
+    }
     var btnCancelFull = document.createElement("button");
     btnCancelFull.type = "button";
     btnCancelFull.className = "btn btn-sm";
     btnCancelFull.textContent = opts.pokeId != null ? "Cancel Task" : "Dismiss";
+    btnCancelFull.setAttribute("data-tip", "Cancel / Dismiss|Stops tracking this curiosity card and marks the poke done.");
     acts.appendChild(btnCancelFull);
     detailWrap.appendChild(acts);
     card.appendChild(detailWrap);
@@ -1341,9 +1407,10 @@
       if (!base || !FG.api.getPokeLog) return;
       FG.api.getPokeLog(base, entry.pokeId).then(function (lr) {
         if (!state.curiosityCards[key] || !card.classList.contains("is-expanded")) return;
-        if (lr && lr.output) {
+        var logTxt = (lr && (lr.log || lr.output)) || "";
+        if (logTxt) {
           logPre.classList.remove("hidden");
-          logPre.textContent = lr.output.slice(-2600);
+          logPre.textContent = logTxt.slice(-2600);
           logPre.scrollTop = logPre.scrollHeight;
         }
         if (!lr || lr.running !== false) {
@@ -1351,6 +1418,23 @@
         }
       });
     }
+
+    function openCardTerminal(popWindow) {
+      if (entry.pokeId == null) return;
+      var logOpts = {
+        type: "poke",
+        id: entry.pokeId,
+        title: "Curiosity Worker #" + entry.pokeId + " · " + (titleEl.textContent || ""),
+      };
+      if (popWindow && typeof state.openLogPopout === "function") {
+        state.openLogPopout(logOpts);
+      } else if (typeof state.openLogModal === "function") {
+        state.openLogModal(logOpts);
+      }
+    }
+    if (btnPopout) btnPopout.onclick = function (e) { e.stopPropagation(); openCardTerminal(true); };
+    if (btnBiggerTerm) btnBiggerTerm.onclick = function (e) { e.stopPropagation(); openCardTerminal(false); };
+    if (btnPopWin) btnPopWin.onclick = function (e) { e.stopPropagation(); openCardTerminal(true); };
 
     function setExpanded(exp) {
       card.classList.toggle("is-expanded", !!exp);
@@ -1479,6 +1563,13 @@
       query: q,
       brief_text: buildFallbackBriefText(matched.slice(0, 4)),
     });
+  }
+
+  function resolveBrainDisplayLabel(brainId, explicitName) {
+    if (explicitName) return explicitName;
+    var bid = brainId || (FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core");
+    var found = (state.brains || []).find(function (b) { return b.id === bid; });
+    return (found && (found.display_name || found.name)) || bid || "Core";
   }
 
   function handleTelemetryEvent(ev) {
@@ -1674,13 +1765,43 @@
           itemId: ev.item_id,
         });
       } else if (ev.type === "memory_created") {
+        var bLabel = resolveBrainDisplayLabel(ev.brain_id, ev.brain_name);
+        var curBrainId = FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core";
+        var evBrainId = ev.brain_id || curBrainId;
+        var sameBrain = evBrainId === curBrainId;
+        var targetLayerId = ev.store_target === "project"
+          ? (ev.project_uid || null)
+          : (ev.store_target === "permanent" ? "permanent" : null);
+        var layerLabel = ev.store_target === "project"
+          ? (ev.project_name || "Project")
+          : (ev.store_target === "permanent" ? "Permanent" : (ev.brain_region || "memory"));
+        var curLayers = FG.api && FG.api.getActiveLayers ? FG.api.getActiveLayers() : [];
+        var hasPinned = !!(FG.api && FG.api.hasUserPinnedLayers && FG.api.hasUserPinnedLayers());
+        var layerHidden = !!(sameBrain && targetLayerId && curLayers.indexOf(targetLayerId) === -1);
+        var willAutoEnableLayer = !!(layerHidden && !hasPinned);
+        var summaryTxt = "Brain: " + bLabel + " · Layer: " + layerLabel + " · Region: " + (ev.brain_region || "memory");
+        var detailTxt = "Stored in brain '" + bLabel + "' (" + layerLabel + " · " + (ev.brain_region || "memory") + "): " + (ev.title || "New memory") + ".";
+        var actionLabel = "Inspect in 3D";
+        if (!sameBrain) {
+          summaryTxt += " (viewing '" + resolveBrainDisplayLabel(curBrainId, null) + "')";
+          detailTxt += " Currently viewing another brain — click below to switch and inspect.";
+          actionLabel = "Switch Brain & Inspect";
+        } else if (layerHidden && !willAutoEnableLayer) {
+          summaryTxt += " (layer hidden)";
+          detailTxt += " This layer is currently toggled off in your view — click below to show it.";
+          actionLabel = "Show Layer & Inspect";
+        }
         showEventNotification({
-          badge: "⚡ New Memory",
+          badge: "⚡ New Memory → " + bLabel,
           tone: "memory",
           title: ev.title || "Memory Stored",
-          summary: "Region: " + (ev.brain_region || "memory"),
-          detail: (ev.title || "Stored new memory") + " (" + (ev.brain_region || "memory") + ").",
-          itemId: ev.item_id,
+          summary: summaryTxt,
+          detail: detailTxt,
+          itemId: (ev.item_id != null && ev.item_id > 0) ? ev.item_id : null,
+          itemUid: ev.item_uid || null,
+          brainId: evBrainId,
+          targetLayerId: targetLayerId,
+          actionLabel: actionLabel,
         });
       } else if (ev.type === "consolidation_migrate") {
         showEventNotification({
@@ -1900,16 +2021,52 @@
       var lastEv = state.pendingBrainRefreshEv;
       state.pendingBrainRefreshEv = null;
       state.pendingBrainRefresh = false;
-      loadBrain(state.filters.priv, { preserveCamera: true }).then(function () {
-        if (lastEv && lastEv.item_id != null && state.brain) {
-          if (lastEv.type === "memory_quarantined" && state.brain.lockInNode) {
-            state.brain.lockInNode(lastEv.item_id, false);
-          } else if (state.brain.fireNodes) {
-            state.brain.fireNodes([lastEv.item_id], "#38bdf8");
-            if (state.brain.lockInNode) state.brain.lockInNode(lastEv.item_id, true);
+
+      var prepPromise = Promise.resolve();
+      if (lastEv && lastEv.type === "memory_created") {
+        if (state.refreshBrainsList) state.refreshBrainsList();
+        var curBrainId = FG.api && FG.api.getActiveBrain ? FG.api.getActiveBrain() : "core";
+        var evBrainId = lastEv.brain_id || curBrainId;
+        if (evBrainId === curBrainId) {
+          prepPromise = (state.refreshProjectsList
+            ? state.refreshProjectsList({ skipReload: true })
+            : Promise.resolve()
+          ).then(function () {
+            var targetLayerId = lastEv.store_target === "project"
+              ? (lastEv.project_uid || null)
+              : (lastEv.store_target === "permanent" ? "permanent" : null);
+            var hasPinned = !!(FG.api && FG.api.hasUserPinnedLayers && FG.api.hasUserPinnedLayers());
+            if (targetLayerId && !hasPinned && FG.api && FG.api.getActiveLayers) {
+              var curL = FG.api.getActiveLayers();
+              if (curL.indexOf(targetLayerId) === -1) {
+                FG.api.setActiveLayers(curL.concat([targetLayerId]), { transient: true });
+                if (state.updateBrainLayersLabel) state.updateBrainLayersLabel();
+              }
+            }
+          });
+        }
+      }
+
+      prepPromise.then(function () {
+        return loadBrain(state.filters.priv, { preserveCamera: true });
+      }).then(function () {
+        if (lastEv && state.brain) {
+          var nd = findNodeForEvent({
+            itemId: lastEv.item_id,
+            itemUid: lastEv.item_uid,
+          });
+          var targetId = (nd && nd.item) ? nd.item.id : (lastEv.type !== "memory_created" ? lastEv.item_id : null);
+          if (targetId != null) {
+            if (lastEv.type === "memory_quarantined" && state.brain.lockInNode) {
+              state.brain.lockInNode(targetId, false);
+            } else if (state.brain.fireNodes) {
+              state.brain.fireNodes([targetId], "#38bdf8");
+              if (state.brain.lockInNode) state.brain.lockInNode(targetId, true);
+            }
           }
           if (lastEv.type === "memory_created" && lastEv.title) {
-            setFiringStatus("New Memory: " + String(lastEv.title).slice(0, 44), "active");
+            var bLbl = resolveBrainDisplayLabel(lastEv.brain_id, lastEv.brain_name);
+            setFiringStatus("New Memory → " + bLbl + ": " + String(lastEv.title).slice(0, 36), "active");
             scheduleIdleStatusReset(5000);
           }
         }
@@ -2005,6 +2162,8 @@
       var legendEl = el && el.closest ? el.closest("#colorLegendWrap") : null;
       var dockEl = el && el.closest ? el.closest("#quickDock, #dockPopover") : null;
       var memEl = el && el.closest ? el.closest("#memPopup") : null;
+      var floatEl = el && el.closest ? el.closest("#curiosityFloatLayer") : null;
+      var logModalEl = el && el.closest ? el.closest("#logViewerModal") : null;
       var rightPanel = el && el.closest ? el.closest("#controlPanel, #settingsMenu, #opsDrawer") : null;
       var lx, ly;
       if (legendEl) {
@@ -2023,6 +2182,11 @@
         lx = mr.right + 12;
         if (lx + w > window.innerWidth - pad) lx = Math.max(pad, x - w - 16);
         ly = y - h * 0.35;
+      } else if (floatEl || logModalEl) {
+        var fr = el.getBoundingClientRect();
+        lx = fr.left;
+        ly = fr.bottom + 10;
+        if (ly + h > window.innerHeight - pad) ly = Math.max(pad, fr.top - h - 10);
       } else if (rightPanel) {
         var rect = rightPanel.getBoundingClientRect();
         var leftSlot = Math.min(x - w - 18, rect.left - w - 12);
@@ -2108,6 +2272,17 @@
 
     document.addEventListener("pointerover", function (e) {
       var el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+      if (!el && e.target && e.target.closest) {
+        var titled = e.target.closest("[title]");
+        if (titled && !titled.closest(".legend-rail-tab")) {
+          var t = titled.getAttribute("title");
+          if (t && t.trim()) {
+            titled.setAttribute("data-tip", t.trim());
+            titled.removeAttribute("title");
+            el = titled;
+          }
+        }
+      }
       if (!el) {
         if (curEl) hideTip();
         return;
@@ -3421,12 +3596,42 @@
     }
     state.updateTopInfoBar = updateTopInfoBar;
 
+    function isBrainActiveEntry(b) {
+      if (!b) return false;
+      if (typeof b.active === "boolean") return b.active;
+      if (Array.isArray(state.activeBrains) && state.activeBrains.length) {
+        return state.activeBrains.indexOf(b.id) !== -1;
+      }
+      return b.id === "core";
+    }
+
+    function updateDreamActiveTargetsUi() {
+      var badge = $("dreamActiveTargetsBadge");
+      if (!badge) return;
+      var activeList = (state.brains || []).filter(function (b) {
+        return !b.trainer_slug && isBrainActiveEntry(b);
+      });
+      var inactiveCount = (state.brains || []).filter(function (b) {
+        return !b.trainer_slug && !isBrainActiveEntry(b);
+      }).length;
+      if (!activeList.length) {
+        badge.textContent = "Active Dream Targets: Shared Core (default)";
+        return;
+      }
+      var names = activeList.map(function (b) { return b.display_name || b.name || b.id; });
+      badge.textContent = "Active Dream Targets (" + activeList.length + "): " + names.join(", ") +
+        (inactiveCount ? (" · " + inactiveCount + " inactive skipped") : "");
+    }
+
     function refreshBrainsList() {
       var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
       if (!base) return Promise.resolve(null);
       return FG.api.listBrains(base).then(function (res) {
         if (!res || !Array.isArray(res.brains)) return null;
         state.brains = res.brains;
+        state.activeBrains = Array.isArray(res.active_brains)
+          ? res.active_brains
+          : res.brains.filter(function (b) { return b.active; }).map(function (b) { return b.id; });
         state.hermesProfiles = res.hermes_profiles || [];
         populateHermesProfileSelect(state.savedHermesProfile);
         var sel = $("brainSelect");
@@ -3449,6 +3654,7 @@
           sel.value = cur;
         }
         updateTopInfoBar();
+        updateDreamActiveTargetsUi();
         if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
           renderBrainsModal();
         }
@@ -3612,7 +3818,7 @@
       menu.appendChild(foot);
     }
 
-    function refreshProjectsList() {
+    function refreshProjectsList(opts) {
       var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
       if (!base) return Promise.resolve(null);
       return FG.api.listProjects(base).then(function (res) {
@@ -3626,14 +3832,33 @@
           if (p.exists_on_disk !== false) validSet[p.uid] = true;
         });
 
-        if (!FG.api.hasSavedLayers()) {
+        var prevLayers = FG.api.getActiveLayers();
+        var hadExplicit = FG.api.hasSavedLayers();
+        var hasPinned = !!(FG.api.hasUserPinnedLayers && FG.api.hasUserPinnedLayers());
+        var shouldReload = false;
+
+        if (!hasPinned) {
           var initLayers = ["permanent"];
           if (state.activeStartupProject && validSet[state.activeStartupProject]) {
             initLayers.push(state.activeStartupProject);
+          } else {
+            state.projects.forEach(function (p) {
+              if (p.exists_on_disk !== false && initLayers.indexOf(p.uid) === -1) {
+                initLayers.push(p.uid);
+              }
+            });
           }
+          prevLayers.forEach(function (id) {
+            if (validSet[id] && initLayers.indexOf(id) === -1) initLayers.push(id);
+          });
           FG.api.setActiveLayers(initLayers, { transient: true });
+          if (!(opts && opts.skipReload) && state.data && state.data.source === "live") {
+            shouldReload = hadExplicit
+              ? initLayers.some(function (id) { return prevLayers.indexOf(id) === -1; })
+              : initLayers.some(function (id) { return id !== "permanent" && id !== state.activeStartupProject; });
+          }
         } else {
-          var cur = FG.api.getActiveLayers();
+          var cur = prevLayers;
           var cleaned = cur.filter(function (id) { return !!validSet[id]; });
           if (FG.api.getActiveBrain().indexOf("trainer:") === 0 && state.activeStartupProject && validSet[state.activeStartupProject]) {
             if (cleaned.indexOf(state.activeStartupProject) === -1) cleaned.push(state.activeStartupProject);
@@ -3647,6 +3872,9 @@
         renderBrainLayersMenu();
         if ($("brainsModal") && !$("brainsModal").classList.contains("hidden")) {
           renderBrainsModal();
+        }
+        if (shouldReload) {
+          return loadBrain(state.filters.priv, { preserveCamera: true }).then(function () { return res; });
         }
         return res;
       });
@@ -3665,7 +3893,7 @@
       } catch (_) {}
       renderPopup(null);
       exitRetraceSession();
-      return refreshProjectsList().then(function () {
+      return refreshProjectsList({ skipReload: true }).then(function () {
         return loadBrain(state.filters.priv);
       }).then(function () {
         updateTopInfoBar();
@@ -3678,6 +3906,12 @@
         if (state.syncDockPopover) state.syncDockPopover();
       });
     }
+
+    state.refreshBrainsList = refreshBrainsList;
+    state.refreshProjectsList = refreshProjectsList;
+    state.applyActiveLayers = applyActiveLayers;
+    state.switchBrain = switchBrain;
+    state.updateBrainLayersLabel = updateBrainLayersLabel;
 
     function switchProject(uid) {
       if (!uid || uid === "__permanent__") return applyActiveLayers(["permanent"]);
@@ -3705,17 +3939,146 @@
       });
     }
 
+    function toggleBrainActiveAction(b, statusEl) {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base || !FG.api.setBrainActive) return;
+      var nextActive = !isBrainActiveEntry(b);
+      FG.api.setBrainActive(base, b.id, nextActive).then(function (r) {
+        if (!r || r.ok === false || r.error) {
+          if (statusEl) statusEl.textContent = "Active toggle error: " + ((r && r.error) || "failed");
+          return;
+        }
+        state.activeBrains = Array.isArray(r.active_brains) ? r.active_brains : state.activeBrains;
+        if (statusEl) {
+          statusEl.textContent = (b.name || b.id) + " is now " + (nextActive ? "ACTIVE (included in Dreaming)" : "INACTIVE (skipped by Dreaming)") + ".";
+        }
+        refreshBrainsList();
+      });
+    }
+
+    function runNoiseCleanAction(b, statusEl) {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base || !FG.api.scanBrainNoise) return;
+      if (statusEl) statusEl.textContent = "Scanning '" + (b.name || b.id) + "' for system/harness noise…";
+      FG.api.scanBrainNoise(base, b.id, true).then(function (dry) {
+        if (!dry || dry.ok === false || dry.error) {
+          if (statusEl) statusEl.textContent = "Scan error: " + ((dry && dry.error) || "failed");
+          return;
+        }
+        if (!dry.count) {
+          if (statusEl) statusEl.textContent = "Clean — 0 system/harness contaminants found in '" + (b.name || b.id) + "'.";
+          return;
+        }
+        var sample = (dry.matches || []).slice(0, 5).map(function (m) {
+          return "#" + m.id + ": " + String(m.title || "").slice(0, 60) + " (" + m.reason + ")";
+        }).join("\n");
+        var ok = window.confirm(
+          "Found " + dry.count + " system/harness noise item(s) in '" + (b.name || b.id) + "':\n\n" +
+          sample + (dry.count > 5 ? ("\n...and " + (dry.count - 5) + " more") : "") +
+          "\n\nSoft-delete these contaminated items now?"
+        );
+        if (!ok) {
+          if (statusEl) statusEl.textContent = "Found " + dry.count + " noise item(s) in '" + (b.name || b.id) + "' (kept unchanged).";
+          return;
+        }
+        FG.api.scanBrainNoise(base, b.id, false).then(function (cleaned) {
+          if (statusEl) {
+            statusEl.textContent = "Cleaned " + ((cleaned && cleaned.count) || 0) + " system noise item(s) from '" + (b.name || b.id) + "'.";
+          }
+          refreshBrainsList();
+          loadBrain(state.filters.priv);
+        });
+      });
+    }
+
+    function confirmDeleteBrainAction(b, deleteFiles, statusEl) {
+      var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+      if (!base || !FG.api.deleteBrain) return;
+      if (deleteFiles) {
+        var sure = window.confirm(
+          "PERMANENTLY DELETE brain '" + (b.name || b.id) + "'?\n\nThis removes all SQLite files and memories inside:\n" +
+          (b.path || "") + "\n\nThis cannot be undone."
+        );
+        if (!sure) return;
+      }
+      FG.api.deleteBrain(base, b.id, !!deleteFiles).then(function (r) {
+        if (!r || r.ok === false || r.error) {
+          if (statusEl) statusEl.textContent = "Delete error: " + ((r && r.error) || "failed");
+          return;
+        }
+        if (statusEl) {
+          statusEl.textContent = deleteFiles
+            ? ("Permanently deleted '" + b.id + "' and its folder.")
+            : ("Unregistered '" + b.id + "' (database files kept intact on disk).");
+        }
+        if (FG.api.getActiveBrain() === b.id) {
+          switchBrain("core").then(refreshBrainsList);
+        } else {
+          refreshBrainsList();
+        }
+      });
+    }
+
+    function renderMergeBrainsPane() {
+      var srcBox = $("mergeSourceList");
+      var tgtSel = $("mergeTargetSelect");
+      if (!srcBox || !tgtSel) return;
+      var regularBrains = (state.brains || []).filter(function (b) { return !b.trainer_slug; });
+      var prevChecked = new Set(Array.from(srcBox.querySelectorAll("input:checked")).map(function (el) { return el.value; }));
+      var prevTarget = tgtSel.value;
+
+      srcBox.innerHTML = "";
+      tgtSel.innerHTML = "";
+      if (!regularBrains.length) {
+        srcBox.appendChild(mkEl("div", "set-status", "No brains loaded yet."));
+        return;
+      }
+
+      regularBrains.forEach(function (b) {
+        var lbl = document.createElement("label");
+        lbl.className = "merge-row";
+        lbl.setAttribute("data-tip", "Include '" + (b.name || b.id) + "' in Merge|Selects this brain as a source to combine into the target brain.");
+        var left = document.createElement("span");
+        left.className = "merge-row-left";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = b.id;
+        cb.checked = prevChecked.has(b.id);
+        left.appendChild(cb);
+        left.appendChild(document.createTextNode(b.name || b.id));
+        lbl.appendChild(left);
+        var cnt = (b.stats && b.stats.items != null) ? (b.stats.items + " memories") : b.id;
+        lbl.appendChild(mkEl("span", "merge-row-meta", cnt));
+        srcBox.appendChild(lbl);
+
+        var opt = document.createElement("option");
+        opt.value = b.id;
+        opt.textContent = (b.name || b.id) + " (" + cnt + ")";
+        tgtSel.appendChild(opt);
+      });
+      if (prevTarget && Array.from(tgtSel.options).some(function (o) { return o.value === prevTarget; })) {
+        tgtSel.value = prevTarget;
+      }
+    }
+
     function renderBrainsModal() {
       var listEl = $("brainsList");
       var newProfsEl = $("newBrainProfiles");
       var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
       if (!listEl) return;
       listEl.innerHTML = "";
-      var activeId = FG.api.getActiveBrain();
+      var activeViewId = FG.api.getActiveBrain();
+      var statusEl = $("brainsModalStatus");
 
-      state.brains.forEach(function (b) {
+      var regularBrains = (state.brains || []).filter(function (b) { return !b.trainer_slug; });
+      var trainerBrains = (state.brains || []).filter(function (b) { return !!b.trainer_slug; });
+      var activeGroup = regularBrains.filter(isBrainActiveEntry);
+      var inactiveGroup = regularBrains.filter(function (b) { return !isBrainActiveEntry(b); });
+
+      function appendBrainCard(b) {
+        var isDreamActive = isBrainActiveEntry(b);
         var card = document.createElement("div");
-        card.className = "brain-card" + (b.id === activeId ? " active" : "");
+        card.className = "brain-card" + (b.id === activeViewId ? " active" : "");
 
         var head = document.createElement("div");
         head.className = "brain-card-head";
@@ -3724,11 +4087,20 @@
         title.appendChild(document.createTextNode(b.name || b.id));
         var badge = document.createElement("span");
         badge.className = "brain-badge" + (b.isolated ? " priv" : "");
-        badge.textContent = b.isolated ? "Private Folder (Owner Only)" : "Shared Core";
+        badge.textContent = b.isolated ? "Private (0700)" : "Shared Core";
         title.appendChild(badge);
+        if (!b.trainer_slug) {
+          var actPill = document.createElement("button");
+          actPill.type = "button";
+          actPill.className = "brain-active-pill" + (isDreamActive ? " is-active" : "");
+          actPill.textContent = isDreamActive ? "● Active (Dreaming ON)" : "○ Inactive (Skipped)";
+          actPill.setAttribute("data-tip", "Toggle Active Brain Scope|Active brains participate in Dreaming, Collision Audits, and overnight Auto-Sleep; inactive brains are left untouched.|on:Included in Dreaming|off:Skipped by Dreaming");
+          actPill.onclick = function () { toggleBrainActiveAction(b, statusEl); };
+          title.appendChild(actPill);
+        }
         head.appendChild(title);
 
-        var statsText = (b.stats ? (b.stats.items + " memories · " + b.stats.links + " neural tracts · " + b.stats.due_pokes + " attention alerts") : "");
+        var statsText = (b.stats ? (b.stats.items + " memories · " + b.stats.links + " tracts · " + b.stats.due_pokes + " alerts") : "");
         head.appendChild(mkEl("span", "ops-card-meta", statsText));
         card.appendChild(head);
 
@@ -3741,11 +4113,20 @@
         acts.className = "brain-card-actions";
 
         var bView = document.createElement("button");
-        bView.className = "btn btn-sm" + (b.id === activeId ? " btn-accent" : "");
-        bView.textContent = b.id === activeId ? "Viewing" : "View Brain";
-        bView.setAttribute("data-tip", "Switch Active Brain|Loads this brain in the 3D Living Brain viewer.");
+        bView.className = "btn btn-sm" + (b.id === activeViewId ? " btn-accent" : "");
+        bView.textContent = b.id === activeViewId ? "Viewing" : "View Brain";
+        bView.setAttribute("data-tip", "Switch Viewed Brain|Loads this brain into the 3D Living Brain viewer.");
         bView.onclick = function () { switchBrain(b.id); };
         acts.appendChild(bView);
+
+        if (!b.trainer_slug) {
+          var bAct = document.createElement("button");
+          bAct.className = "btn btn-sm" + (isDreamActive ? " btn-toggle-on" : "");
+          bAct.textContent = isDreamActive ? "Deactivate" : "Activate";
+          bAct.setAttribute("data-tip", isDreamActive ? "Deactivate Brain|Excludes this brain from Dreaming and overnight Auto-Sleep." : "Activate Brain|Includes this brain in Dreaming, Collision Audits, and overnight Auto-Sleep.");
+          bAct.onclick = function () { toggleBrainActiveAction(b, statusEl); };
+          acts.appendChild(bAct);
+        }
 
         var bAssign = document.createElement("button");
         bAssign.className = "btn btn-sm";
@@ -3760,7 +4141,7 @@
         var bTrainBrain = document.createElement("button");
         bTrainBrain.className = "btn btn-sm";
         bTrainBrain.textContent = "Retrain \u2192";
-        bTrainBrain.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this real brain (without cloning into a sandbox) to continue or expand training.");
+        bTrainBrain.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this real brain without cloning into a sandbox.");
         bTrainBrain.onclick = function () {
           state.pendingTrainerPullKey = "brain:" + b.id;
           if (typeof setUiMode === "function") setUiMode(true);
@@ -3779,40 +4160,59 @@
         };
         acts.appendChild(bRenameBrain);
 
+        if (!b.trainer_slug) {
+          var bGuard = document.createElement("button");
+          bGuard.className = "btn btn-sm" + (b.block_system_noise ? " btn-toggle-on" : "");
+          bGuard.textContent = b.block_system_noise ? "Noise Guard: ON" : "Noise Guard: OFF";
+          bGuard.setAttribute("data-tip", "System Noise Guard|Blocks host OS, GPU, and Locira harness errors from contaminating this brain.|on:Rejects system noise writes|off:Allows all writes");
+          bGuard.onclick = function () {
+            if (!base || !FG.api.setBrainGuard) return;
+            FG.api.setBrainGuard(base, b.id, { block_system_noise: !b.block_system_noise }).then(function (r) {
+              if (statusEl) {
+                statusEl.textContent = (r && r.ok)
+                  ? ("Noise Guard " + (!b.block_system_noise ? "enabled" : "disabled") + " on '" + (b.name || b.id) + "'.")
+                  : ("Error: " + ((r && r.error) || "failed"));
+              }
+              refreshBrainsList();
+            });
+          };
+          acts.appendChild(bGuard);
+
+          var bScan = document.createElement("button");
+          bScan.className = "btn btn-sm";
+          bScan.textContent = "Clean Noise";
+          bScan.setAttribute("data-tip", "Scan & Clean System Noise|Scans this brain for leaked host OS, GPU, test-probe, or harness meta items and lets you remove them.");
+          bScan.onclick = function () { runNoiseCleanAction(b, statusEl); };
+          acts.appendChild(bScan);
+        }
+
         var bEnv = document.createElement("button");
         bEnv.className = "btn btn-sm";
-        bEnv.textContent = "Copy Folder Variable";
-        bEnv.setAttribute("data-tip", "Copy LOCIRA_HOME Variable|Copies the shell variable setting pointing scripts or harnesses at this brain.");
+        bEnv.textContent = "Copy Folder Env";
+        bEnv.setAttribute("data-tip", "Copy LOCIRA_HOME Variable|Copies LOCIRA_HOME=<path> for scripts or external harnesses.");
         bEnv.onclick = function () {
           var snippet = "LOCIRA_HOME=" + b.path;
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(snippet);
           }
-          if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Copied: " + snippet;
+          if (statusEl) statusEl.textContent = "Copied: " + snippet;
         };
         acts.appendChild(bEnv);
 
-        if (b.id !== "core") {
-          var bDel = document.createElement("button");
-          bDel.className = "btn btn-sm";
-          bDel.textContent = "Unregister";
-          bDel.setAttribute("data-tip", "Unregister Brain|Removes this brain from the registry switcher while keeping all database files intact on disk.");
-          bDel.onclick = function () {
-            if (!base) return;
-            FG.api.unregisterBrain(base, b.id).then(function (r) {
-              if (r && r.error) {
-                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + r.error;
-                return;
-              }
-              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Unregistered '" + b.id + "' (files on disk kept intact).";
-              if (FG.api.getActiveBrain() === b.id) {
-                switchBrain("core").then(refreshBrainsList);
-              } else {
-                refreshBrainsList();
-              }
-            });
-          };
-          acts.appendChild(bDel);
+        if (b.id !== "core" && !b.trainer_slug) {
+          var bUnreg = document.createElement("button");
+          bUnreg.className = "btn btn-sm";
+          bUnreg.textContent = "Unregister";
+          bUnreg.setAttribute("data-tip", "Unregister Brain|Hides this brain from the registry switcher while keeping its database files intact on disk.");
+          bUnreg.onclick = function () { confirmDeleteBrainAction(b, false, statusEl); };
+          acts.appendChild(bUnreg);
+
+          var bDelPerm = document.createElement("button");
+          bDelPerm.className = "btn btn-sm btn-danger";
+          bDelPerm.textContent = "Delete";
+          bDelPerm.setAttribute("data-tip", "Delete Brain Permanently|Removes this brain from the registry AND permanently deletes its folder and SQLite database on disk.");
+          bDelPerm.onclick = function () { confirmDeleteBrainAction(b, true, statusEl); };
+          acts.appendChild(bDelPerm);
         }
         card.appendChild(acts);
 
@@ -3834,11 +4234,11 @@
             FG.api.renameBrain(base, b.id, nextName).then(function (r) {
               rSave.disabled = false;
               if (!r || r.ok === false || r.error) {
-                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Rename error: " + ((r && r.error) || "failed");
+                if (statusEl) statusEl.textContent = "Rename error: " + ((r && r.error) || "failed");
                 return;
               }
               state.renamingModalKey = null;
-              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Renamed brain to '" + nextName + "'.";
+              if (statusEl) statusEl.textContent = "Renamed brain to '" + nextName + "'.";
               refreshBrainsList().then(function () {
                 updateTopInfoBar();
                 renderBrainsModal();
@@ -3889,16 +4289,16 @@
           bSave.onclick = function () {
             var picked = Array.from(grid.querySelectorAll("input:checked")).map(function (el) { return el.value; });
             if (!picked.length) {
-              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Select at least one Hermes profile to wire.";
+              if (statusEl) statusEl.textContent = "Select at least one Hermes profile to wire.";
               return;
             }
             FG.api.assignBrain(base, b.id, { hermes_profiles: picked, sync_turns: !!syncCb.checked }).then(function (r) {
               if (r && r.error) {
-                if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Error: " + r.error;
+                if (statusEl) statusEl.textContent = "Error: " + r.error;
                 return;
               }
               state.editingBrainId = null;
-              if ($("brainsModalStatus")) $("brainsModalStatus").textContent = "Wired " + picked.join(", ") + " -> " + b.id + " (restart hermes-gateway to apply).";
+              if (statusEl) statusEl.textContent = "Wired " + picked.join(", ") + " -> " + b.id + " (restart hermes-gateway to apply).";
               refreshBrainsList();
             });
           };
@@ -3908,8 +4308,22 @@
         }
 
         listEl.appendChild(card);
-      });
+      }
 
+      if (activeGroup.length) {
+        listEl.appendChild(mkEl("div", "brain-group-hdr", "Active Brains (" + activeGroup.length + ") — Included in Dreaming & Auto-Sleep"));
+        activeGroup.forEach(appendBrainCard);
+      }
+      if (inactiveGroup.length) {
+        listEl.appendChild(mkEl("div", "brain-group-hdr", "Inactive Brains (" + inactiveGroup.length + ") — Skipped by Dreaming"));
+        inactiveGroup.forEach(appendBrainCard);
+      }
+      if (trainerBrains.length) {
+        listEl.appendChild(mkEl("div", "brain-group-hdr", "Trainer Workspaces (" + trainerBrains.length + ")"));
+        trainerBrains.forEach(appendBrainCard);
+      }
+
+      renderMergeBrainsPane();
       if (newProfsEl) renderProfileCheckboxes(newProfsEl, null);
 
       var projEl = $("projectsList");
@@ -4302,6 +4716,8 @@
           path: ($("newBrainPath") && $("newBrainPath").value.trim()) || null,
           isolated: $("newBrainIsolated") ? !!$("newBrainIsolated").checked : true,
           sync_turns: $("newBrainSyncTurns") ? !!$("newBrainSyncTurns").checked : true,
+          block_system_noise: $("newBrainBlockNoise") ? !!$("newBrainBlockNoise").checked : true,
+          active: true,
           hermes_profiles: picked,
         };
         FG.api.createBrain(base, payload).then(function (r) {
@@ -4319,6 +4735,57 @@
           }
           refreshBrainsList().then(function () {
             if (bid) switchBrain(bid);
+          });
+        });
+      };
+    }
+
+    if ($("btnMergeBrains")) {
+      $("btnMergeBrains").onclick = function () {
+        var base = (state.data && state.data.baseUrl) || FG.api.resolveBase();
+        var stEl = $("mergeStatus");
+        if (!base) {
+          if (stEl) stEl.textContent = "Live server required to merge brains.";
+          return;
+        }
+        var picked = Array.from(($("mergeSourceList") || document).querySelectorAll("#mergeSourceList input:checked")).map(function (el) { return el.value; });
+        var newName = ($("mergeNewName") && $("mergeNewName").value.trim()) || "";
+        var newDesc = ($("mergeNewDesc") && $("mergeNewDesc").value.trim()) || "";
+        var targetId = ($("mergeTargetSelect") && $("mergeTargetSelect").value) || "core";
+        var trustGrad = $("mergeTrustGraduated") ? !!$("mergeTrustGraduated").checked : true;
+        var delSources = $("mergeDeleteSources") ? !!$("mergeDeleteSources").checked : false;
+        if (!picked.length) {
+          if (stEl) stEl.textContent = "Select at least one source brain to merge.";
+          return;
+        }
+        if (delSources) {
+          var okDel = window.confirm("Merge and PERMANENTLY DELETE the selected non-core source brain directories after import?");
+          if (!okDel) return;
+        }
+        $("btnMergeBrains").disabled = true;
+        if (stEl) stEl.textContent = "Merging " + picked.length + " brain(s)…";
+        FG.api.mergeBrains(base, {
+          source_brain_ids: picked,
+          target_brain_id: newName ? null : targetId,
+          create_new_name: newName || null,
+          create_new_description: newDesc || null,
+          trust_graduated: trustGrad,
+          delete_sources: delSources,
+        }).then(function (r) {
+          $("btnMergeBrains").disabled = false;
+          if (!r || r.ok === false || r.error) {
+            if (stEl) stEl.textContent = "Merge error: " + ((r && r.error) || "failed");
+            return;
+          }
+          if ($("mergeNewName")) $("mergeNewName").value = "";
+          if ($("mergeNewDesc")) $("mergeNewDesc").value = "";
+          if (stEl) {
+            stEl.textContent = "Merged [" + (r.merged_sources || []).join(", ") + "] -> '" + (r.target_brain_name || r.target_brain_id) +
+              "': +" + (r.imported || 0) + " imported, " + (r.skipped || 0) + " already present" +
+              ((r.deleted_sources && r.deleted_sources.length) ? (", deleted: " + r.deleted_sources.join(", ")) : "") + ".";
+          }
+          refreshBrainsList().then(function () {
+            if (r.target_brain_id) switchBrain(r.target_brain_id);
           });
         });
       };
@@ -4425,6 +4892,8 @@
       w.document.write(html);
       w.document.close();
     }
+    state.openLogModal = openLogModal;
+    state.openLogPopout = openLogPopout;
 
     if ($("logModalClose")) $("logModalClose").onclick = closeLogModal;
     if ($("logModalFontDown")) {
@@ -5053,9 +5522,19 @@
       if (st) st.textContent = "Loading Brain Trainer status…";
       var manualTopicPick = false;
 
+      var modeBar = document.createElement("div");
+      modeBar.style.cssText = "display:flex;gap:6px;margin-bottom:8px;";
+      var bModeNew = mkEl("button", "btn btn-sm btn-accent", "✨ New Brain");
+      bModeNew.id = "trModeNewBtn";
+      var bModeExisting = mkEl("button", "btn btn-sm", "🧠 Existing");
+      bModeExisting.id = "trModeExistingBtn";
+      modeBar.appendChild(bModeNew);
+      modeBar.appendChild(bModeExisting);
+      body.appendChild(modeBar);
+
       var statusCard = mkEl("div", "ops-card");
       var badgeRow = document.createElement("div");
-      badgeRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;";
+      badgeRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;";
       var leftBadge = document.createElement("div");
       leftBadge.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:600;color:#f8fafc;";
       var statusDot = document.createElement("span");
@@ -5066,11 +5545,7 @@
       statusLbl.textContent = "Checking…";
       leftBadge.appendChild(statusDot);
       leftBadge.appendChild(statusLbl);
-      var chipsWrap = document.createElement("div");
-      chipsWrap.id = "trChipsWrap";
-      chipsWrap.style.cssText = "display:flex;gap:4px;flex-wrap:wrap;";
       badgeRow.appendChild(leftBadge);
-      badgeRow.appendChild(chipsWrap);
       statusCard.appendChild(badgeRow);
       var metaLine = mkEl("div", "ops-card-meta", "Loading stats…");
       metaLine.id = "trStatsMeta";
@@ -5079,19 +5554,19 @@
       var btnRow = document.createElement("div");
       btnRow.className = "ops-card-actions";
       btnRow.style.marginTop = "6px";
-      var bStart = mkEl("button", "btn btn-sm btn-accent", "▶ Start Trainer");
+      var bStart = mkEl("button", "btn btn-sm btn-accent", "▶ Start");
       bStart.id = "btnTrStart";
       bStart.setAttribute("data-tip", "Start Trainer|Launches or resumes the background Brain Trainer for the selected question or topic.");
-      var bStop = mkEl("button", "btn btn-sm", "■ Stop Trainer");
+      var bStop = mkEl("button", "btn btn-sm", "■ Stop");
       bStop.id = "btnTrStop";
       bStop.setAttribute("data-tip", "Stop Trainer|Cleanly stops the active trainer after saving progress; restarting resumes where it left off.");
-      var bViewLive = mkEl("button", "btn btn-sm btn-accent", "👁 View Live in 3D");
+      var bViewLive = mkEl("button", "btn btn-sm btn-accent", "👁 3D");
       bViewLive.id = "btnTrViewLive";
-      bViewLive.setAttribute("data-tip", "View Standalone Brain Live in 3D|Switches the 3D Living Brain directly to this isolated trainer workspace so you can watch its live memories, links, and growth without plugging into your Main Brain yet.");
-      var bPlug = mkEl("button", "btn btn-sm", "⚡ Add Pack to Main Brain");
+      bViewLive.setAttribute("data-tip", "View Standalone Brain Live in 3D|Switches the 3D Living Brain directly to this isolated trainer workspace.");
+      var bPlug = mkEl("button", "btn btn-sm", "⚡ Add Pack");
       bPlug.id = "btnTrPlug";
-      bPlug.setAttribute("data-tip", "Add Trained Pack|Installs the latest standalone .ctxpack (with graduated playbooks) into your active Main Brain now.");
-      var bRefresh = mkEl("button", "btn btn-sm", "↻ Refresh");
+      bPlug.setAttribute("data-tip", "Add Trained Pack|Installs the latest standalone .ctxpack into your active Main Brain.");
+      var bRefresh = mkEl("button", "btn btn-sm", "↻");
       bRefresh.id = "btnTrRefresh";
       btnRow.appendChild(bStart);
       btnRow.appendChild(bStop);
@@ -5101,45 +5576,78 @@
       statusCard.appendChild(btnRow);
       body.appendChild(statusCard);
 
-      var termWrap = document.createElement("div");
-      termWrap.className = "poke-term-wrap";
-      termWrap.style.marginTop = "0";
-      termWrap.innerHTML =
-        "<div class='poke-term-head'>" +
-          "<span><span id='trTermDot' class='poke-live-dot hidden'></span>Trainer Monitor (<span id='trTermTopic'>food</span>)</span>" +
-          "<span class='poke-term-btns'>" +
-            "<label style='display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#94a3b8;cursor:pointer;'><input id='trAutoScroll' type='checkbox' checked />Auto-scroll</label>" +
-            "<button id='btnTrExpandLog' type='button' class='btn btn-sm'>⤢ Expand</button>" +
-            "<button id='btnTrPopoutLog' type='button' class='btn btn-sm'>↗ Pop Out</button>" +
-            "<button id='btnTrCopyLog' type='button' class='btn btn-sm'>Copy</button>" +
-          "</span>" +
+      var simpleNewPane = mkEl("div", "ops-card");
+      simpleNewPane.id = "trSimpleNewPane";
+      simpleNewPane.innerHTML =
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;'>" +
+          "<span style='font-weight:600;font-size:12px;'>1. Brain Name <span style='font-weight:400;opacity:0.7;'>(optional)</span></span>" +
+          "<span id='trSimpleSlugHint' style='font-size:10.5px;color:#94a3b8;'></span>" +
         "</div>" +
-        "<pre id='trLogBox' class='poke-term' style='min-height:190px;max-height:280px;'>Loading trainer log…</pre>";
-      body.appendChild(termWrap);
+        "<input id='trSimpleName' type='text' placeholder='e.g. Rocket Propulsion (auto-named if blank)' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;margin-bottom:8px;' />" +
+        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>2. What should this brain learn?</div>" +
+        "<textarea id='trSimpleGoal' rows='2' placeholder='Topic or research question — e.g. How does regenerative cooling work in methalox nozzles?' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;margin-bottom:8px;'></textarea>" +
+        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>3. Style</div>" +
+        "<div id='trSimpleStyleBar' style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:8px;'>" +
+          "<button type='button' class='btn btn-sm' data-style='exact'>Exact<br><span style='font-size:9.5px;opacity:0.75;'>Math/Code</span></button>" +
+          "<button type='button' class='btn btn-sm btn-accent' data-style='balanced'>Balanced<br><span style='font-size:9.5px;opacity:0.75;'>Practical</span></button>" +
+          "<button type='button' class='btn btn-sm' data-style='creative'>Creative<br><span style='font-size:9.5px;opacity:0.75;'>Synthesis</span></button>" +
+          "<button type='button' class='btn btn-sm' data-style='frontier'>Frontier<br><span style='font-size:9.5px;opacity:0.75;'>Theory</span></button>" +
+        "</div>" +
+        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>4. Starter Seeds <span style='font-weight:400;opacity:0.7;'>(optional, 1 per line)</span></div>" +
+        "<textarea id='trSimpleSeeds' rows='2' placeholder='Optional starter questions (one per line) — leave blank to auto-seed' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;margin-bottom:8px;'></textarea>" +
+        "<div class='ops-card-actions'>" +
+          "<button id='btnTrSimpleStart' type='button' class='btn btn-sm btn-accent'>▶ Start Training</button>" +
+          "<button id='btnTrSimplePlanOnly' type='button' class='btn btn-sm'>🌱 Seed &amp; Plan Only</button>" +
+        "</div>";
+      body.appendChild(simpleNewPane);
+
+      var simpleExistingPane = document.createElement("div");
+      simpleExistingPane.id = "trSimpleExistingPane";
+      simpleExistingPane.className = "hidden";
+
+      var chipsCard = mkEl("div", "ops-card");
+      chipsCard.innerHTML =
+        "<div class='ops-card-title' style='margin-bottom:6px;'>Trainers &amp; Workspaces</div>" +
+        "<div id='trChipsWrap' style='display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;'></div>" +
+        "<div style='display:flex;gap:6px;align-items:center;'>" +
+          "<input id='trQuickSeedInput' type='text' placeholder='Drop a new curiosity seed into selected trainer…' style='flex:1;min-width:0;' />" +
+          "<button id='btnTrQuickSeed' type='button' class='btn btn-sm'>🌱 +Seed</button>" +
+        "</div>";
+      simpleExistingPane.appendChild(chipsCard);
 
       var pullCard = mkEl("div", "ops-card");
       pullCard.innerHTML =
-        "<div class='ops-card-title' style='margin-bottom:4px;'>Retrain Existing Brain Directly (In-Place)</div>" +
-        "<div class='ops-card-meta' style='margin-bottom:6px;'>Attach the Trainer directly to any real profile brain, trainer brain, or project sub-brain so new study, sleep, and collisions write straight into that brain without cloning into a sandbox.</div>" +
+        "<div class='ops-card-title' style='margin-bottom:4px;'>Retrain Existing Brain In-Place</div>" +
+        "<div class='ops-card-meta' style='margin-bottom:6px;'>Attach the Trainer directly to a real profile brain or sub-brain without cloning.</div>" +
         "<div class='set-row'>" +
-          "<span>Target Brain / Project</span>" +
+          "<span>Target Brain</span>" +
           "<select id='trPullBrainSelect'><option value=''>Loading brains &amp; projects…</option></select>" +
         "</div>" +
         "<div class='set-row'>" +
-          "<span>Config Slug (optional)</span>" +
-          "<input id='trPullTargetSlug' type='text' placeholder='Defaults to source name' />" +
+          "<span>Focus Goal (optional)</span>" +
+          "<input id='trPullFocusInput' type='text' placeholder='Optional direction or question to add' />" +
         "</div>" +
         "<div class='set-row'>" +
-          "<span>Focus / Goal (optional)</span>" +
-          "<input id='trPullFocusInput' type='text' placeholder='Optional new question or direction to add' />" +
+          "<span>Slug (optional)</span>" +
+          "<input id='trPullTargetSlug' type='text' placeholder='Defaults to source name' />" +
         "</div>" +
         "<div class='ops-card-actions' style='margin-top:6px;'>" +
           "<button id='btnTrPullBrain' type='button' class='btn btn-sm btn-accent'>Attach Brain In-Place</button>" +
         "</div>" +
         "<div id='trPullStatus' class='set-status' style='margin-top:4px;'></div>";
-      body.appendChild(pullCard);
+      simpleExistingPane.appendChild(pullCard);
+      body.appendChild(simpleExistingPane);
+
+      var advDetails = document.createElement("details");
+      advDetails.id = "trAdvDetails";
+      advDetails.style.cssText = "margin-bottom:8px;";
+      var advSummary = document.createElement("summary");
+      advSummary.textContent = "⚙ Advanced Settings — Model, Sampling, Cadence, Schedule";
+      advSummary.style.cssText = "cursor:pointer;font-size:12px;font-weight:600;padding:8px 10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:10px;color:#cbd5e1;user-select:none;";
+      advDetails.appendChild(advSummary);
 
       var formCard = mkEl("div", "ops-card");
+      formCard.style.marginTop = "6px";
       formCard.innerHTML =
         "<div class='ops-card-title' style='margin-bottom:6px;'>Trainer Configuration (Hermes + Local Model)</div>" +
         "<div class='set-row' data-tip='Topic or Research Question|Choose ✨ Ask a Research Question to have the trainer survey the web, write its own curriculum, seed curiosity, and begin studying — or pick an existing preset / Custom Topic.'>" +
@@ -5251,7 +5759,43 @@
           "<span>Auto-Plug Every Cycle (Off = Standalone)</span>" +
           "<input id='trAutoPlug' type='checkbox' />" +
         "</div>";
-      body.appendChild(formCard);
+      advDetails.appendChild(formCard);
+      body.appendChild(advDetails);
+
+      var logDetails = document.createElement("details");
+      logDetails.id = "trLogDetails";
+      logDetails.style.cssText = "margin-bottom:8px;";
+      var logSummary = document.createElement("summary");
+      logSummary.textContent = "📜 Live Trainer Log";
+      logSummary.style.cssText = "cursor:pointer;font-size:12px;font-weight:600;padding:8px 10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:10px;color:#cbd5e1;user-select:none;";
+      logDetails.appendChild(logSummary);
+      var termWrap = document.createElement("div");
+      termWrap.className = "poke-term-wrap";
+      termWrap.style.marginTop = "6px";
+      termWrap.innerHTML =
+        "<div class='poke-term-head'>" +
+          "<span><span id='trTermDot' class='poke-live-dot hidden'></span>Trainer Monitor (<span id='trTermTopic'>food</span>)</span>" +
+          "<span class='poke-term-btns'>" +
+            "<label style='display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#94a3b8;cursor:pointer;'><input id='trAutoScroll' type='checkbox' checked />Auto-scroll</label>" +
+            "<button id='btnTrExpandLog' type='button' class='btn btn-sm'>⤢ Expand</button>" +
+            "<button id='btnTrPopoutLog' type='button' class='btn btn-sm'>↗ Pop Out</button>" +
+            "<button id='btnTrCopyLog' type='button' class='btn btn-sm'>Copy</button>" +
+          "</span>" +
+        "</div>" +
+        "<pre id='trLogBox' class='poke-term' style='min-height:170px;max-height:260px;'>Loading trainer log…</pre>";
+      logDetails.appendChild(termWrap);
+      body.appendChild(logDetails);
+
+      var trainerTabMode = "new";
+      function setTrainerTabMode(mode) {
+        trainerTabMode = mode === "existing" ? "existing" : "new";
+        if ($("trModeNewBtn")) $("trModeNewBtn").classList.toggle("btn-accent", trainerTabMode === "new");
+        if ($("trModeExistingBtn")) $("trModeExistingBtn").classList.toggle("btn-accent", trainerTabMode === "existing");
+        if ($("trSimpleNewPane")) $("trSimpleNewPane").classList.toggle("hidden", trainerTabMode !== "new");
+        if ($("trSimpleExistingPane")) $("trSimpleExistingPane").classList.toggle("hidden", trainerTabMode !== "existing");
+      }
+      if ($("trModeNewBtn")) $("trModeNewBtn").onclick = function () { setTrainerTabMode("new"); };
+      if ($("trModeExistingBtn")) $("trModeExistingBtn").onclick = function () { setTrainerTabMode("existing"); };
 
       var tf = state.trainerForm;
       function updateQuestionSlugHint() {
@@ -5463,6 +6007,156 @@
         return isFinite(n) ? n : null;
       }
 
+      function syncSimpleStylePills(prof) {
+        var bar = $("trSimpleStyleBar");
+        if (!bar) return;
+        Array.from(bar.querySelectorAll("[data-style]")).forEach(function (btn) {
+          btn.classList.toggle("btn-accent", btn.getAttribute("data-style") === prof);
+        });
+      }
+      function slugifySimpleNameJs(text) {
+        return String(text || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+      }
+      function updateSimpleGoalSlugHint() {
+        var nameInp = $("trSimpleName");
+        var inp = $("trSimpleGoal");
+        var hint = $("trSimpleSlugHint");
+        if (!hint) return;
+        var name = nameInp ? nameInp.value.trim() : "";
+        var slug = name ? slugifySimpleNameJs(name) : slugifyQuestionJs(inp ? inp.value : "");
+        hint.textContent = slug ? ("slug: " + slug) : "";
+      }
+      if ($("trSimpleName")) {
+        $("trSimpleName").oninput = function () {
+          updateSimpleGoalSlugHint();
+        };
+      }
+      if ($("trSimpleGoal")) {
+        $("trSimpleGoal").oninput = function () {
+          updateSimpleGoalSlugHint();
+        };
+      }
+      if ($("trSimpleStyleBar")) {
+        syncSimpleStylePills(tf.researchProfile && tf.researchProfile !== "auto" ? tf.researchProfile : "balanced");
+        Array.from($("trSimpleStyleBar").querySelectorAll("[data-style]")).forEach(function (btn) {
+          btn.onclick = function () {
+            var style = btn.getAttribute("data-style") || "balanced";
+            if ($("trResearchProfile")) {
+              $("trResearchProfile").value = style;
+              $("trResearchProfile").onchange();
+            }
+            syncSimpleStylePills(style);
+          };
+        });
+      }
+      function launchSimpleNewTrainer(planOnly) {
+        var name = ($("trSimpleName") && $("trSimpleName").value || "").trim();
+        var goal = ($("trSimpleGoal") && $("trSimpleGoal").value || "").trim();
+        if (name.length < 2 && goal.length < 3) {
+          if (st) st.textContent = "Enter a brain name or what this brain should learn first.";
+          if ($("trSimpleName")) $("trSimpleName").focus();
+          return;
+        }
+        var seeds = ($("trSimpleSeeds") && $("trSimpleSeeds").value || "")
+          .split(/\r?\n/)
+          .map(function (s) { return s.trim(); })
+          .filter(Boolean)
+          .slice(0, 12);
+        var isQuestion = !name && (goal.indexOf("?") !== -1 || goal.split(/\s+/).length >= 4);
+        var prof = (tf.researchProfile && tf.researchProfile !== "auto") ? tf.researchProfile : "balanced";
+        var derivedSlug = (name ? slugifySimpleNameJs(name) : slugifyQuestionJs(goal)) || "custom-brain";
+
+        manualTopicPick = true;
+        if (isQuestion) {
+          tf.topic = "__question__";
+          tf.question = goal;
+        } else {
+          tf.topic = "__custom__";
+          tf.customTopic = name || derivedSlug;
+          tf.question = goal || name;
+        }
+        tf.researchProfile = prof;
+        syncFormToDom();
+        saveTrainerForm();
+
+        if ($("btnTrSimpleStart")) $("btnTrSimpleStart").disabled = true;
+        if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").disabled = true;
+        if (st) st.textContent = (planOnly ? "Seeding & planning '" : "Starting '") + derivedSlug + "'…";
+
+        FG.api.trainerStart(base, {
+          topic: isQuestion ? "__question__" : (name || derivedSlug),
+          question: goal || name,
+          seeds: seeds,
+          plan_only: !!planOnly,
+          model: tf.model,
+          endpoint: tf.endpoint,
+          reasoning: tf.reasoning,
+          research_profile: prof,
+          curiosity_depth: tf.curiosityDepth || "auto",
+          temperature: parseOptNum(tf.temperature),
+          top_p: parseOptNum(tf.topP),
+          top_k: parseOptInt(tf.topK),
+          sleep_temperature: parseOptNum(tf.sleepTemperature),
+          study_minutes: tf.studyMinutes,
+          max_turns: tf.maxTurns,
+          cooldown_secs: tf.cooldownSecs,
+          max_cycles: tf.maxCycles,
+          schedule: tf.schedule,
+          plug_mode: tf.plugMode,
+          auto_plug: !!tf.autoPlug,
+        }).then(function (r) {
+          if ($("btnTrSimpleStart")) $("btnTrSimpleStart").disabled = false;
+          if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").disabled = false;
+          if (!r || !r.ok) {
+            if (st) st.textContent = "Start failed: " + ((r && r.error) || "unknown error");
+            return;
+          }
+          if (r.slug) {
+            tf.topic = r.slug;
+            syncFormToDom();
+            saveTrainerForm();
+          }
+          if ($("trLogDetails")) $("trLogDetails").open = true;
+          if (st) st.textContent = (r.output || ((planOnly ? "Planned & seeded '" : "Started '") + (r.slug || derivedSlug) + "'.")).split("\n")[0];
+          setTrainerTabMode("existing");
+          pollTrainerOnce();
+        });
+      }
+      if ($("btnTrSimpleStart")) $("btnTrSimpleStart").onclick = function () { launchSimpleNewTrainer(false); };
+      if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").onclick = function () { launchSimpleNewTrainer(true); };
+
+      if ($("btnTrQuickSeed")) {
+        $("btnTrQuickSeed").onclick = function () {
+          var q = ($("trQuickSeedInput") && $("trQuickSeedInput").value || "").trim();
+          var slug = activeTrainerTopic();
+          if (q.length < 3) {
+            if (st) st.textContent = "Enter a seed question first.";
+            if ($("trQuickSeedInput")) $("trQuickSeedInput").focus();
+            return;
+          }
+          var btn = $("btnTrQuickSeed");
+          btn.disabled = true;
+          if (st) st.textContent = "Planting seed into 'trainer:" + slug + "'…";
+          fetch(base + "/v1/curiosity/seed?brain=" + encodeURIComponent("trainer:" + slug), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question: q, topic_path: slug + "/curiosity", depth: 0 }),
+          }).then(function (resp) { return resp.json(); }).then(function (r) {
+            btn.disabled = false;
+            if (r && r.error) {
+              if (st) st.textContent = "Seed failed: " + r.error;
+              return;
+            }
+            if ($("trQuickSeedInput")) $("trQuickSeedInput").value = "";
+            if (st) st.textContent = "Seed planted into '" + slug + "' (id #" + (r && r.id != null ? r.id : "?") + ").";
+            pollTrainerOnce();
+          }).catch(function (err) {
+            btn.disabled = false;
+            if (st) st.textContent = "Seed error: " + String(err);
+          });
+        };
+      }
+
       bStart.onclick = function () {
         readDomToForm();
         manualTopicPick = true;
@@ -5633,6 +6327,7 @@
 
         if ($("trStatusDot")) $("trStatusDot").classList.toggle("hidden", !running);
         if ($("trTermDot")) $("trTermDot").classList.toggle("hidden", !running);
+        if ($("trLogDetails") && running) $("trLogDetails").open = true;
         if ($("trStatusLabel")) {
           $("trStatusLabel").textContent = running
             ? ("RUNNING · " + curSlug + (pid ? (" (PID " + pid + ")") : ""))
@@ -6124,6 +6819,7 @@
             var btnPatch = document.createElement("button");
             btnPatch.className = "btn btn-sm btn-accent";
             btnPatch.textContent = "Apply Patch";
+            btnPatch.setAttribute("data-tip", "Apply Sandboxed Repo Patch|Applies this tested Dream Lab diff into your repository.");
             btnPatch.onclick = function () {
               FG.api.dreamApplyPatch(base, p.id).then(function () {
                 loadDreamProposals();
@@ -6135,6 +6831,7 @@
             var btnApp = document.createElement("button");
             btnApp.className = "btn btn-sm btn-accent";
             btnApp.textContent = "Approve";
+            btnApp.setAttribute("data-tip", "Approve Proposal|Applies this Dream Lab memory consolidation or playbook update.");
             btnApp.onclick = function () {
               FG.api.dreamApprove(base, p.id).then(function () {
                 loadDreamProposals();
@@ -6146,6 +6843,7 @@
           var btnRej = document.createElement("button");
           btnRej.className = "btn btn-sm";
           btnRej.textContent = "Reject";
+          btnRej.setAttribute("data-tip", "Reject Proposal|Dismisses this Dream Lab proposal without altering memories.");
           btnRej.onclick = function () {
             FG.api.dreamReject(base, p.id).then(loadDreamProposals);
           };
@@ -6183,6 +6881,7 @@
             var rb = document.createElement("button");
             rb.className = "btn btn-sm";
             rb.textContent = "Rollback Run";
+            rb.setAttribute("data-tip", "Rollback Dream Run|Undoes all memory merges and edges created during this Dream run.");
             rb.onclick = function () {
               FG.api.dreamRollback(base, r.id, r.store_target).then(function () {
                 loadDreamRuns();
@@ -6200,36 +6899,37 @@
 
     var PANEL_SUBTABS = {
       review: [
-        { key: "proposals", label: "Proposals" },
-        { key: "pokes", label: "Attention Pokes" },
-        { key: "discoveries", label: "Discoveries" },
+        { key: "proposals", label: "Proposals", tip: "Dream Proposals|Approve or reject staged Dream consolidations and repo patches." },
+        { key: "pokes", label: "Attention Pokes", tip: "Attention Pokes|View, dispatch, snooze, or resolve open deadlines, SIM failures, and 2/3 lessons." },
+        { key: "discoveries", label: "Discoveries", tip: "Curiosity Discoveries|Inspect, verify, or debunk self-researched findings." },
       ],
       dreamlab: [
-        { key: "runs", label: "Dream Runs" },
-        { key: "sleeplog", label: "Live Sleep Log" },
+        { key: "runs", label: "Dream Runs", tip: "Dream Runs & Explainer|See what Dreaming does, dream on active brains, and roll back Dream runs." },
+        { key: "sleeplog", label: "Live Sleep Log", tip: "Live Sleep Log|Watch real-time consolidation, active-brain sweeps, and collision audit output." },
       ],
       settings: [
-        { key: "dream", label: "Dreaming" },
-        { key: "sleep", label: "Sleep LLM" },
-        { key: "privacy", label: "Privacy" },
-        { key: "recall", label: "Recall", adv: true },
-        { key: "curiosity", label: "Curiosity", adv: true },
-        { key: "harnesses", label: "Harnesses", adv: true },
-        { key: "alerts", label: "Alerts", adv: true },
-        { key: "system", label: "System", adv: true },
+        { key: "dream", label: "Dreaming", tip: "Dreaming Settings|Configure write modes, sandbox backend, and consolidation limits." },
+        { key: "sleep", label: "Sleep LLM", tip: "Sleep LLM Settings|Configure the consolidation language model, API key, and overnight window." },
+        { key: "privacy", label: "Privacy", tip: "Privacy & Retrace|Configure redaction and Retrace flight playback defaults." },
+        { key: "recall", label: "Recall", adv: true, tip: "Recall & Ranking|Tune 7 brain region weights, MMR diversity, and link thresholds." },
+        { key: "curiosity", label: "Curiosity", adv: true, tip: "Proactive Curiosity|Tune curiosity pacing, autonomy, temperament, and self-model." },
+        { key: "harnesses", label: "Harnesses", adv: true, tip: "Agent Harnesses|Select and test the agent executor (Hermes, Claude, Codex, etc.)." },
+        { key: "alerts", label: "Alerts", adv: true, tip: "Attention & Alerts|Configure quiet hours, concurrency, and retry pacing." },
+        { key: "system", label: "System", adv: true, tip: "Mastery Gate & System|Configure Mastery Gate thresholds, Session Watcher, Optimizer, and Retention." },
       ],
       trainer: [],
       retrace: [
-        { key: "calls", label: "Recall Calls" },
-        { key: "self", label: "Self-Model" },
-        { key: "sim", label: "Failure (SIM)" },
-        { key: "rsi", label: "Optimizer" },
+        { key: "calls", label: "Recall Calls", tip: "Recall Calls|Replay recent recall paths across the 3D brain." },
+        { key: "self", label: "Self-Model", tip: "Self-Model|Inspect and curate Locira's emergent taste and temperament." },
+        { key: "sim", label: "Failure (SIM)", tip: "Failure Memory (SIM)|Track root-cause bugs, repair attempts, and missed predictions." },
+        { key: "rsi", label: "Optimizer", tip: "Bounded Optimizer (RSI)|Inspect 5-gate CPU weight tuning runs." },
       ],
       brains: [
-        { key: "list", label: "Brains & Projects" },
-        { key: "packs", label: ".ctxpack Plugins" },
-        { key: "create", label: "Create Brain" },
-        { key: "help", label: "Help Guide" },
+        { key: "list", label: "Brains & Projects", tip: "Brains & Projects|Activate/deactivate brains for Dreaming, clean noise, rename, or delete brains." },
+        { key: "merge", label: "Merge Brains", tip: "Merge Brains|Combine two or more brains into an existing or brand-new brain." },
+        { key: "packs", label: ".ctxpack Plugins", tip: "Portable .ctxpack Plugins|Export or import portable knowledge packs." },
+        { key: "create", label: "Create Brain", tip: "Create Brain|Create a new isolated brain with system-noise guard and Hermes wiring." },
+        { key: "help", label: "Help Guide", tip: "Help Guide|Overview of Locira's Dual-Brain architecture and controls." },
       ],
     };
 
@@ -6266,6 +6966,7 @@
         else if (activeKey === "pokes") mountOpsInto("opsHostReviewPokes", "pokes");
         else if (activeKey === "discoveries") mountOpsInto("opsHostReviewDiscoveries", "discoveries");
       } else if (tabName === "dreamlab") {
+        updateDreamActiveTargetsUi();
         if (activeKey === "runs") loadDreamRuns();
       } else if (tabName === "settings") {
         state.settingsTab = activeKey;
@@ -6284,7 +6985,7 @@
       } else if (tabName === "brains") {
         if ($("brainsModal")) $("brainsModal").classList.remove("hidden");
         if ($("helpModal")) $("helpModal").classList.remove("hidden");
-        if (activeKey === "list" || activeKey === "packs" || activeKey === "create") renderBrainsModal();
+        if (activeKey === "list" || activeKey === "merge" || activeKey === "packs" || activeKey === "create") renderBrainsModal();
       }
     }
     state.setPanelSubtab = setPanelSubtab;
@@ -6306,6 +7007,7 @@
         btn.type = "button";
         btn.className = "cp-subtab";
         btn.setAttribute("data-cp-subtab", s.key);
+        if (s.tip) btn.setAttribute("data-tip", s.tip);
         btn.textContent = s.label;
         btn.onclick = function () { setPanelSubtab(tabName, s.key); };
         subBar.appendChild(btn);
@@ -6621,12 +7323,16 @@
 
         var bSec = document.createElement("div");
         bSec.className = "dock-section-lbl";
-        bSec.textContent = "Brains (Switch, Rename, or Retrain In-Place)";
+        bSec.textContent = "Brains (View, Active Dream Scope, Clean, Merge, Delete)";
         body.appendChild(bSec);
+
+        var qBrainSt = mkEl("div", "set-status", "");
+        body.appendChild(qBrainSt);
 
         var bList = document.createElement("div");
         bList.className = "dock-list";
         (state.brains || []).forEach(function (b) {
+          var isDreamActive = isBrainActiveEntry(b);
           var row = document.createElement("div");
           row.className = "dock-item-row" + (b.id === activeBrainId ? " active" : "");
 
@@ -6634,10 +7340,11 @@
           main.className = "dock-item-main";
           var nm = document.createElement("div");
           nm.className = "dock-item-name";
-          nm.textContent = b.name || b.id;
+          nm.textContent = (b.name || b.id) + (!b.trainer_slug && isDreamActive ? " ●" : "");
           var sub = document.createElement("div");
           sub.className = "dock-item-sub";
-          sub.textContent = b.stats ? (b.stats.items + " memories · " + b.stats.links + " links") : b.id;
+          var baseStats = b.stats ? (b.stats.items + "m · " + b.stats.links + "e") : b.id;
+          sub.textContent = baseStats + (b.trainer_slug ? "" : (isDreamActive ? " · Active" : " · Inactive"));
           main.appendChild(nm);
           main.appendChild(sub);
           row.appendChild(main);
@@ -6645,17 +7352,28 @@
           var acts = document.createElement("div");
           acts.className = "dock-item-acts";
 
+          if (!b.trainer_slug) {
+            var bAct = document.createElement("button");
+            bAct.type = "button";
+            bAct.className = "dock-icon-btn" + (isDreamActive ? " btn-toggle-on" : "");
+            bAct.textContent = isDreamActive ? "ON" : "OFF";
+            bAct.setAttribute("data-tip", isDreamActive ? "Active Brain (Dreaming ON)|Click to deactivate so Dreaming & Auto-Sleep skip this brain." : "Inactive Brain (Skipped by Dreaming)|Click to activate so Dreaming & Auto-Sleep include this brain.");
+            bAct.onclick = function () { toggleBrainActiveAction(b, qBrainSt); };
+            acts.appendChild(bAct);
+          }
+
           var bUse = document.createElement("button");
           bUse.type = "button";
           bUse.className = "dock-icon-btn" + (b.id === activeBrainId ? " btn-accent" : "");
-          bUse.textContent = b.id === activeBrainId ? "Active" : "Switch";
+          bUse.textContent = b.id === activeBrainId ? "Viewing" : "View";
+          bUse.setAttribute("data-tip", "View Brain in 3D|Switches the 3D Living Brain canvas to inspect this brain.");
           bUse.onclick = function () { switchBrain(b.id); };
           acts.appendChild(bUse);
 
           var bRen = document.createElement("button");
           bRen.type = "button";
           bRen.className = "dock-icon-btn";
-          bRen.title = "Rename brain";
+          bRen.setAttribute("data-tip", "Rename Brain|Edits this brain's display name.");
           bRen.textContent = "Rename";
           bRen.onclick = function () {
             var rk = "brain:" + b.id;
@@ -6664,16 +7382,36 @@
           };
           acts.appendChild(bRen);
 
+          if (!b.trainer_slug) {
+            var bNoise = document.createElement("button");
+            bNoise.type = "button";
+            bNoise.className = "dock-icon-btn";
+            bNoise.textContent = "Clean";
+            bNoise.setAttribute("data-tip", "Scan & Clean System Noise|Checks this brain for leaked OS/GPU/harness issues and lets you remove them.");
+            bNoise.onclick = function () { runNoiseCleanAction(b, qBrainSt); };
+            acts.appendChild(bNoise);
+          }
+
           var bRet = document.createElement("button");
           bRet.type = "button";
           bRet.className = "dock-icon-btn";
-          bRet.title = "Retrain directly (in-place)";
+          bRet.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this brain.");
           bRet.textContent = "Train";
           bRet.onclick = function () {
             state.pendingTrainerPullKey = "brain:" + b.id;
             openDockPopover("trainer");
           };
           acts.appendChild(bRet);
+
+          if (b.id !== "core" && !b.trainer_slug) {
+            var bDel = document.createElement("button");
+            bDel.type = "button";
+            bDel.className = "dock-icon-btn btn-danger";
+            bDel.textContent = "✕";
+            bDel.setAttribute("data-tip", "Delete Brain|Permanently deletes this brain and its folder (asks for confirmation).");
+            bDel.onclick = function () { confirmDeleteBrainAction(b, true, qBrainSt); };
+            acts.appendChild(bDel);
+          }
 
           row.appendChild(acts);
           bList.appendChild(row);
@@ -6688,6 +7426,7 @@
             rs.type = "button";
             rs.className = "btn btn-sm btn-accent";
             rs.textContent = "Save";
+            rs.setAttribute("data-tip", "Save New Brain Name|Saves the updated display name.");
             function saveDockBrainRename() {
               var nn = ri.value.trim();
               if (!nn || !base || !FG.api.renameBrain) return;
@@ -6706,6 +7445,7 @@
             rc.type = "button";
             rc.className = "btn btn-sm";
             rc.textContent = "✕";
+            rc.setAttribute("data-tip", "Cancel Rename|Closes inline rename.");
             rc.onclick = function () { state.renamingDockKey = null; renderDockPopover("brains"); };
             renBox.appendChild(ri);
             renBox.appendChild(rs);
@@ -6728,6 +7468,7 @@
         pRow.className = "dock-item-row" + (permOn ? " active" : "");
         var pLbl = document.createElement("label");
         pLbl.className = "layer-toggle";
+        pLbl.setAttribute("data-tip", "Toggle Permanent Memory Layer|Includes or hides permanent memories in the 3D view.");
         var pCb = document.createElement("input");
         pCb.type = "checkbox";
         pCb.checked = permOn;
@@ -6743,6 +7484,7 @@
         pLbl.appendChild(mkEl("span", "layer-count", String((state.permanentCounts && state.permanentCounts.items) || 0)));
         pRow.appendChild(pLbl);
         var pOnly = mkEl("button", "dock-icon-btn", "Only");
+        pOnly.setAttribute("data-tip", "Solo Permanent Layer|Shows only the Permanent Memory layer.");
         pOnly.onclick = function () { applyActiveLayers(["permanent"]); };
         pRow.appendChild(pOnly);
         lList.appendChild(pRow);
@@ -6753,6 +7495,7 @@
           pr.className = "dock-item-row" + (on ? " active" : "");
           var pl = document.createElement("label");
           pl.className = "layer-toggle";
+          pl.setAttribute("data-tip", "Toggle Project Layer|Includes or hides memories from project '" + (p.name || p.uid) + "'.");
           var cb = document.createElement("input");
           cb.type = "checkbox";
           cb.checked = on;
@@ -6773,9 +7516,11 @@
           pActs.className = "dock-item-acts";
           var bOnly = mkEl("button", "dock-icon-btn", "Only");
           bOnly.disabled = p.exists_on_disk === false;
+          bOnly.setAttribute("data-tip", "Solo Project Layer|Views only this project layer.");
           bOnly.onclick = function () { applyActiveLayers([p.uid]); };
           pActs.appendChild(bOnly);
           var bPRen = mkEl("button", "dock-icon-btn", "Rename");
+          bPRen.setAttribute("data-tip", "Rename Project Layer|Edits this project layer's display name.");
           bPRen.onclick = function () {
             var rk = "project:" + p.uid;
             state.renamingDockKey = state.renamingDockKey === rk ? null : rk;
@@ -6792,6 +7537,7 @@
             pri.type = "text";
             pri.value = p.name || p.uid;
             var prs = mkEl("button", "btn btn-sm btn-accent", "Save");
+            prs.setAttribute("data-tip", "Save Project Name|Applies the new project name.");
             function saveDockProjRename() {
               var nn = pri.value.trim();
               if (!nn || !base || !FG.api.renameProject) return;
@@ -6807,6 +7553,7 @@
             prs.onclick = saveDockProjRename;
             pri.addEventListener("keydown", function (e) { if (e.key === "Enter") saveDockProjRename(); });
             var prc = mkEl("button", "btn btn-sm", "✕");
+            prc.setAttribute("data-tip", "Cancel Rename|Closes inline rename.");
             prc.onclick = function () { state.renamingDockKey = null; renderDockPopover("brains"); };
             prBox.appendChild(pri);
             prBox.appendChild(prs);
@@ -6820,17 +7567,26 @@
         bFooter.className = "dock-pill-grid";
         bFooter.style.paddingTop = "3px";
         var bAllOn = mkEl("button", "btn btn-sm", "All Layers On");
+        bAllOn.setAttribute("data-tip", "Enable All Layers|Turns on Permanent + all existing Project layers in the viewed brain.");
         bAllOn.onclick = function () {
           var next = ["permanent"];
           (state.projects || []).forEach(function (p) { if (p.exists_on_disk !== false) next.push(p.uid); });
           applyActiveLayers(next);
         };
-        var bMgr = mkEl("button", "btn btn-sm btn-accent", "Create / Manage Brains \u2192");
+        var bMergeOpen = mkEl("button", "btn btn-sm", "Merge Brains");
+        bMergeOpen.setAttribute("data-tip", "Merge Multiple Brains|Opens the Merge Brains tool to combine 2+ brains into one.");
+        bMergeOpen.onclick = function () {
+          setUiMode(true);
+          openControlPanel("brains", "merge");
+        };
+        var bMgr = mkEl("button", "btn btn-sm btn-accent", "Create / Manage \u2192");
+        bMgr.setAttribute("data-tip", "Full Brain Manager|Opens Create, Merge, Noise Guard, .ctxpack Plugins, and Agent Wiring.");
         bMgr.onclick = function () {
           setUiMode(true);
-          openControlPanel("brains");
+          openControlPanel("brains", "list");
         };
         bFooter.appendChild(bAllOn);
+        bFooter.appendChild(bMergeOpen);
         bFooter.appendChild(bMgr);
         body.appendChild(bFooter);
       } else if (tabKey === "view") {
@@ -6899,6 +7655,7 @@
 
         var rotRow = document.createElement("div");
         rotRow.className = "set-row";
+        rotRow.dataset.tip = "Adjust how fast the 3D brain automatically orbits when idle.";
         rotRow.innerHTML = "<span>Orbit Speed (<b id='qdRotVal'>" + Number(state.settings.rotateSpeed || 0.08).toFixed(2) + "</b>)</span>";
         var rotInp = document.createElement("input");
         rotInp.type = "range";
@@ -6906,6 +7663,7 @@
         rotInp.max = "0.5";
         rotInp.step = "0.02";
         rotInp.value = String(state.settings.rotateSpeed != null ? state.settings.rotateSpeed : 0.08);
+        rotInp.dataset.tip = "Drag to adjust idle 3D orbit speed (0 pauses rotation).";
         rotInp.oninput = function () {
           var v = Number(rotInp.value);
           state.settings.rotateSpeed = v;
@@ -6920,12 +7678,14 @@
         var curZoom = state.brain && state.brain.getZoomNorm ? state.brain.getZoomNorm() : 0.58;
         var zoomRow = document.createElement("div");
         zoomRow.className = "set-row";
+        zoomRow.dataset.tip = "Zoom the 3D camera closer to or farther from the brain.";
         zoomRow.innerHTML = "<span>Camera Zoom (<b id='qdZoomVal'>" + (0.6 + curZoom * 2.2).toFixed(1) + "\u00d7</b>)</span>";
         var zInp = document.createElement("input");
         zInp.type = "range";
         zInp.min = "0";
         zInp.max = "100";
         zInp.value = String(Math.round(curZoom * 100));
+        zInp.dataset.tip = "Slide to zoom camera distance between 0.6x and 2.8x.";
         zInp.oninput = function () {
           var norm = Number(zInp.value) / 100;
           if (state.brain && state.brain.setZoomNorm) state.brain.setZoomNorm(norm);
@@ -6940,13 +7700,16 @@
         vBtns.className = "dock-pill-grid";
         vBtns.style.paddingTop = "4px";
         var bLay = mkEl("button", "btn btn-sm", (state.brain && state.brain.getLayoutMode && state.brain.getLayoutMode() === "semantic") ? "Brain Atlas" : "Semantic 3D");
+        bLay.dataset.tip = "Switch between anatomical Brain Atlas layout and Semantic 3D clustering.";
         bLay.onclick = function () {
           if ($("btnLayout")) $("btnLayout").click();
           renderDockPopover("view");
         };
         var bHome = mkEl("button", "btn btn-sm", "Reset Camera");
+        bHome.dataset.tip = "Reset the 3D camera position and zoom back to the home view.";
         bHome.onclick = function () { if ($("btnHome")) $("btnHome").click(); };
         var bRec = mkEl("button", "btn btn-sm", ($("btnRecordDemo") && $("btnRecordDemo").textContent) || "Record Video");
+        bRec.dataset.tip = "Record or stop a WebM video capture of the 3D Living Brain canvas.";
         bRec.onclick = function () { if ($("btnRecordDemo")) $("btnRecordDemo").click(); };
         vBtns.appendChild(bLay);
         vBtns.appendChild(bHome);
@@ -6955,8 +7718,10 @@
       } else if (tabKey === "filter") {
         var rRow = document.createElement("div");
         rRow.className = "set-row";
+        rRow.dataset.tip = "Filter visible 3D neurons to a specific brain region.";
         rRow.innerHTML = "<span>Brain Region</span>";
         var rSel = document.createElement("select");
+        rSel.dataset.tip = "Choose All Regions or isolate neocortex, hippocampus, basal_ganglia, amygdala, or visual_cortex.";
         if ($("fRegion")) {
           Array.from($("fRegion").options).forEach(function (o) {
             var opt = document.createElement("option");
@@ -6978,8 +7743,10 @@
 
         var tRow = document.createElement("div");
         tRow.className = "set-row";
+        tRow.dataset.tip = "Filter visible 3D neurons by memory kind (fact, rule, warning, skill, lesson, etc.).";
         tRow.innerHTML = "<span>Category</span>";
         var tSel = document.createElement("select");
+        tSel.dataset.tip = "Choose All Categories or filter to a specific memory kind.";
         if ($("fType")) {
           Array.from($("fType").options).forEach(function (o) {
             var opt = document.createElement("option");
@@ -7015,17 +7782,20 @@
         if ($("fAsOf")) {
           var asOfRow = document.createElement("div");
           asOfRow.className = "set-row";
+          asOfRow.dataset.tip = "Time-travel filter: inspect the brain as of a past date.";
           asOfRow.innerHTML = "<span>As-Of History</span>";
           var dWrap = document.createElement("div");
           dWrap.style.cssText = "display:flex;gap:4px;align-items:center;";
           var dInp = document.createElement("input");
           dInp.type = "date";
           dInp.value = $("fAsOf").value || "";
+          dInp.dataset.tip = "Pick a historical date to inspect memory state at that time.";
           dInp.onchange = function () {
             $("fAsOf").value = dInp.value;
             $("fAsOf").onchange({ target: { value: dInp.value } });
           };
           var dClr = mkEl("button", "dock-icon-btn", "Now");
+          dClr.dataset.tip = "Clear the historical date filter and return to live present state.";
           dClr.onclick = function () {
             dInp.value = "";
             if ($("btnAsOfClear")) $("btnAsOfClear").click();
@@ -7041,6 +7811,7 @@
         var cntTxt = ($("visCount") && $("visCount").textContent) ? $("visCount").textContent : "";
         fFoot.appendChild(mkEl("span", "set-status", cntTxt ? ("Visible: " + cntTxt) : ""));
         var bResetF = mkEl("button", "btn btn-sm", "Reset All Filters");
+        bResetF.dataset.tip = "Reset region, category, collision, private, and date filters back to show all memories.";
         bResetF.onclick = function () {
           if ($("fType")) $("fType").value = "all";
           state.filters.type = "all";
@@ -7053,23 +7824,27 @@
         var sBtns = document.createElement("div");
         sBtns.className = "dock-pill-grid";
         var bSleep = mkEl("button", "btn btn-sm btn-accent", ($("btnRunSleep") && $("btnRunSleep").textContent) || "Run Sleep Consolidation");
+        bSleep.setAttribute("data-tip", "Run Sleep Consolidation|Deduplicates memories, builds links, and graduates 3/3 lessons on the selected layer(s).");
         bSleep.onclick = function () {
           if ($("btnRunSleep")) $("btnRunSleep").click();
           if ($("qdSleepStatus")) $("qdSleepStatus").textContent = "Running Sleep consolidation across active layer(s)…";
         };
         var bSleepAll = mkEl("button", "btn btn-sm", "Sleep All Projects");
+        bSleepAll.setAttribute("data-tip", "Sleep Viewed Brain + All Projects|Runs Sleep across the currently viewed brain and its registered project layers.");
         bSleepAll.onclick = function () {
           if ($("btnRunSleepAll")) $("btnRunSleepAll").click();
           if ($("qdSleepStatus")) $("qdSleepStatus").textContent = "Running Sleep across active brain + all projects…";
         };
-        var bAudit = mkEl("button", "btn btn-sm", "Run Collision Audit");
-        bAudit.onclick = function () { triggerCollisionAudit("qdSleepStatus", bAudit); };
+        var bAudit = mkEl("button", "btn btn-sm", "Collision Audit (Active)");
+        bAudit.setAttribute("data-tip", "Collision Audit (Active Brains)|Audits only your Active Brains for contradictions and caveats (skips inactive brains).");
+        bAudit.onclick = function () { triggerCollisionAudit("qdSleepStatus", bAudit, "active_brains"); };
         sBtns.appendChild(bSleep);
         sBtns.appendChild(bSleepAll);
         sBtns.appendChild(bAudit);
         body.appendChild(sBtns);
 
         var bProps = mkEl("button", "btn btn-sm", "Live Sleep Log \u2192");
+        bProps.setAttribute("data-tip", "View Live Sleep Log|Opens the real-time Sleep & Dreaming log drawer.");
         bProps.onclick = function () {
           openControlPanel("dreamlab", "sleeplog");
         };
@@ -7081,11 +7856,11 @@
         body.appendChild(mkDockCheck("Auto Dreaming Enabled", $("setDreamEnabled") ? !!$("setDreamEnabled").checked : true, function (v) {
           if ($("setDreamEnabled")) $("setDreamEnabled").checked = v;
           patchStore({ "dream.enabled": v });
-        }));
+        }, "Auto Dreaming|Runs safe consolidation and edge wiring on Active Brains during Sleep."));
         body.appendChild(mkDockCheck("Cross-Chunk Collision Audit", $("setDreamAuditEnabled") ? !!$("setDreamAuditEnabled").checked : true, function (v) {
           if ($("setDreamAuditEnabled")) $("setDreamAuditEnabled").checked = v;
           patchStore({ "dream.collision_audit_enabled": v });
-        }));
+        }, "Collision Audit|Detects conflicting rules and caveats across topic clusters during Sleep."));
 
         var stS = document.createElement("div");
         stS.id = "qdSleepStatus";
@@ -7096,6 +7871,7 @@
         var curInp2 = document.createElement("input");
         curInp2.type = "text";
         curInp2.placeholder = "Seed a question for Locira to research live…";
+        curInp2.setAttribute("data-tip", "Seed Curiosity Question|Optional question to research immediately, or leave blank to pick the top open curiosity gap.");
         curInp2.value = ($("setCuriositySeedInput") && $("setCuriositySeedInput").value) || "";
         curInp2.style.cssText = "width:100%;padding:7px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,0.08);color:var(--text);font:inherit;font-size:12px;";
         body.appendChild(curInp2);
@@ -7103,6 +7879,7 @@
         var curActRow = document.createElement("div");
         curActRow.className = "dock-pill-grid";
         var bCurRun = mkEl("button", "btn btn-sm btn-accent", "✦ Run Curiosity Cycle");
+        bCurRun.setAttribute("data-tip", "Run Curiosity Cycle|Seeds your question (if typed) and launches a curiosity worker with a live pop-out terminal card.");
         bCurRun.onclick = function () {
           if ($("setCuriositySeedInput")) $("setCuriositySeedInput").value = curInp2.value;
           invokeCuriosityCycle({ question: curInp2.value.trim() || undefined });
@@ -7110,6 +7887,7 @@
         };
         curInp2.addEventListener("keydown", function (e) { if (e.key === "Enter") bCurRun.click(); });
         var bOpenDisc = mkEl("button", "btn btn-sm", "Discoveries \u2192");
+        bOpenDisc.setAttribute("data-tip", "Browse Discoveries|Opens self-researched facts and hypotheses for review or verification.");
         bOpenDisc.onclick = function () { openControlPanel("review", "discoveries"); };
         curActRow.appendChild(bCurRun);
         curActRow.appendChild(bOpenDisc);
@@ -7118,21 +7896,37 @@
         body.appendChild(mkDockCheck("Proactive Curiosity Enabled", $("setCuriosityEnabled") ? !!$("setCuriosityEnabled").checked : false, function (v) {
           if ($("setCuriosityEnabled")) $("setCuriosityEnabled").checked = v;
           patchStore({ "curiosity.enabled": v });
-        }));
+        }, "Proactive Curiosity|Lets Locira scan thin stubs and schedule curiosity pokes automatically."));
         body.appendChild(mkDockCheck("Generate Dream Questions in Sleep", $("setCuriosityDreamInSleep") ? !!$("setCuriosityDreamInSleep").checked : false, function (v) {
           if ($("setCuriosityDreamInSleep")) $("setCuriosityDreamInSleep").checked = v;
           patchStore({ "curiosity.dream_questions_in_sleep": v });
-        }));
+        }, "Dream Questions in Sleep|Allows Sleep consolidation to queue follow-up curiosity questions."));
 
         var curActiveCount = Object.keys(state.curiosityCards || {}).length;
-        var curSt = mkEl("div", "set-status", curActiveCount ? (curActiveCount + " active floating worker card(s) on screen.") : "Running curiosity scans pop out a draggable progress card until complete.");
+        var curSt = mkEl("div", "set-status", curActiveCount ? (curActiveCount + " active floating worker card(s) on screen.") : "Running curiosity scans pop out a draggable progress card with a pop-out terminal.");
         body.appendChild(curSt);
       } else if (tabKey === "dreamlab") {
+        var activeDreamNames = (state.brains || [])
+          .filter(function (b) { return !b.trainer_slug && isBrainActiveEntry(b); })
+          .map(function (b) { return b.display_name || b.name || b.id; });
+        var dlInfo = document.createElement("div");
+        dlInfo.className = "dream-explainer";
+        dlInfo.innerHTML =
+          "<div><strong>What Dreaming Does:</strong> Deduplicates memories, graduates 3/3 lessons, and audits contradictions — <strong>only on Active Brains</strong> (inactive brains are skipped).</div>" +
+          "<div class=\"dream-targets-bar\" data-tip=\"Active Dream Targets|Only these active brains run during Dreaming and Auto-Sleep. Manage in Brains.\">Active (" + activeDreamNames.length + "): " +
+          (activeDreamNames.length ? activeDreamNames.join(", ") : "Shared Core") + "</div>";
+        body.appendChild(dlInfo);
+
         var dlTop = document.createElement("div");
         dlTop.className = "dock-pill-grid";
-        var bDlAudit = mkEl("button", "btn btn-sm btn-accent", "Run Collision Audit");
-        bDlAudit.onclick = function () { triggerCollisionAudit("qdDreamStatus", bDlAudit); };
+        var bDlRun = mkEl("button", "btn btn-sm btn-accent", "✦ Dream Active Brains");
+        bDlRun.setAttribute("data-tip", "Dream Active Brains Now|Runs Sleep Consolidation & Collision Audit strictly on Active Brains (skips inactive brains).");
+        bDlRun.onclick = function () { runDreamActiveAction("qdDreamStatus", bDlRun); };
+        var bDlAudit = mkEl("button", "btn btn-sm", "Collision Audit (Active)");
+        bDlAudit.setAttribute("data-tip", "Collision Audit (Active Brains)|Scans topic clusters for contradictions strictly across Active Brains.");
+        bDlAudit.onclick = function () { triggerCollisionAudit("qdDreamStatus", bDlAudit, "active_brains"); };
         var bDlRejAll = mkEl("button", "btn btn-sm hidden", "Reject All");
+        bDlRejAll.setAttribute("data-tip", "Reject All Pending Proposals|Marks all pending Dream proposals as rejected.");
         bDlRejAll.onclick = function () {
           if (!base) return;
           bDlRejAll.disabled = true;
@@ -7142,7 +7936,9 @@
           });
         };
         var bDlOpen = mkEl("button", "btn btn-sm", "Full Dream Lab \u2192");
+        bDlOpen.setAttribute("data-tip", "Open Full Dream Lab|Opens detailed Dream Runs, Rollback, and Live Sleep Log.");
         bDlOpen.onclick = function () { openControlPanel("dreamlab", "runs"); };
+        dlTop.appendChild(bDlRun);
         dlTop.appendChild(bDlAudit);
         dlTop.appendChild(bDlRejAll);
         dlTop.appendChild(bDlOpen);
@@ -7180,11 +7976,15 @@
               var acts = document.createElement("div");
               acts.className = "dock-item-acts";
               var ba = mkEl("button", "dock-icon-btn btn-accent", p.kind === "repo_patch" ? "Apply" : "Approve");
+              ba.dataset.tip = p.kind === "repo_patch"
+                ? "Apply this proposed repository patch and mark proposal approved."
+                : "Approve and commit this Dream proposal into memory.";
               ba.onclick = function () {
                 var fn = p.kind === "repo_patch" ? FG.api.dreamApplyPatch : FG.api.dreamApprove;
                 fn(base, p.id).then(function () { loadDreamProposals(); loadBrain(state.filters.priv); renderDockPopover("dreamlab"); });
               };
               var br = mkEl("button", "dock-icon-btn", "Reject");
+              br.dataset.tip = "Reject and dismiss this Dream proposal without applying changes.";
               br.onclick = function () {
                 FG.api.dreamReject(base, p.id).then(function () { loadDreamProposals(); renderDockPopover("dreamlab"); });
               };
@@ -7206,6 +8006,7 @@
                   var rActs = document.createElement("div");
                   rActs.className = "dock-item-acts";
                   var bRb = mkEl("button", "dock-icon-btn", "Rollback");
+                  bRb.dataset.tip = "Revert all memory operations performed by this Dream run.";
                   bRb.onclick = function () {
                     FG.api.dreamRollback(base, r.id, r.store_target).then(function () { loadDreamProposals(); loadDreamRuns(); loadBrain(state.filters.priv); renderDockPopover("dreamlab"); });
                   };
@@ -7223,6 +8024,7 @@
         var rtTop = document.createElement("div");
         rtTop.className = "dock-pill-grid";
         var bRtLast = mkEl("button", "btn btn-sm btn-accent", "Replay Last Flight");
+        bRtLast.dataset.tip = "Animate camera flight along the most recent recall activation path.";
         bRtLast.disabled = !(state.traces && state.traces[0]);
         bRtLast.onclick = function () {
           if (state.traces && state.traces[0]) {
@@ -7231,6 +8033,7 @@
           }
         };
         var bRtOpen = mkEl("button", "btn btn-sm", "All Retrace Calls \u2192");
+        bRtOpen.dataset.tip = "Open the full Retrace panel to inspect timing breakdown and memory scores.";
         bRtOpen.onclick = function () { setUiMode(true); openControlPanel("retrace", "calls"); };
         rtTop.appendChild(bRtLast);
         rtTop.appendChild(bRtOpen);
@@ -7251,8 +8054,10 @@
             var acts = document.createElement("div");
             acts.className = "dock-item-acts";
             var bRide = mkEl("button", "dock-icon-btn btn-accent", "Ride");
+            bRide.dataset.tip = "Fly the camera along this recall trajectory node by node.";
             bRide.onclick = function () { selectRetraceCall(tr, true); closeDockPopover(); };
             var bBolt = mkEl("button", "dock-icon-btn", "Bolt");
+            bBolt.dataset.tip = "Pulse synaptic lightning across the activated memories and show its brief.";
             bBolt.onclick = function () { replayTraceOnBrain(tr); showTopRecallBrief(tr); closeDockPopover(); };
             acts.appendChild(bRide);
             acts.appendChild(bBolt);
@@ -7268,10 +8073,13 @@
         var bGrid = document.createElement("div");
         bGrid.className = "dock-pill-grid";
         var bBk = mkEl("button", "btn btn-sm btn-accent", "⬇ Download Backup (.tar.gz)");
+        bBk.dataset.tip = "Download a compressed .tar.gz snapshot of the active brain databases and settings.";
         bBk.onclick = function () { if ($("btnBackupBrain")) $("btnBackupBrain").click(); };
         var bRs = mkEl("button", "btn btn-sm", "⬆ Restore Backup");
+        bRs.dataset.tip = "Restore a brain snapshot from a previously downloaded .tar.gz backup.";
         bRs.onclick = function () { if ($("btnRestoreBrain")) $("btnRestoreBrain").click(); };
         var bEx = mkEl("button", "btn btn-sm", "⬇ Export .ctxpack");
+        bEx.dataset.tip = "Export shareable memories from the current brain as a portable .ctxpack file.";
         bEx.onclick = function () { if ($("btnExportPack")) $("btnExportPack").click(); };
         bGrid.appendChild(bBk);
         bGrid.appendChild(bRs);
@@ -7282,10 +8090,13 @@
         var gGrid = document.createElement("div");
         gGrid.className = "dock-pill-grid";
         var bSvG = mkEl("button", "btn btn-sm btn-accent", "✓ Save Global Default");
+        bSvG.dataset.tip = "Persist current visual and HUD settings as the global default for all brains.";
         bSvG.onclick = function () { if ($("btnSaveGlobalDefault")) $("btnSaveGlobalDefault").click(); };
         var bRstG = mkEl("button", "btn btn-sm", "↺ Reset Defaults");
+        bRstG.dataset.tip = "Restore visual and HUD settings back to factory defaults.";
         bRstG.onclick = function () { if ($("btnResetDefaults")) $("btnResetDefaults").click(); };
         var bMgrP = mkEl("button", "btn btn-sm", "Install / Manage Packs \u2192");
+        bMgrP.dataset.tip = "Open Brains -> Packs to import, install, or export .ctxpack bundles.";
         bMgrP.onclick = function () { setUiMode(true); openControlPanel("brains", "packs"); };
         gGrid.appendChild(bSvG);
         gGrid.appendChild(bRstG);
@@ -7354,8 +8165,10 @@
         var rBtns = document.createElement("div");
         rBtns.className = "dock-pill-grid";
         var bFire = mkEl("button", "btn btn-sm btn-accent", "Fire Recall to LLM");
+        bFire.dataset.tip = "Run live /v1/recall against the current brain, pulse activated nodes, and show the brief.";
         bFire.onclick = submitQuickRecall;
         var bLast = mkEl("button", "btn btn-sm", "Replay Last Trace");
+        bLast.dataset.tip = "Replay the most recent recall activation trajectory on the 3D brain.";
         bLast.onclick = function () {
           if (state.traces && state.traces[0]) {
             replayTraceOnBrain(state.traces[0]);
@@ -7364,6 +8177,7 @@
           }
         };
         var bShowBrief = mkEl("button", "btn btn-sm", "Show Last Brief");
+        bShowBrief.dataset.tip = "Re-open the top Recall Brief banner from the most recent query.";
         bShowBrief.disabled = !state.lastRecallBrief && !(state.traces && state.traces[0]);
         bShowBrief.onclick = function () {
           var targetRec = state.lastRecallBrief || (state.traces && state.traces[0]);
@@ -7371,6 +8185,7 @@
           closeDockPopover();
         };
         var bRetraceTab = mkEl("button", "btn btn-sm", "Retrace \u2192");
+        bRetraceTab.dataset.tip = "Open the full Retrace panel to inspect detailed recall call graphs and scores.";
         bRetraceTab.onclick = function () {
           setUiMode(true);
           openControlPanel("retrace");
@@ -7396,8 +8211,10 @@
             var acts = document.createElement("div");
             acts.className = "dock-item-acts";
             var bPlay = mkEl("button", "dock-icon-btn", "Bolt");
+            bPlay.dataset.tip = "Pulse this recall trajectory across its activated neurons and open the brief.";
             bPlay.onclick = function () { replayTraceOnBrain(tr); showTopRecallBrief(tr); closeDockPopover(); };
             var bViewB = mkEl("button", "dock-icon-btn", "Brief");
+            bViewB.dataset.tip = "Display the recalled context brief for this query.";
             bViewB.onclick = function () { showTopRecallBrief(tr); closeDockPopover(); };
             acts.appendChild(bPlay);
             acts.appendChild(bViewB);
@@ -7462,6 +8279,7 @@
         var tBtns = document.createElement("div");
         tBtns.className = "dock-pill-grid";
         var bAttach = mkEl("button", "btn btn-sm btn-accent", "Attach In-Place & Open Trainer");
+        bAttach.dataset.tip = "Attach an autonomous Brain Trainer directly to the selected brain or project.";
         bAttach.onclick = function () {
           var val = ipSel.value;
           if (!val || !base) return;
@@ -7488,6 +8306,7 @@
           });
         };
         var bOpenTr = mkEl("button", "btn btn-sm", "Open Full Trainer Logs \u2192");
+        bOpenTr.dataset.tip = "Open the full Trainer control panel with live cycle logs and configuration.";
         bOpenTr.onclick = function () {
           setUiMode(true);
           openControlPanel("trainer");
@@ -7522,12 +8341,14 @@
               acts.className = "dock-item-acts";
               if (t.running) {
                 var bStop = mkEl("button", "dock-icon-btn", "Stop");
+                bStop.dataset.tip = "Stop this autonomous trainer loop.";
                 bStop.onclick = function () {
                   FG.api.trainerStop(base, t.slug).then(function () { renderDockPopover("trainer"); });
                 };
                 acts.appendChild(bStop);
               } else {
                 var bStart = mkEl("button", "dock-icon-btn btn-accent", "Start");
+                bStart.dataset.tip = "Start this autonomous trainer loop to research and enrich memories.";
                 bStart.onclick = function () {
                   bStart.disabled = true;
                   FG.api.trainerStart(base, { topic: t.slug }).then(function () { renderDockPopover("trainer"); });
@@ -7544,13 +8365,16 @@
       } else if (tabKey === "settings") {
         var modeRow = document.createElement("div");
         modeRow.className = "set-row";
+        modeRow.dataset.tip = "Switch between streamlined Simple mode and full-featured Advanced controls.";
         modeRow.innerHTML = "<span>Panel Complexity</span>";
         var seg = document.createElement("div");
         seg.className = "seg-ctrl";
         var isAdv = document.body.classList.contains("ui-advanced");
         var bSim = mkEl("button", "seg-btn" + (!isAdv ? " active" : ""), "Simple");
+        bSim.dataset.tip = "Show streamlined HUD controls for everyday exploration.";
         bSim.onclick = function () { setUiMode(false); renderDockPopover("settings"); };
         var bAdv = mkEl("button", "seg-btn adv" + (isAdv ? " active" : ""), "Advanced");
+        bAdv.dataset.tip = "Reveal all power-user controls: Merge, Dream Lab, Trainer, Retrace, and Tuning.";
         bAdv.onclick = function () { setUiMode(true); renderDockPopover("settings"); };
         seg.appendChild(bSim);
         seg.appendChild(bAdv);
@@ -7561,8 +8385,10 @@
         if ($("setSleepProvider")) {
           var pRow = document.createElement("div");
           pRow.className = "set-row";
+          pRow.dataset.tip = "Select the LLM backend used for Sleep consolidation and Dreaming.";
           pRow.innerHTML = "<span>Provider</span>";
           var pSel = document.createElement("select");
+          pSel.dataset.tip = "Choose your Sleep/Dream LLM provider.";
           Array.from($("setSleepProvider").options).forEach(function (o) {
             var opt = document.createElement("option");
             opt.value = o.value;
@@ -7581,11 +8407,13 @@
         if ($("setSleepModel")) {
           var mRow = document.createElement("div");
           mRow.className = "set-row";
+          mRow.dataset.tip = "Specify the model name/ID passed to the Sleep/Dream LLM provider.";
           mRow.innerHTML = "<span>Model ID</span>";
           var mInp = document.createElement("input");
           mInp.type = "text";
           mInp.value = $("setSleepModel").value || "";
           mInp.placeholder = "Model ID…";
+          mInp.dataset.tip = "Enter the model identifier for Sleep consolidation and Dreaming.";
           mInp.oninput = function () { $("setSleepModel").value = mInp.value; };
           mRow.appendChild(mInp);
           body.appendChild(mRow);
@@ -7593,11 +8421,13 @@
         if ($("setSleepApiBase")) {
           var aRow = document.createElement("div");
           aRow.className = "set-row";
+          aRow.dataset.tip = "Set the OpenAI-compatible HTTP endpoint URL for Sleep/Dream inference.";
           aRow.innerHTML = "<span>API Base</span>";
           var aInp = document.createElement("input");
           aInp.type = "text";
           aInp.value = $("setSleepApiBase").value || "";
           aInp.placeholder = "http://127.0.0.1:8000/v1";
+          aInp.dataset.tip = "Enter the base URL for the Sleep/Dream LLM server.";
           aInp.oninput = function () { $("setSleepApiBase").value = aInp.value; };
           aRow.appendChild(aInp);
           body.appendChild(aRow);
@@ -7606,10 +8436,13 @@
         var sBtns = document.createElement("div");
         sBtns.className = "dock-pill-grid";
         var bSv = mkEl("button", "btn btn-sm", "Save Sleep");
+        bSv.dataset.tip = "Save Sleep/Dream LLM provider, model, and endpoint settings.";
         bSv.onclick = function () { if ($("btnSaveSleepModel")) $("btnSaveSleepModel").click(); };
         var bTst = mkEl("button", "btn btn-sm", "Test LLM");
+        bTst.dataset.tip = "Send a quick health check to verify the Sleep/Dream LLM responds.";
         bTst.onclick = function () { if ($("btnTestSleepModel")) $("btnTestSleepModel").click(); };
         var bFull = mkEl("button", "btn btn-sm btn-accent", "Open Full Settings \u2192");
+        bFull.dataset.tip = "Open the complete Settings drawer (Graphics, Recall, Sleep LLM, Backup).";
         bFull.onclick = function () {
           openControlPanel("settings");
         };
@@ -7658,8 +8491,8 @@
       }
     });
 
-    // Run Collision Audit triggers
-    function triggerCollisionAudit(statusElId, btnEl) {
+    // Run Dreaming / Collision Audit triggers
+    function runDreamActiveAction(statusElId, btnEl) {
       var base = resolveDreamBase();
       var stEl = $(statusElId);
       if (!base) {
@@ -7667,14 +8500,55 @@
         return;
       }
       if (btnEl) btnEl.disabled = true;
-      if (stEl) stEl.textContent = "Running topic-clustered collision audit…";
-      FG.api.dreamAuditCollisions(base).then(function (r) {
+      if (stEl) stEl.textContent = "Dreaming across Active Brains only…";
+      if ($("sleepLogWrap")) $("sleepLogWrap").classList.remove("hidden");
+      startSleepLogPolling();
+      FG.api.dreamRunActive(base).then(function (r) {
+        if (btnEl) btnEl.disabled = false;
+        stopSleepLogPolling(true);
+        if (!r || r.ok === false || r.error) {
+          if (stEl) stEl.textContent = "Dream error: " + ((r && r.error) || "failed");
+          return;
+        }
+        var activeCnt = (r.active_brains && r.active_brains.length) || 0;
+        var skippedCnt = r.skipped_inactive || 0;
+        if (stEl) {
+          stEl.textContent = "Dreaming done on " + activeCnt + " active brain(s) (" + skippedCnt + " inactive skipped).";
+        }
+        loadDreamRuns();
+        loadDreamProposals();
+        loadBrain(state.filters.priv);
+      }).catch(function (err) {
+        if (btnEl) btnEl.disabled = false;
+        stopSleepLogPolling(false);
+        if (stEl) stEl.textContent = "Dream failed: " + err;
+      });
+    }
+
+    function triggerCollisionAudit(statusElId, btnEl, scope) {
+      var base = resolveDreamBase();
+      var stEl = $(statusElId);
+      if (!base) {
+        if (stEl) stEl.textContent = "Live server required.";
+        return;
+      }
+      if (btnEl) btnEl.disabled = true;
+      if (stEl) {
+        stEl.textContent = scope === "active_brains"
+          ? "Running collision audit on Active Brains only…"
+          : "Running topic-clustered collision audit…";
+      }
+      var req = (scope === "active_brains" && FG.api.dreamAuditActiveBrains)
+        ? FG.api.dreamAuditActiveBrains(base)
+        : FG.api.dreamAuditCollisions(base);
+      req.then(function (r) {
         if (btnEl) btnEl.disabled = false;
         if (r && r.error) {
           if (stEl) stEl.textContent = "Audit error: " + r.error;
           return;
         }
-        if (stEl) stEl.textContent = "Done — " + ((r && r.edges_upserted) || 0) + " collision edge(s) upserted.";
+        var skipNote = (r && r.skipped_inactive) ? (" (" + r.skipped_inactive + " inactive skipped)") : "";
+        if (stEl) stEl.textContent = "Done — " + ((r && r.edges_upserted) || 0) + " collision edge(s) upserted" + skipNote + ".";
         loadDreamRuns();
         loadDreamProposals();
         loadBrain(state.filters.priv);
@@ -7685,6 +8559,9 @@
     }
     if ($("btnRunCollisionAudit")) $("btnRunCollisionAudit").onclick = function () { triggerCollisionAudit("collisionAuditStatus", $("btnRunCollisionAudit")); };
     if ($("btnDreamLabAudit")) $("btnDreamLabAudit").onclick = function () { triggerCollisionAudit("dreamLabStatus", $("btnDreamLabAudit")); };
+    if ($("btnRunDreamActive")) $("btnRunDreamActive").onclick = function () { runDreamActiveAction("dreamLabStatus", $("btnRunDreamActive")); };
+    if ($("btnDreamAuditActive")) $("btnDreamAuditActive").onclick = function () { triggerCollisionAudit("dreamLabStatus", $("btnDreamAuditActive"), "active_brains"); };
+    if ($("btnDreamChooseBrains")) $("btnDreamChooseBrains").onclick = function () { setUiMode(true); openControlPanel("brains", "list"); };
 
     // Dream settings persistence
     if ($("setDreamEnabled")) $("setDreamEnabled").onchange = function (e) { patchStore({ "dream.enabled": !!e.target.checked }); };

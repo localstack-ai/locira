@@ -5,7 +5,7 @@ use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use locira_core::attention::{
     detect_system_idle, discover_harnesses, dispatch_poke, dispatch_poke_with_log_and_env,
@@ -13,10 +13,12 @@ use locira_core::attention::{
     score_discovery, test_attention_channel,
 };
 use locira_core::brains::{
-    assign_hermes_profiles, create_brain, discover_hermes_profiles_for_registry,
-    load_or_init_registry, rename_brain, slugify_brain_id, unregister_brain, user_home_dir,
-    BrainEntry, CreateBrainRequest,
+    assign_hermes_profiles, create_brain, delete_brain as delete_brain_entry,
+    discover_hermes_profiles_for_registry, load_or_init_registry, rename_brain,
+    resolve_brain_identity, set_active_brains, set_brain_active, slugify_brain_id,
+    update_brain_guard, user_home_dir, BrainEntry, CreateBrainRequest,
 };
+use locira_core::contamination::detect_system_contamination;
 use locira_core::config::{LociraConfig, SleepSection, TimeWindow};
 use locira_core::sleep_llm::{fetch_provider_models, research_curiosity_gap, test_sleep_model};
 use locira_core::types::{
@@ -773,7 +775,12 @@ fn build_router_from_server(srv: ServerState) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/v1/brains", get(get_brains).post(post_create_brain))
+        .route("/v1/brains/active", put(put_active_brains))
+        .route("/v1/brains/merge", post(post_merge_brains))
         .route("/v1/brains/{id}/assign", post(post_assign_brain))
+        .route("/v1/brains/{id}/active", post(post_set_brain_active))
+        .route("/v1/brains/{id}/guard", post(post_set_brain_guard))
+        .route("/v1/brains/{id}/scan-noise", post(post_scan_brain_noise))
         .route("/v1/brains/{id}/rename", post(post_rename_brain))
         .route("/v1/brains/{id}", delete(delete_brain))
         .route("/v1/projects", get(get_projects).post(post_register_project))
@@ -798,6 +805,7 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/dream/proposals/{id}/apply-patch", post(dream_proposal_apply_patch))
         .route("/v1/dream/runs/{id}/rollback", post(dream_run_rollback))
         .route("/v1/dream/audit-collisions", post(dream_audit_collisions))
+        .route("/v1/dream/run-active", post(post_dream_run_active))
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/settings/save-default", post(post_settings_save_default))
         .route("/v1/settings/reset", post(post_settings_reset))
@@ -1465,7 +1473,19 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 "[Auto-Sleep] Overnight sleep sweep started across registered brains & projects...",
             );
             let reg = load_or_init_registry(&sleep_srv.primary_home).unwrap_or_default();
-            if reg.brains.is_empty() {
+            let active_ids = reg.normalized_active_brains();
+            let active_entries: Vec<BrainEntry> = reg
+                .brains
+                .iter()
+                .filter(|e| active_ids.iter().any(|id| id == &e.id))
+                .cloned()
+                .collect();
+            let skipped_inactive = reg.brains.len().saturating_sub(active_entries.len());
+            if active_entries.is_empty() {
+                append_sleep_log(
+                    &sleep_srv.sleep_log,
+                    "[Auto-Sleep] Sweeping default core brain (no other active brains configured).",
+                );
                 let (_, _, _) = sleep_brain_and_projects(
                     &sleep_srv,
                     "core",
@@ -1474,7 +1494,17 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 )
                 .await;
             } else {
-                for entry in reg.brains {
+                let names: Vec<String> = active_entries.iter().map(|e| e.name.clone()).collect();
+                append_sleep_log(
+                    &sleep_srv.sleep_log,
+                    &format!(
+                        "[Auto-Sleep] Sweeping {} active brain(s) ({}); skipping {} inactive brain(s).",
+                        active_entries.len(),
+                        names.join(", "),
+                        skipped_inactive
+                    ),
+                );
+                for entry in active_entries {
                     if let Some((b_store, b_res)) = sleep_srv.resolve_base_for_entry(&entry) {
                         let (_, _, _) = sleep_brain_and_projects(&sleep_srv, &entry.id, b_store, b_res).await;
                     }
@@ -1491,12 +1521,15 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
         use std::collections::VecDeque;
         let mut rx_seen = db_srv.default.telemetry_tx.subscribe();
         let mut seen_recalls: VecDeque<String> = VecDeque::with_capacity(256);
-        let mut seen_items: VecDeque<i64> = VecDeque::with_capacity(256);
-        let mut baselines: HashMap<PathBuf, (usize, Option<i64>, Option<String>)> = HashMap::new();
+        let mut seen_items: VecDeque<String> = VecDeque::with_capacity(512);
+        let mut baselines: HashMap<
+            (PathBuf, Option<PathBuf>),
+            (usize, Option<(StoreTarget, i64, String)>, Option<String>),
+        > = HashMap::new();
 
         fn remember_seen<T: PartialEq>(q: &mut VecDeque<T>, val: T) {
             if !q.contains(&val) {
-                if q.len() >= 256 {
+                if q.len() >= 512 {
                     q.pop_front();
                 }
                 q.push_back(val);
@@ -1516,8 +1549,25 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                                 | TelemetryEvent::BriefReady { recall_id, .. } => {
                                     remember_seen(&mut seen_recalls, recall_id);
                                 }
-                                TelemetryEvent::MemoryCreated { item_id, .. } => {
-                                    remember_seen(&mut seen_items, item_id);
+                                TelemetryEvent::MemoryCreated {
+                                    item_id,
+                                    brain_id,
+                                    item_uid,
+                                    store_target,
+                                    project_uid,
+                                    ..
+                                } => {
+                                    if let Some(uid) = item_uid {
+                                        remember_seen(&mut seen_items, uid);
+                                    }
+                                    let comp = format!(
+                                        "{}:{}:{}:{}",
+                                        brain_id.as_deref().unwrap_or("core"),
+                                        store_target.as_deref().unwrap_or("unknown"),
+                                        project_uid.as_deref().unwrap_or(""),
+                                        item_id
+                                    );
+                                    remember_seen(&mut seen_items, comp);
                                 }
                                 _ => {}
                             }
@@ -1529,11 +1579,27 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
             }
 
             let mut stores: Vec<Arc<DualBrainStore>> = vec![db_srv.default.store.clone()];
+            let push_unique_store =
+                |stores: &mut Vec<Arc<DualBrainStore>>, cand: Arc<DualBrainStore>| {
+                    if !stores.iter().any(|s| {
+                        s.locira_home == cand.locira_home && s.project_dir == cand.project_dir
+                    }) {
+                        stores.push(cand);
+                    }
+                };
             {
                 let cache_guard = db_srv.cache.read();
                 for cached in cache_guard.values() {
-                    if !stores.iter().any(|s| s.locira_home == cached.store.locira_home) {
-                        stores.push(cached.store.clone());
+                    push_unique_store(&mut stores, cached.store.clone());
+                }
+            }
+            if let Ok(reg) = load_or_init_registry(&db_srv.primary_home) {
+                let active_ids = reg.normalized_active_brains();
+                for entry in reg.brains {
+                    if active_ids.iter().any(|id| id == &entry.id) {
+                        if let Some((b_store, _)) = db_srv.resolve_base_for_entry(&entry) {
+                            push_unique_store(&mut stores, b_store);
+                        }
                     }
                 }
             }
@@ -1546,24 +1612,47 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                 else {
                     continue;
                 };
-                let newest_id = newest_item.as_ref().map(|(id, _, _)| *id);
-                let key = st.locira_home.clone();
+                let newest_key = newest_item
+                    .as_ref()
+                    .map(|(target, id, uid, _, _)| (*target, *id, uid.clone()));
+                let key = (st.locira_home.clone(), st.project_dir.clone());
 
-                let Some((prev_total, prev_newest_id, prev_recall)) = baselines.get(&key).cloned()
+                let Some((prev_total, prev_newest_key, prev_recall)) = baselines.get(&key).cloned()
                 else {
-                    baselines.insert(key, (total_items, newest_id, latest_recall_id));
+                    baselines.insert(key, (total_items, newest_key, latest_recall_id));
                     continue;
                 };
 
-                baselines.insert(key, (total_items, newest_id, latest_recall_id.clone()));
+                baselines.insert(key, (total_items, newest_key.clone(), latest_recall_id.clone()));
                 if !has_clients {
                     continue;
                 }
 
-                if total_items != prev_total || newest_id != prev_newest_id {
-                    if let Some((item_id, brain_region, title)) = newest_item {
-                        if !seen_items.contains(&item_id) || total_items != prev_total {
-                            remember_seen(&mut seen_items, item_id);
+                if total_items != prev_total || newest_key != prev_newest_key {
+                    let (bid, bname) = resolve_brain_identity(&db_srv.primary_home, &st.locira_home);
+                    if let Some((target, item_id, item_uid, brain_region, title)) = newest_item {
+                        let proj_uid_str = if target == StoreTarget::Project {
+                            st.project_uid.clone()
+                        } else {
+                            None
+                        };
+                        let proj_name_str = if target == StoreTarget::Project {
+                            st.project_display_name()
+                        } else {
+                            None
+                        };
+                        let comp_key = format!(
+                            "{}:{}:{}:{}",
+                            bid,
+                            target.as_str(),
+                            proj_uid_str.as_deref().unwrap_or(""),
+                            item_id
+                        );
+                        let already_seen =
+                            seen_items.contains(&item_uid) || seen_items.contains(&comp_key);
+                        if !already_seen {
+                            remember_seen(&mut seen_items, item_uid.clone());
+                            remember_seen(&mut seen_items, comp_key);
                             db_srv
                                 .default
                                 .telemetry_sink
@@ -1571,6 +1660,12 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                                     item_id,
                                     brain_region,
                                     title,
+                                    brain_id: Some(bid),
+                                    brain_name: Some(bname),
+                                    item_uid: Some(item_uid),
+                                    store_target: Some(target.as_str().to_string()),
+                                    project_uid: proj_uid_str,
+                                    project_name: proj_name_str,
                                 })
                                 .await;
                         }
@@ -1582,6 +1677,12 @@ pub async fn serve(host: &str, port: u16, state: AppState) -> Result<()> {
                                 item_id: 0,
                                 brain_region: BrainRegion::Hippocampus,
                                 title: "Brain updated".into(),
+                                brain_id: Some(bid),
+                                brain_name: Some(bname),
+                                item_uid: None,
+                                store_target: None,
+                                project_uid: None,
+                                project_name: None,
                             })
                             .await;
                     }
@@ -1705,10 +1806,12 @@ async fn get_brains(State(st): State<ServerState>) -> impl IntoResponse {
                 .into_response();
         }
     };
+    let active_brains = reg.normalized_active_brains();
     let profiles =
         discover_hermes_profiles_for_registry(&st.primary_home, &user_home_dir(), &reg.brains);
     let mut enriched = Vec::with_capacity(reg.brains.len());
     for entry in reg.brains {
+        let is_active = active_brains.iter().any(|id| id == &entry.id);
         let mut items_count = 0usize;
         let mut links_count = 0usize;
         let mut due_pokes = 0usize;
@@ -1728,6 +1831,9 @@ async fn get_brains(State(st): State<ServerState>) -> impl IntoResponse {
             "description": entry.description,
             "agents": entry.agents,
             "isolated": entry.isolated,
+            "active": is_active,
+            "block_system_noise": entry.block_system_noise,
+            "domain_keywords": entry.domain_keywords,
             "created_at": entry.created_at,
             "stats": {
                 "items": items_count,
@@ -1787,6 +1893,7 @@ async fn get_brains(State(st): State<ServerState>) -> impl IntoResponse {
     }
     Json(json!({
         "default_brain": "core",
+        "active_brains": active_brains,
         "brains": enriched,
         "hermes_profiles": profiles,
     }))
@@ -1938,18 +2045,361 @@ async fn post_rename_brain(
     }
 }
 
-async fn delete_brain(State(st): State<ServerState>, Path(id): Path<String>) -> impl IntoResponse {
-    match unregister_brain(&st.primary_home, &id) {
-        Ok(removed) => {
-            st.cache.write().remove(&id);
-            Json(json!({ "ok": true, "removed": removed })).into_response()
-        }
+fn evict_brain_cache(st: &ServerState, id: &str) {
+    let prefix = format!("{id}::");
+    let mut guard = st.cache.write();
+    guard.retain(|k, _| k != id && !k.starts_with(&prefix));
+}
+
+#[derive(Deserialize, Default)]
+struct DeleteBrainQuery {
+    delete_files: Option<bool>,
+}
+
+async fn delete_brain(
+    State(st): State<ServerState>,
+    Path(id): Path<String>,
+    Query(q): Query<DeleteBrainQuery>,
+) -> impl IntoResponse {
+    evict_brain_cache(&st, &id);
+    match delete_brain_entry(&st.primary_home, &id, q.delete_files.unwrap_or(false)) {
+        Ok((removed, deleted_files)) => Json(json!({
+            "ok": true,
+            "removed": removed,
+            "deleted_files": deleted_files,
+        }))
+        .into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": e.to_string() })),
+            Json(json!({ "ok": false, "error": e.to_string() })),
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize, Default)]
+struct SetBrainActiveBody {
+    active: bool,
+}
+
+async fn post_set_brain_active(
+    State(st): State<ServerState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetBrainActiveBody>,
+) -> impl IntoResponse {
+    match set_brain_active(&st.primary_home, &id, body.active) {
+        Ok(active_brains) => Json(json!({
+            "ok": true,
+            "brain_id": id,
+            "active": body.active,
+            "active_brains": active_brains,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PutActiveBrainsBody {
+    #[serde(default)]
+    active_brains: Vec<String>,
+}
+
+async fn put_active_brains(
+    State(st): State<ServerState>,
+    Json(body): Json<PutActiveBrainsBody>,
+) -> impl IntoResponse {
+    match set_active_brains(&st.primary_home, &body.active_brains) {
+        Ok(active_brains) => Json(json!({
+            "ok": true,
+            "active_brains": active_brains,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct BrainGuardBody {
+    block_system_noise: bool,
+    #[serde(default)]
+    domain_keywords: Option<Vec<String>>,
+}
+
+async fn post_set_brain_guard(
+    State(st): State<ServerState>,
+    Path(id): Path<String>,
+    Json(body): Json<BrainGuardBody>,
+) -> impl IntoResponse {
+    match update_brain_guard(&st.primary_home, &id, body.block_system_noise, body.domain_keywords) {
+        Ok(brain) => Json(json!({ "ok": true, "brain": brain })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ScanNoiseBody {
+    #[serde(default)]
+    dry_run: Option<bool>,
+}
+
+async fn post_scan_brain_noise(
+    State(st): State<ServerState>,
+    Path(id): Path<String>,
+    body: Option<Json<ScanNoiseBody>>,
+) -> impl IntoResponse {
+    let reg = match load_or_init_registry(&st.primary_home) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let Some(entry) = reg.brains.into_iter().find(|b| b.id == id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("Unknown brain '{id}'") })),
+        )
+            .into_response();
+    };
+    let Some((store, _)) = st.resolve_base_for_entry(&entry) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Unable to open brain '{id}'") })),
+        )
+            .into_response();
+    };
+    let dry_run = body.and_then(|b| b.0.dry_run).unwrap_or(true);
+    match store.scan_system_noise(&entry.id, &entry.description, &entry.domain_keywords, dry_run) {
+        Ok(matches) => Json(json!({
+            "ok": true,
+            "brain_id": entry.id,
+            "dry_run": dry_run,
+            "count": matches.len(),
+            "matches": matches,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct MergeBrainsBody {
+    #[serde(default)]
+    source_brain_ids: Vec<String>,
+    #[serde(default)]
+    target_brain_id: Option<String>,
+    #[serde(default)]
+    create_new_name: Option<String>,
+    #[serde(default)]
+    create_new_description: Option<String>,
+    #[serde(default)]
+    trust_graduated: Option<bool>,
+    #[serde(default)]
+    delete_sources: Option<bool>,
+}
+
+async fn post_merge_brains(
+    State(st): State<ServerState>,
+    Json(body): Json<MergeBrainsBody>,
+) -> impl IntoResponse {
+    let reg = match load_or_init_registry(&st.primary_home) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let new_name = body
+        .create_new_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let target_entry = if let Some(ref name) = new_name {
+        let slug = match slugify_brain_id(name) {
+            Ok(s) => s,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        };
+        match create_brain(
+            &st.primary_home,
+            CreateBrainRequest {
+                id: slug,
+                name: Some(name.clone()),
+                description: body.create_new_description.clone(),
+                isolated: Some(true),
+                active: Some(true),
+                ..Default::default()
+            },
+        ) {
+            Ok(e) => e,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        let target_id = body
+            .target_brain_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("core");
+        let Some(found) = reg.brains.iter().find(|b| b.id == target_id).cloned() else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": format!("Target brain '{target_id}' not found") })),
+            )
+                .into_response();
+        };
+        found
+    };
+
+    let mut source_entries: Vec<BrainEntry> = Vec::new();
+    for raw_sid in &body.source_brain_ids {
+        let sid = raw_sid.trim();
+        if sid.is_empty() || sid == target_entry.id {
+            continue;
+        }
+        let Some(src) = reg.brains.iter().find(|b| b.id == sid).cloned() else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": format!("Source brain '{sid}' not found") })),
+            )
+                .into_response();
+        };
+        if !source_entries.iter().any(|e| e.id == src.id) {
+            source_entries.push(src);
+        }
+    }
+
+    if source_entries.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Select at least one source brain different from the target brain" })),
+        )
+            .into_response();
+    }
+    if new_name.is_some() && source_entries.len() < 2 && body.source_brain_ids.len() < 2 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Select at least two source brains to merge into a new brain" })),
+        )
+            .into_response();
+    }
+
+    let Some((target_store, _)) = st.resolve_base_for_entry(&target_entry) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Unable to open target brain '{}'", target_entry.id) })),
+        )
+            .into_response();
+    };
+
+    let trust_graduated = body.trust_graduated.unwrap_or(true);
+    let mut total_imported = 0usize;
+    let mut total_skipped = 0usize;
+    let mut merged_sources: Vec<String> = Vec::new();
+
+    for src in &source_entries {
+        let Some((src_store, _)) = st.resolve_base_for_entry(src) else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("Unable to open source brain '{}'", src.id) })),
+            )
+                .into_response();
+        };
+        let (pack_bytes, _) = match export_ctxpack_bytes(
+            &src_store,
+            None,
+            false,
+            Some(&src.id),
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": format!("Export '{}' failed: {e}", src.id) })),
+                )
+                    .into_response();
+            }
+        };
+        let (imp_res, _) =
+            match import_ctxpack_bytes_with_trust(&target_store, &pack_bytes, trust_graduated) {
+                Ok(r) => r,
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": format!("Import '{}' into '{}' failed: {e}", src.id, target_entry.id) })),
+                    )
+                        .into_response();
+                }
+            };
+        total_imported += imp_res.imported;
+        total_skipped += imp_res.skipped;
+        merged_sources.push(src.id.clone());
+    }
+
+    let mut deleted_sources: Vec<String> = Vec::new();
+    if body.delete_sources.unwrap_or(false) {
+        for sid in &merged_sources {
+            if sid == "core" {
+                continue;
+            }
+            evict_brain_cache(&st, sid);
+            if delete_brain_entry(&st.primary_home, sid, true).is_ok() {
+                deleted_sources.push(sid.clone());
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": true,
+        "target_brain_id": target_entry.id,
+        "target_brain_name": target_entry.name,
+        "merged_sources": merged_sources,
+        "imported": total_imported,
+        "skipped": total_skipped,
+        "deleted_sources": deleted_sources,
+    }))
+    .into_response()
 }
 
 async fn viewer_topics(
@@ -3517,6 +3967,8 @@ struct TrainerStartBody {
     top_k: Option<u32>,
     sleep_temperature: Option<f64>,
     rebuild_curriculum: Option<bool>,
+    plan_only: Option<bool>,
+    seeds: Option<Vec<String>>,
     study_minutes: Option<f64>,
     max_turns: Option<u32>,
     cooldown_secs: Option<u32>,
@@ -3688,6 +4140,20 @@ async fn post_trainer_start(
     }
     if body.rebuild_curriculum == Some(true) {
         args.push("--rebuild-curriculum".to_string());
+    }
+    if body.plan_only == Some(true) {
+        args.push("--plan-only".to_string());
+    }
+    if let Some(seeds) = body.seeds.as_ref() {
+        for seed in seeds
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .take(12)
+        {
+            args.push("--seed".to_string());
+            args.push(seed.to_string());
+        }
     }
     if !schedule.is_empty() {
         args.push("--schedule".to_string());
@@ -5385,6 +5851,48 @@ struct HttpRememberBody {
     sensitivity: Option<String>,
     file_anchors: Option<Vec<String>>,
     metadata_json: Option<Value>,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+fn check_brain_contamination(
+    st: &ServerState,
+    brain_id: &str,
+    title: &str,
+    content: &str,
+    force: bool,
+) -> Result<(), Response> {
+    if force {
+        return Ok(());
+    }
+    let Ok(reg) = load_or_init_registry(&st.primary_home) else {
+        return Ok(());
+    };
+    let Some(entry) = reg.brains.into_iter().find(|b| b.id == brain_id) else {
+        return Ok(());
+    };
+    if !entry.block_system_noise {
+        return Ok(());
+    }
+    if let Some(reason) = detect_system_contamination(
+        title,
+        content,
+        &entry.id,
+        &entry.description,
+        &entry.domain_keywords,
+    ) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "ok": false,
+                "blocked": true,
+                "brain_id": entry.id,
+                "reason": reason,
+            })),
+        )
+            .into_response());
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -5449,7 +5957,12 @@ async fn post_remember(
         Ok(pair) => pair,
         Err(resp) => return resp,
     };
+    let force = body.force.unwrap_or(false);
     let req = build_remember_request(body);
+    let (brain_id, brain_name) = resolve_brain_identity(&st.primary_home, &store.locira_home);
+    if let Err(resp) = check_brain_contamination(&st, &brain_id, &req.title, &req.content, force) {
+        return resp;
+    }
     let embed_input = format!(
         "{} {}",
         locira_core::scrubber::scrub_secrets(&req.title),
@@ -5463,12 +5976,28 @@ async fn post_remember(
         .and_then(|mut v| v.pop());
     match store.remember(&req, vt.as_ref(), None) {
         Ok((target, id, uid, region)) => {
+            let proj_uid = if target == StoreTarget::Project {
+                store.project_uid.clone()
+            } else {
+                None
+            };
+            let proj_name = if target == StoreTarget::Project {
+                store.project_display_name()
+            } else {
+                None
+            };
             st.default
                 .telemetry_sink
                 .emit(TelemetryEvent::MemoryCreated {
                     item_id: id,
                     brain_region: region,
                     title: req.title,
+                    brain_id: Some(brain_id.clone()),
+                    brain_name: Some(brain_name.clone()),
+                    item_uid: Some(uid.clone()),
+                    store_target: Some(target.as_str().to_string()),
+                    project_uid: proj_uid.clone(),
+                    project_name: proj_name.clone(),
                 })
                 .await;
             Json(json!({
@@ -5476,6 +6005,10 @@ async fn post_remember(
                 "uid": uid,
                 "store": target,
                 "brain_region": region.as_str(),
+                "brain_id": brain_id,
+                "brain_name": brain_name,
+                "project_uid": proj_uid,
+                "project_name": proj_name,
             }))
             .into_response()
         }
@@ -5500,7 +6033,14 @@ async fn post_remember_batch(
     if body.items.is_empty() {
         return Json(json!({ "inserted": 0, "ids": [] })).into_response();
     }
+    let (brain_id, brain_name) = resolve_brain_identity(&st.primary_home, &store.locira_home);
+    let forces: Vec<bool> = body.items.iter().map(|b| b.force.unwrap_or(false)).collect();
     let reqs: Vec<RememberRequest> = body.items.into_iter().map(build_remember_request).collect();
+    for (req, force) in reqs.iter().zip(forces.iter()) {
+        if let Err(resp) = check_brain_contamination(&st, &brain_id, &req.title, &req.content, *force) {
+            return resp;
+        }
+    }
     let embed_texts: Vec<String> = reqs
         .iter()
         .map(|r| format!("{} {}", r.title, r.content))
@@ -5509,13 +6049,13 @@ async fn post_remember_batch(
     let vecs = researcher.infer.embed_text_batch(&embed_refs).await.ok();
 
     let mut ids = Vec::with_capacity(reqs.len());
-    let mut last_created: Option<(i64, BrainRegion, String)> = None;
+    let mut last_created: Option<(StoreTarget, i64, String, BrainRegion, String)> = None;
     for (idx, req) in reqs.iter().enumerate() {
         let vt = vecs.as_ref().and_then(|v| v.get(idx));
         match store.remember(req, vt, None) {
-            Ok((_target, id, _uid, region)) => {
+            Ok((target, id, uid, region)) => {
                 ids.push(id);
-                last_created = Some((id, region, req.title.clone()));
+                last_created = Some((target, id, uid, region, req.title.clone()));
             }
             Err(e) => {
                 return (
@@ -5526,13 +6066,29 @@ async fn post_remember_batch(
             }
         }
     }
-    if let Some((item_id, brain_region, title)) = last_created {
+    if let Some((target, item_id, item_uid, brain_region, title)) = last_created {
+        let proj_uid = if target == StoreTarget::Project {
+            store.project_uid.clone()
+        } else {
+            None
+        };
+        let proj_name = if target == StoreTarget::Project {
+            store.project_display_name()
+        } else {
+            None
+        };
         st.default
             .telemetry_sink
             .emit(TelemetryEvent::MemoryCreated {
                 item_id,
                 brain_region,
                 title,
+                brain_id: Some(brain_id),
+                brain_name: Some(brain_name),
+                item_uid: Some(item_uid),
+                store_target: Some(target.as_str().to_string()),
+                project_uid: proj_uid,
+                project_name: proj_name,
             })
             .await;
     }
@@ -7511,11 +8067,16 @@ async fn dream_run_rollback(
     }
 }
 
-async fn dream_audit_collisions(State(st): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
-    let stores = match resolve_dream_stores(&st, &headers) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
+#[derive(Deserialize, Default)]
+struct DreamAuditQuery {
+    scope: Option<String>,
+}
+
+async fn dream_audit_collisions(
+    State(st): State<ServerState>,
+    Query(q): Query<DreamAuditQuery>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if DREAM_AUDIT_RUNNING
         .compare_exchange(
             false,
@@ -7531,16 +8092,165 @@ async fn dream_audit_collisions(State(st): State<ServerState>, headers: HeaderMa
         )
             .into_response();
     }
+
     let mut total_edges = 0usize;
-    for store in stores {
-        for target in [StoreTarget::Project, StoreTarget::Permanent] {
-            if let Ok(n) = store.run_collision_audit(target).await {
+    let mut audited_brains: Vec<String> = Vec::new();
+    let mut skipped_inactive = 0usize;
+
+    if q.scope.as_deref() == Some("active_brains") {
+        let reg = match load_or_init_registry(&st.primary_home) {
+            Ok(r) => r,
+            Err(e) => {
+                DREAM_AUDIT_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e.to_string() })),
+                )
+                    .into_response();
+            }
+        };
+        let active_ids = reg.normalized_active_brains();
+        skipped_inactive = reg.brains.len().saturating_sub(active_ids.len());
+        for entry in reg.brains {
+            if !active_ids.iter().any(|id| id == &entry.id) {
+                continue;
+            }
+            if let Some((store, _)) = st.resolve_base_for_entry(&entry) {
+                audited_brains.push(entry.id.clone());
+                if let Ok(n) = store.run_collision_audit(StoreTarget::Permanent).await {
+                    total_edges += n;
+                }
+            }
+        }
+    } else {
+        let layers = match st.resolve_layers(&headers, None) {
+            Ok(l) => l,
+            Err(resp) => {
+                DREAM_AUDIT_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+                return resp;
+            }
+        };
+        if layers.include_permanent {
+            audited_brains.push(layers.brain_id.clone());
+            if let Ok(n) = layers
+                .base_store
+                .run_collision_audit(StoreTarget::Permanent)
+                .await
+            {
+                total_edges += n;
+            }
+        }
+        for (_, pname, _, pstore, _) in &layers.projects {
+            audited_brains.push(pname.clone());
+            if let Ok(n) = pstore.run_collision_audit(StoreTarget::Project).await {
                 total_edges += n;
             }
         }
     }
+
     DREAM_AUDIT_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
-    Json(serde_json::json!({ "ok": true, "edges_upserted": total_edges })).into_response()
+    Json(serde_json::json!({
+        "ok": true,
+        "edges_upserted": total_edges,
+        "audited_brains": audited_brains,
+        "skipped_inactive": skipped_inactive,
+    }))
+    .into_response()
+}
+
+async fn post_dream_run_active(State(st): State<ServerState>) -> impl IntoResponse {
+    if st
+        .sleep_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "Sleep / Dreaming cycle is already running" })),
+        )
+            .into_response();
+    }
+    let _sleep_guard = BoolResetGuard(st.sleep_running.clone());
+
+    let reg = match load_or_init_registry(&st.primary_home) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let active_ids = reg.normalized_active_brains();
+    let active_entries: Vec<BrainEntry> = reg
+        .brains
+        .iter()
+        .filter(|e| active_ids.iter().any(|id| id == &e.id))
+        .cloned()
+        .collect();
+    let skipped_inactive = reg.brains.len().saturating_sub(active_entries.len());
+    let active_names: Vec<String> = active_entries.iter().map(|e| e.name.clone()).collect();
+
+    reset_sleep_log(
+        &st.sleep_log,
+        &format!(
+            "[Dream Active] Starting Dreaming & Consolidation across {} active brain(s): {} (skipping {} inactive brain(s))",
+            active_entries.len(),
+            active_names.join(", "),
+            skipped_inactive
+        ),
+    );
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut all_nodes: Vec<i64> = Vec::new();
+    let mut all_edges: Vec<(i64, i64)> = Vec::new();
+
+    for entry in &active_entries {
+        let Some((b_store, b_res)) = st.resolve_base_for_entry(entry) else {
+            results.push(json!({ "brain_id": entry.id, "ok": false, "error": "Unable to open brain store" }));
+            continue;
+        };
+        let (summary, nodes, edges) =
+            sleep_brain_and_projects(&st, &entry.id, b_store.clone(), b_res).await;
+        let audit_edges = b_store
+            .run_collision_audit(StoreTarget::Permanent)
+            .await
+            .unwrap_or(0);
+        append_sleep_log(
+            &st.sleep_log,
+            &format!(
+                "[Dream Active] '{}' collision audit upserted {} edge(s).",
+                entry.id, audit_edges
+            ),
+        );
+        all_nodes.extend(nodes);
+        all_edges.extend(edges);
+        results.push(json!({
+            "brain_id": entry.id,
+            "brain_name": entry.name,
+            "sleep": summary,
+            "collision_edges_upserted": audit_edges,
+        }));
+    }
+
+    append_sleep_log(
+        &st.sleep_log,
+        &format!(
+            "[Dream Active] Finished {} active brain(s); {} inactive brain(s) left untouched.",
+            active_entries.len(),
+            skipped_inactive
+        ),
+    );
+    emit_sleep_telemetry(&st.default.telemetry_sink, &all_nodes, &all_edges).await;
+
+    Json(json!({
+        "ok": true,
+        "active_brains": active_ids,
+        "skipped_inactive": skipped_inactive,
+        "results": results,
+    }))
+    .into_response()
 }
 
 #[cfg(test)]
@@ -9554,6 +10264,12 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             item_id: 77,
             brain_region: BrainRegion::Hippocampus,
             title: "Auto Refresh Memory".into(),
+            brain_id: None,
+            brain_name: None,
+            item_uid: Some("uid-77".into()),
+            store_target: Some("project".into()),
+            project_uid: Some("proj-uid-1".into()),
+            project_name: Some("Demo Project".into()),
         })
         .await;
 
@@ -9571,6 +10287,10 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         assert_eq!(v1["recall_id"], json!("r-tcp-1"));
         assert_eq!(v2["type"], json!("memory_created"));
         assert_eq!(v2["item_id"], json!(77));
+        assert_eq!(v2["item_uid"], json!("uid-77"));
+        assert_eq!(v2["store_target"], json!("project"));
+        assert_eq!(v2["project_uid"], json!("proj-uid-1"));
+        assert_eq!(v2["project_name"], json!("Demo Project"));
 
         srv_handle.abort();
         let _ = std::fs::remove_dir_all(&base);
@@ -10030,6 +10750,366 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             .any(|b| b["id"] == json!("trainer:math-test") && b["display_name"] == json!("Stochastic Mastery")));
         let updated_projs = store.list_projects().unwrap();
         assert_eq!(updated_projs[0].name, "Renamed Project");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn server_multi_brain_active_merge_guard_delete_and_dream_active() {
+        let base = std::env::temp_dir().join(format!("locira_mb_ops_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "mb-proj", None).unwrap());
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let (tx, _rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        let cad_path = base.join(".locira-cad");
+        let bio_path = base.join(".locira-bio");
+        for (id, name, desc, path, active) in [
+            ("cad", "CAD Brain", "CadQuery & OCCT topology", &cad_path, true),
+            ("bio", "Bio Brain", "Molecular biology", &bio_path, false),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/brains")
+                        .header("Content-Type", "application/json")
+                        .body(Body::from(
+                            json!({
+                                "id": id,
+                                "name": name,
+                                "description": desc,
+                                "path": path.to_string_lossy(),
+                                "isolated": true,
+                                "active": active,
+                                "block_system_noise": true
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        // Contamination guard blocks system noise on guarded domain brain (422), allows with force=true, and allows clean CAD fact
+        let blocked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .header("x-locira-brain", "cad")
+                    .body(Body::from(
+                        json!({
+                            "title": "AMDMIGraphX 2.12.0 GPU hang",
+                            "content": "ROCm gfx1201 kernel hang on host"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let clean_cad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .header("x-locira-brain", "cad")
+                    .body(Body::from(
+                        json!({
+                            "title": "CadQuery face selector",
+                            "content": "Use tag/select on flat sketches instead of >Z."
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(clean_cad.status(), StatusCode::OK);
+        let clean_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(clean_cad.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(clean_json["brain_id"], json!("cad"));
+        assert_eq!(clean_json["brain_name"], json!("CAD Brain"));
+
+        let forced = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .header("x-locira-brain", "cad")
+                    .body(Body::from(
+                        json!({
+                            "title": "PROBE: target test",
+                            "content": "testing brain targeting",
+                            "force": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(forced.status(), StatusCode::OK);
+
+        // Scan noise dry-run finds PROBE: target test, then clean removes it
+        let dry_scan = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/brains/cad/scan-noise")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(json!({ "dry_run": true }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dry_scan.status(), StatusCode::OK);
+        let dry_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(dry_scan.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(dry_json["count"], json!(1));
+
+        let clean_scan = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/brains/cad/scan-noise")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(json!({ "dry_run": false }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(clean_scan.status(), StatusCode::OK);
+
+        // Remember a bio fact in inactive brain
+        let bio_rem = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .header("x-locira-brain", "bio")
+                    .body(Body::from(
+                        json!({
+                            "title": "PCR annealing temperature",
+                            "content": "Typically 55-65C depending on primer Tm."
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bio_rem.status(), StatusCode::OK);
+
+        // Dream active brains ONLY: bio is inactive so must NOT be in active_brains and skipped_inactive >= 1
+        let dream_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/dream/run-active")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dream_res.status(), StatusCode::OK);
+        let dream_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(dream_res.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let active_arr = dream_json["active_brains"].as_array().unwrap();
+        assert!(active_arr.contains(&json!("cad")));
+        assert!(!active_arr.contains(&json!("bio")));
+        assert!(dream_json["skipped_inactive"].as_u64().unwrap() >= 1);
+
+        // Merge cad + bio into a new brain "combined-lab"
+        let merge_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/brains/merge")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "source_brain_ids": ["cad", "bio"],
+                            "create_new_name": "Combined Lab",
+                            "create_new_description": "Merged CAD + Bio",
+                            "trust_graduated": true,
+                            "delete_sources": false
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(merge_res.status(), StatusCode::OK);
+        let merge_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(merge_res.into_body(), 1_000_000)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(merge_json["target_brain_id"], json!("combined-lab"));
+        assert_eq!(merge_json["imported"], json!(2));
+
+        // Delete bio permanently (delete_files=true)
+        let del_perm = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/v1/brains/bio?delete_files=true")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_perm.status(), StatusCode::OK);
+        assert!(!bio_path.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn post_remember_emits_memory_created_with_layer_metadata() {
+        let base = std::env::temp_dir().join(format!("locira_rem_tel_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj_alpha");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(
+            DualBrainStore::init_project(&home, &proj, "Alpha Project", None).unwrap(),
+        );
+        let puid = store.project_uid.clone().unwrap();
+        let infer = Arc::new(CpuInferenceProvider::new(&home));
+        let (tx, mut rx) = broadcast::channel(64);
+        let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
+        let researcher = Arc::new(
+            LeadResearcher::new(store.clone(), infer, store.config.read().clone())
+                .with_telemetry(tel.clone()),
+        );
+        let app = build_router(AppState {
+            store,
+            researcher,
+            telemetry_tx: tx,
+            telemetry_sink: tel,
+        });
+
+        // 1. Project-scoped remember
+        let res_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "title": "Alpha Rule",
+                            "content": "Always verify layer metadata.",
+                            "permanent": false
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_proj.status(), StatusCode::OK);
+        let body_proj: Value = serde_json::from_slice(
+            &axum::body::to_bytes(res_proj.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        let ev_proj_raw = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let ev_proj: Value = serde_json::from_str(&ev_proj_raw).unwrap();
+        assert_eq!(ev_proj["type"], json!("memory_created"));
+        assert_eq!(ev_proj["item_id"], body_proj["id"]);
+        assert_eq!(ev_proj["item_uid"], body_proj["uid"]);
+        assert_eq!(ev_proj["store_target"], json!("project"));
+        assert_eq!(ev_proj["project_uid"], json!(puid));
+        assert_eq!(ev_proj["project_name"], json!("Alpha Project"));
+
+        // 2. Permanent-scoped remember
+        let res_perm = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/remember")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "title": "Global Fact",
+                            "content": "Permanent layer test.",
+                            "permanent": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_perm.status(), StatusCode::OK);
+        let body_perm: Value = serde_json::from_slice(
+            &axum::body::to_bytes(res_perm.into_body(), 1_000_000).await.unwrap(),
+        )
+        .unwrap();
+        let ev_perm_raw = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let ev_perm: Value = serde_json::from_str(&ev_perm_raw).unwrap();
+        assert_eq!(ev_perm["type"], json!("memory_created"));
+        assert_eq!(ev_perm["item_id"], body_perm["id"]);
+        assert_eq!(ev_perm["item_uid"], body_perm["uid"]);
+        assert_eq!(ev_perm["store_target"], json!("permanent"));
+        assert!(ev_perm.get("project_uid").is_none());
+        assert!(ev_perm.get("project_name").is_none());
 
         let _ = std::fs::remove_dir_all(&base);
     }

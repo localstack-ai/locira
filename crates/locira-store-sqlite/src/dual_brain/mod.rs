@@ -164,14 +164,31 @@ pub struct DualBrainStore {
 }
 
 impl DualBrainStore {
-    /// Resolve `~/.locira` (or `LOCIRA_HOME` override for isolated testing).
+    /// Resolve `~/.locira` (honoring `LOCIRA_HOME_OVERRIDE` then `LOCIRA_HOME`).
     pub fn default_locira_home() -> PathBuf {
-        if let Ok(custom) = std::env::var("LOCIRA_HOME") {
+        Self::resolve_locira_home_from(
+            std::env::var("LOCIRA_HOME_OVERRIDE").ok().as_deref(),
+            std::env::var("LOCIRA_HOME").ok().as_deref(),
+            std::env::var("HOME").ok().as_deref(),
+        )
+    }
+
+    pub fn resolve_locira_home_from(
+        override_home: Option<&str>,
+        locira_home: Option<&str>,
+        user_home: Option<&str>,
+    ) -> PathBuf {
+        if let Some(ov) = override_home.map(str::trim).filter(|s| !s.is_empty()) {
+            return PathBuf::from(ov);
+        }
+        if let Some(custom) = locira_home.map(str::trim).filter(|s| !s.is_empty()) {
             return PathBuf::from(custom);
         }
-        let base = std::env::var("HOME")
+        let base = user_home
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("."));
+            .unwrap_or_else(|| PathBuf::from("."));
         base.join(".locira")
     }
 
@@ -194,9 +211,29 @@ impl DualBrainStore {
         if let Some(root) = project_root {
             let dot = root.join(".locira");
             if dot.exists() {
-                let p_cfg = LociraConfig::load_or_default(&dot.join("config.toml"))?;
+                let mut p_cfg = LociraConfig::load_or_default(&dot.join("config.toml"))?;
                 let uid = if p_cfg.project.uid.is_empty() {
-                    Uuid::now_v7().to_string()
+                    let root_str = root
+                        .canonicalize()
+                        .unwrap_or_else(|_| root.to_path_buf())
+                        .display()
+                        .to_string();
+                    let existing_uid: Option<String> = perm_db
+                        .read(|conn| {
+                            conn.query_row(
+                                "SELECT uid FROM projects WHERE root_path = ?1 LIMIT 1",
+                                params![root_str],
+                                |r| r.get(0),
+                            )
+                            .optional()
+                            .map_err(Into::into)
+                        })
+                        .ok()
+                        .flatten();
+                    let resolved = existing_uid.unwrap_or_else(|| Uuid::now_v7().to_string());
+                    p_cfg.project.uid = resolved.clone();
+                    let _ = p_cfg.save_atomic(&dot.join("config.toml"));
+                    resolved
                 } else {
                     p_cfg.project.uid.clone()
                 };
@@ -256,9 +293,70 @@ impl DualBrainStore {
         let _ = store.sync_from_jsonl_if_needed(StoreTarget::Permanent);
         if store.project_db.is_some() {
             let _ = store.sync_from_jsonl_if_needed(StoreTarget::Project);
+            if let Some(root) = project_root {
+                let _ = store.ensure_project_registered(root);
+            }
         }
 
         Ok(store)
+    }
+
+    pub fn project_display_name(&self) -> Option<String> {
+        self.project_uid.as_ref()?;
+        let cfg_name = self.config.read().project.name.trim().to_string();
+        if !cfg_name.is_empty() && !cfg_name.eq_ignore_ascii_case("default") {
+            return Some(cfg_name);
+        }
+        self.project_dir
+            .as_deref()
+            .and_then(|d| {
+                if d.file_name().and_then(|s| s.to_str()) == Some(".locira") {
+                    d.parent()
+                } else {
+                    Some(d)
+                }
+            })
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| (!cfg_name.is_empty()).then_some(cfg_name))
+    }
+
+    fn ensure_project_registered(&self, project_root: &Path) -> Result<()> {
+        let Some(ref uid) = self.project_uid else {
+            return Ok(());
+        };
+        let canon_root = project_root
+            .canonicalize()
+            .unwrap_or_else(|_| project_root.to_path_buf())
+            .display()
+            .to_string();
+        let now = Utc::now().timestamp();
+        let default_name = self.project_display_name().unwrap_or_else(|| "project".to_string());
+        self.permanent_db.write(|conn| {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT uid FROM projects WHERE uid = ?1 OR root_path = ?2 LIMIT 1",
+                    params![uid, canon_root],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(existing_uid) = existing {
+                conn.execute(
+                    "UPDATE projects SET last_active = ?1 WHERE uid = ?2",
+                    params![now, existing_uid],
+                )?;
+            } else {
+                conn.execute(
+                    "INSERT OR IGNORE INTO projects(uid, name, root_path, summary, tags_json, created_at, last_active)
+                     VALUES (?1, ?2, ?3, NULL, '[]', ?4, ?4)",
+                    params![uid, default_name, canon_root, now],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     pub fn init_project(
@@ -4521,14 +4619,21 @@ impl DualBrainStore {
 
     /// Lightweight read-only change snapshot (`(total_items, newest_item, latest_recall_id)`)
     /// used by the live UI telemetry watcher to notice external SQLite writers (CLI / stdio MCP / Hermes).
-    pub fn live_change_snapshot(&self) -> (usize, Option<(i64, BrainRegion, String)>, Option<String>) {
+    pub fn live_change_snapshot(
+        &self,
+    ) -> (
+        usize,
+        Option<(StoreTarget, i64, String, BrainRegion, String)>,
+        Option<String>,
+    ) {
         let mut total_items: usize = 0;
-        let mut newest: Option<(i64, i64, BrainRegion, String)> = None;
+        let mut newest: Option<(i64, i64, StoreTarget, String, BrainRegion, String)> = None;
 
-        for db in [Some(&self.permanent_db), self.project_db.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        for (target, db_opt) in [
+            (StoreTarget::Permanent, Some(&self.permanent_db)),
+            (StoreTarget::Project, self.project_db.as_ref()),
+        ] {
+            let Some(db) = db_opt else { continue };
             if let Ok((cnt, latest_row)) = db.read(|conn| {
                 let c: i64 = conn
                     .query_row(
@@ -4537,29 +4642,35 @@ impl DualBrainStore {
                         |r| r.get(0),
                     )
                     .unwrap_or(0);
-                let row: Option<(i64, i64, String, String)> = conn
+                let row: Option<(i64, i64, String, String, String)> = conn
                     .query_row(
-                        "SELECT created_at, id, brain_region, title FROM items
+                        "SELECT created_at, id, uid, brain_region, title FROM items
                          WHERE deleted_at IS NULL
                          ORDER BY created_at DESC, id DESC LIMIT 1",
                         [],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                     )
                     .optional()
                     .unwrap_or(None);
                 Ok((c, row))
             }) {
                 total_items += cnt.max(0) as usize;
-                if let Some((created_at, id, reg_s, title)) = latest_row {
+                if let Some((created_at, id, uid, reg_s, title)) = latest_row {
                     let reg = BrainRegion::from_str(&reg_s).unwrap_or(BrainRegion::Hippocampus);
                     let replace = match &newest {
                         None => true,
-                        Some((prev_ts, prev_id, _, _)) => {
-                            (created_at, id) > (*prev_ts, *prev_id)
+                        Some((prev_ts, prev_id, prev_target, _, _, _)) => {
+                            if created_at != *prev_ts {
+                                created_at > *prev_ts
+                            } else if target != *prev_target {
+                                target == StoreTarget::Project
+                            } else {
+                                id > *prev_id
+                            }
                         }
                     };
                     if replace {
-                        newest = Some((created_at, id, reg, title));
+                        newest = Some((created_at, id, target, uid, reg, title));
                     }
                 }
             }
@@ -4579,7 +4690,7 @@ impl DualBrainStore {
             .ok()
             .flatten();
 
-        let newest_item = newest.map(|(_, id, reg, title)| (id, reg, title));
+        let newest_item = newest.map(|(_, id, target, uid, reg, title)| (target, id, uid, reg, title));
         (total_items, newest_item, latest_recall_id)
     }
 
@@ -5866,6 +5977,103 @@ impl DualBrainStore {
             }
         }
         anyhow::bail!("Memory '{id_or_uid}' not found in permanent or project stores")
+    }
+
+    /// Scan active items for system/harness contamination and optionally soft-delete matches.
+    pub fn scan_system_noise(
+        &self,
+        brain_id: &str,
+        brain_description: &str,
+        domain_keywords: &[String],
+        dry_run: bool,
+    ) -> Result<Vec<Value>> {
+        let now = Utc::now().timestamp();
+        let mut matches: Vec<Value> = Vec::new();
+        let mut cleaned_perm_ids: Vec<i64> = Vec::new();
+        let mut cleaned_proj_ids: Vec<i64> = Vec::new();
+
+        for target in [StoreTarget::Permanent, StoreTarget::Project] {
+            let Ok(db) = self.target_db(target) else {
+                continue;
+            };
+            let store_lbl = target.as_str();
+            let mut to_delete: Vec<i64> = Vec::new();
+            db.read(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, title, COALESCE(content, ''), brain_region, origin
+                     FROM items
+                     WHERE deleted_at IS NULL
+                     ORDER BY id DESC",
+                )?;
+                let mut rows = stmt.query([])?;
+                while let Some(r) = rows.next()? {
+                    let id: i64 = r.get(0)?;
+                    let title: String = r.get(1)?;
+                    let content: String = r.get(2)?;
+                    let brain_region: String = r.get(3)?;
+                    let origin: String = r.get(4)?;
+                    if let Some(reason) = locira_core::contamination::detect_system_contamination(
+                        &title,
+                        &content,
+                        brain_id,
+                        brain_description,
+                        domain_keywords,
+                    ) {
+                        to_delete.push(id);
+                        matches.push(serde_json::json!({
+                            "id": id,
+                            "title": title,
+                            "brain_region": brain_region,
+                            "origin": origin,
+                            "store": store_lbl,
+                            "reason": reason,
+                        }));
+                    }
+                }
+                Ok(())
+            })?;
+
+            if !dry_run && !to_delete.is_empty() {
+                db.write(|conn| {
+                    for id in &to_delete {
+                        conn.execute(
+                            "UPDATE items SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                            params![now, id],
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                if target == StoreTarget::Permanent {
+                    cleaned_perm_ids.extend(to_delete);
+                } else {
+                    cleaned_proj_ids.extend(to_delete);
+                }
+            }
+        }
+
+        if !dry_run && (!cleaned_perm_ids.is_empty() || !cleaned_proj_ids.is_empty()) {
+            let _ = self.permanent_db.write(|conn| {
+                for id in &cleaned_perm_ids {
+                    conn.execute(
+                        "UPDATE attention_items
+                         SET status = 'done', last_dispatch_result = 'Cleaned system noise', updated_at = ?1
+                         WHERE status != 'done' AND source_item_id = ?2 AND COALESCE(source_store, 'permanent') = 'permanent'",
+                        params![now, id],
+                    )?;
+                }
+                for id in &cleaned_proj_ids {
+                    conn.execute(
+                        "UPDATE attention_items
+                         SET status = 'done', last_dispatch_result = 'Cleaned system noise', updated_at = ?1
+                         WHERE status != 'done' AND source_item_id = ?2 AND source_store = 'project'",
+                        params![now, id],
+                    )?;
+                }
+                Ok(())
+            });
+        }
+
+        Ok(matches)
     }
 }
 
@@ -11111,6 +11319,194 @@ mod tests {
         assert_eq!(rep2.duplicates_merged, 0);
 
         drop(srv);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn locira_home_override_precedence_and_noise_scan() {
+        assert_eq!(
+            DualBrainStore::resolve_locira_home_from(
+                Some("/tmp/override"),
+                Some("/tmp/regular"),
+                Some("/home/user"),
+            ),
+            PathBuf::from("/tmp/override")
+        );
+        assert_eq!(
+            DualBrainStore::resolve_locira_home_from(
+                Some("  "),
+                Some("/tmp/regular"),
+                Some("/home/user"),
+            ),
+            PathBuf::from("/tmp/regular")
+        );
+        assert_eq!(
+            DualBrainStore::resolve_locira_home_from(None, None, Some("/home/user")),
+            PathBuf::from("/home/user/.locira")
+        );
+
+        let base = std::env::temp_dir().join(format!("locira_noise_{}", Uuid::now_v7()));
+        let lh = base.join("lh");
+        let store = DualBrainStore::open(&lh, None).unwrap();
+
+        let (_, clean_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::SelfResearched,
+                    title: "CadQuery face() selector".into(),
+                    content: "Selects faces on solid workplane.".into(),
+                    permanent: true,
+                    topic_path: Some("cad".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let (_, junk_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::SelfResearched,
+                    title: "PROBE: target test".into(),
+                    content: "testing brain targeting".into(),
+                    permanent: true,
+                    topic_path: Some("cad".into()),
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let dry = store
+            .scan_system_noise("cad-cadquery-v1", "CadQuery CAD Brain", &[], true)
+            .unwrap();
+        assert_eq!(dry.len(), 1);
+        assert_eq!(dry[0]["id"], serde_json::json!(junk_id));
+
+        let cleaned = store
+            .scan_system_noise("cad-cadquery-v1", "CadQuery CAD Brain", &[], false)
+            .unwrap();
+        assert_eq!(cleaned.len(), 1);
+
+        let after = store
+            .scan_system_noise("cad-cadquery-v1", "CadQuery CAD Brain", &[], true)
+            .unwrap();
+        assert!(after.is_empty());
+
+        let clean_still_there: Option<i64> = store
+            .permanent_db
+            .read(|c| {
+                c.query_row(
+                    "SELECT deleted_at FROM items WHERE id = ?1",
+                    params![clean_id],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert!(clean_still_there.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn open_auto_registers_existing_project_without_overwriting_custom_name_and_snapshot_reports_target() {
+        let base = std::env::temp_dir().join(format!("locira_autoreg_{}", uuid::Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("my_repo");
+        std::fs::create_dir_all(proj.join(".locira")).unwrap();
+
+        // Open an existing .locira/ directory that was never registered in permanent_db.projects
+        let store = DualBrainStore::open(&home, Some(&proj)).unwrap();
+        let projs = store.list_projects().unwrap();
+        assert_eq!(projs.len(), 1);
+        let registered_uid = projs[0].uid.clone();
+        assert_eq!(store.project_uid.as_deref(), Some(registered_uid.as_str()));
+        assert_eq!(projs[0].name, "my_repo");
+
+        // Customize project name in permanent_db.projects and re-open; custom name must be preserved
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE projects SET name = ?1 WHERE uid = ?2",
+                    params!["Custom Display Name", registered_uid],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+
+        let reopened = DualBrainStore::open(&home, Some(&proj)).unwrap();
+        let projs_after = reopened.list_projects().unwrap();
+        assert_eq!(projs_after.len(), 1);
+        assert_eq!(projs_after[0].name, "Custom Display Name");
+
+        let (before_total, _, _) = reopened.live_change_snapshot();
+
+        // Remember a project-scoped memory and verify live_change_snapshot reports StoreTarget::Project
+        let (_, id, uid, region) = reopened
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::UserExplicit,
+                    title: "Project Snap Fact".into(),
+                    content: "Stored inside project db".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: None,
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let (total, newest, _) = reopened.live_change_snapshot();
+        assert_eq!(total, before_total + 1);
+        let (snap_target, snap_id, snap_uid, snap_reg, snap_title) = newest.unwrap();
+        assert_eq!(snap_target, StoreTarget::Project);
+        assert_eq!(snap_id, id);
+        assert_eq!(snap_uid, uid);
+        assert_eq!(snap_reg, region);
+        assert_eq!(snap_title, "Project Snap Fact");
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

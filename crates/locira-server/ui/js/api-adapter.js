@@ -27,9 +27,11 @@
   })();
   var activeLayers = [];
   var hasExplicitLayers = false;
+  var hasPersistedLayers = false;
   function loadSavedLayersForBrain(brainId) {
     activeLayers = [];
     hasExplicitLayers = false;
+    hasPersistedLayers = false;
     try {
       var raw = localStorage.getItem(ACTIVE_LAYERS_PREFIX + (brainId || "core"));
       if (raw !== null) {
@@ -37,6 +39,7 @@
         if (Array.isArray(parsed)) {
           activeLayers = parsed.map(String).filter(function (s) { return !!s.trim(); });
           hasExplicitLayers = true;
+          hasPersistedLayers = true;
           return;
         }
       }
@@ -44,6 +47,7 @@
       if (qp !== null) {
         activeLayers = (qp === "__none__") ? [] : qp.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
         hasExplicitLayers = true;
+        hasPersistedLayers = true;
       }
     } catch (_) {}
   }
@@ -595,9 +599,59 @@
     },
 
     unregisterBrain: function (base, id) {
+      return this.deleteBrain(base, id, false);
+    },
+
+    deleteBrain: function (base, id, deleteFiles) {
       if (!base) return Promise.resolve({ error: "Demo mode" });
-      return fetch(base + "/v1/brains/" + encodeURIComponent(id), {
+      var q = deleteFiles ? "?delete_files=true" : "";
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + q, {
         method: "DELETE",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    setBrainActive: function (base, id, active) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + "/active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !!active }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    setActiveBrains: function (base, ids) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/active", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active_brains: ids || [] }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    setBrainGuard: function (base, id, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + "/guard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    scanBrainNoise: function (base, id, dryRun) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/" + encodeURIComponent(id) + "/scan-noise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dry_run: dryRun !== false }),
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
+    },
+
+    mergeBrains: function (base, payload) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/brains/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
       }).then(function (r) { return r.json(); }).catch(function (err) { return { error: String(err) }; });
     },
 
@@ -607,6 +661,10 @@
 
     hasSavedLayers: function () {
       return hasExplicitLayers;
+    },
+
+    hasUserPinnedLayers: function () {
+      return hasPersistedLayers;
     },
 
     setActiveLayers: function (arr, opts) {
@@ -626,6 +684,7 @@
         activeProject = "";
       }
       if (!opts || !opts.transient) {
+        hasPersistedLayers = true;
         try {
           localStorage.setItem(ACTIVE_LAYERS_PREFIX + (activeBrain || "core"), JSON.stringify(activeLayers));
           localStorage.setItem(ACTIVE_PROJECT_KEY, activeProject);
@@ -869,10 +928,28 @@
     },
 
     dreamAuditCollisions: function (base) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
       return fetch(base + "/v1/dream/audit-collisions", {
         method: "POST",
         headers: brainHeaders(),
       }).then(function (r) { return r.json(); });
+    },
+
+    dreamAuditActiveBrains: function (base) {
+      if (!base) return Promise.resolve({ error: "Demo mode" });
+      return fetch(base + "/v1/dream/audit-collisions?scope=active_brains", {
+        method: "POST",
+        headers: brainHeaders(),
+      }).then(function (r) { return r.json(); });
+    },
+
+    dreamRunActive: function (base) {
+      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
+      return fetch(base + "/v1/dream/run-active", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: "{}",
+      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
   };
 })();

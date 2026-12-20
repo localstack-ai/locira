@@ -1079,42 +1079,56 @@ def plant_initial_seeds(
     state: dict[str, Any],
     state_file: Path,
     log_fn: Callable[[str], None],
+    extra_seeds: list[str] | None = None,
 ) -> int:
-    """Anchor the core research question as a pinned PFC goal and plant initial curiosity seeds once."""
-    if state.get("initial_seeds_planted"):
-        return 0
+    """Anchor the core research question as a pinned PFC goal and plant initial curiosity seeds."""
+    extra_list = [str(s).strip() for s in (extra_seeds or []) if str(s).strip()]
+    already_planted = bool(state.get("initial_seeds_planted"))
 
     slug = topic["slug"]
     question = str(topic.get("question") or "").strip()
-    seeds = [str(s).strip() for s in (topic.get("initial_seeds") or []) if str(s).strip()][:6]
 
-    if question:
-        try:
-            run_locira(
-                locira_bin,
-                [
-                    "remember",
-                    "--kind",
-                    "rule",
-                    "--pin",
-                    "--title",
-                    "Core Research Question",
-                    "--content",
-                    question,
-                    "--topic",
-                    f"{slug}/goal",
-                ],
-                locira_home=locira_home,
-                workspace=workspace,
-                models_dir=models_dir,
-                timeout=60,
-            )
-            log_fn(f"Anchored pinned PFC goal for question: {question[:140]}")
-        except Exception as exc:
-            log_fn(f"Warning anchoring research goal: {exc}")
+    if already_planted:
+        if not extra_list:
+            return 0
+        seeds_to_plant = extra_list[:12]
+    else:
+        if question:
+            try:
+                run_locira(
+                    locira_bin,
+                    [
+                        "remember",
+                        "--kind",
+                        "rule",
+                        "--pin",
+                        "--title",
+                        "Core Research Question",
+                        "--content",
+                        question,
+                        "--topic",
+                        f"{slug}/goal",
+                    ],
+                    locira_home=locira_home,
+                    workspace=workspace,
+                    models_dir=models_dir,
+                    timeout=60,
+                )
+                log_fn(f"Anchored pinned PFC goal for question: {question[:140]}")
+            except Exception as exc:
+                log_fn(f"Warning anchoring research goal: {exc}")
+
+        merged: list[str] = []
+        seen: set[str] = set()
+        for raw_q in [*extra_list, *(topic.get("initial_seeds") or [])]:
+            s = str(raw_q).strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                merged.append(s)
+        seeds_to_plant = merged[:12]
 
     planted = 0
-    for seed_q in seeds:
+    for seed_q in seeds_to_plant:
         try:
             run_locira(
                 locira_bin,
@@ -1148,10 +1162,10 @@ def plant_initial_seeds(
             )
         except Exception as exc:
             log_fn(f"Warning scanning seeded pokes: {exc}")
-        log_fn(f"Seeded {planted} initial curiosity question(s) and activated live research pokes.")
+        log_fn(f"Seeded {planted} curiosity question(s) and activated live research pokes.")
 
     state["initial_seeds_planted"] = True
-    state["initial_seeds_count"] = planted
+    state["initial_seeds_count"] = int(state.get("initial_seeds_count") or 0) + planted if already_planted else planted
     atomic_write_json(state_file, state)
     return planted
 
@@ -1771,6 +1785,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--sleep-temperature", type=float, default=None, help="Override Locira Sleep LLM temperature (0.0 to 1.5)")
     ap.add_argument("--rebuild-curriculum", action="store_true", help="Re-run Phase-0 research and regenerate topics/<slug>.json even if it exists")
     ap.add_argument("--plan-only", action="store_true", help="Run Phase-0 curriculum authoring, initialize isolated brain + initial seeds, and exit")
+    ap.add_argument("--seed", action="append", default=[], help="Optional initial curiosity seed question (repeatable)")
     ap.add_argument("--model", default=DEFAULT_MODEL, help=f"Local model name (default: {DEFAULT_MODEL})")
     ap.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help=f"OpenAI-compatible URL (default: {DEFAULT_ENDPOINT})")
     ap.add_argument("--reasoning", default=DEFAULT_REASONING, help=f"Hermes reasoning level (default: {DEFAULT_REASONING})")
@@ -2030,6 +2045,7 @@ def main() -> int:
             state=state,
             state_file=state_file,
             log_fn=log,
+            extra_seeds=list(args.seed or []),
         )
 
         modules: list[dict[str, Any]] = topic.get("modules") or []

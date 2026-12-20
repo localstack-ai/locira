@@ -28,7 +28,12 @@ Loaded on **every** recall across every project (or outside any project):
 - `brain.db` — SQLite WAL DB (`FTS5` + `int8` vectors + 1-bit shortlist + associative graph + `projects` registry).
 - `assets/` & `thumbs/` — Permanent user media and cached thumbnails.
 
-*(Override location via `LOCIRA_HOME=/path/to/home` for isolated testing or multiple profiles.)*
+*(Override location via `--home /path/to/home`, `LOCIRA_HOME_OVERRIDE=/path/to/home`, or `LOCIRA_HOME=/path/to/home` for isolated testing or multiple profiles.)*
+
+### Multi-Brain Active Scope & Contamination Guard (`~/.locira/brains.json`)
+- **Active vs. Inactive Brains:** Each registered brain can be marked **Active** or **Inactive**. Automated **Dreaming**, **Auto-Sleep**, and **Collision Audits** target **Active Brains only** so archived or specialized brains stay untouched unless activated.
+- **Merge & Delete Brains:** Combine multiple brains into an existing or newly created target brain (`POST /v1/brains/merge`, preserving trust on graduated items if enabled), or remove a brain cleanly (`unregister` keeping files on disk vs. permanent directory deletion).
+- **Contamination Guard & Noise Cleaner:** Isolated domain brains block unrelated system/harness/probe noise on write (returning HTTP `422` unless `force: true`), filter ambient boilerplate, and can be audited or soft-cleaned anytime via **Clean Noise**.
 
 ### Per-Project Brain (`<project>/.locira/`)
 Lives directly inside each project directory so it travels with the folder:
@@ -118,9 +123,9 @@ Open `http://127.0.0.1:8777` (Locira automatically falls back to `8778..=8797` i
   <img src="./assets/locira-brain-viewer-v1.1.png" alt="Locira 3D Living Brain Visualizer — Simple Mode" width="100%" />
 </p>
 
-- **Anatomical 3D Brain & Clean HUD Layout:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes. An information-only top pill (`Live` count, active brain, `Brain Idle` chip, `10s` auto-hiding returned LLM brief card) pairs with a left hover/pin **Legend** rail, a **12-icon bottom quick-access dock** (**Brains**, **Recall**, **Filter**, **View**, **Sleep**, **Curiosity**, **Dream**, **Trainer**, **Retrace**, **Backup**, **Settings**, **Panel**), a right-edge slide-out 2-layer tabbed drawer (which closes on click-outside), compact click-to-expand `30s` memory/notification cards, and movable/expandable floating Curiosity worker cards.
+- **Anatomical 3D Brain & Clean HUD Layout:** Sculpted left/right cerebral hemispheres with longitudinal/Sylvian fissures, multi-octave gyri/sulci GLSL Fresnel shader, striated cerebellum, pons/medulla brainstem, corpus callosum, hippocampal arches, and amygdala nodes. An information-only top pill (`Live` count, active brain, `Brain Idle` chip + target brain name on incoming `MemoryCreated` events, `10s` auto-hiding returned LLM brief card) pairs with a left hover/pin **Legend** rail, a **12-icon bottom quick-access dock grouped into 4 workflows** (**Brains & Data:** `Brains`, `Backup` · **Explore & View:** `Recall`, `Retrace`, `Filter`, `View` · **Sleep, Dream & Learning:** `Sleep`, `Dream`, `Curiosity`, `Trainer` · **System:** `Settings`, `Panel**) with hover tooltips across controls, a right-edge slide-out 2-layer tabbed drawer (which closes on click-outside), compact click-to-expand `30s` memory/notification cards (tagged with target brain name on incoming memories), and movable/expandable floating Curiosity worker cards with **⤢ Bigger Terminal** and **↗ Pop Out** buttons.
 - **Non-Freezing 5-Second Synapse Firing:** Running `locira recall`, external `locira mcp` tools, dock recalls, or clicking any neuron sends telemetry or a glowing electric bolt along its white-matter/collision path over `2s`, fades smoothly over `2s`, and **automatically resets back to `Brain Idle` after `5s`** without freezing the camera or requiring any button click ([view firing GIF](./assets/locira-memory-firing.gif) · [MP4](./assets/locira-memory-firing.mp4)).
-- **2-Layer Drawer Tabs (`Simple` & `Advanced`) & Node Inspector:** **Simple** mode shows `Review` (`Proposals`, `Attention Pokes`, `Discoveries`), `Dream Lab` (`Dream Runs`, `Live Sleep Log`), and `Settings` (`Dreaming`, `Sleep LLM`, `Privacy`). Switching to **Advanced** (from the Settings dock) unlocks `Trainer` (direct in-place retraining), `Retrace` (`Recall Calls`, `Self-Model`, `Failure (SIM)`, `Optimizer`), `Manage` (`Brains & Projects`, `.ctxpack Plugins`, `Create Brain`, `Help Guide`), and advanced settings tabs (`Recall`, `Curiosity`, `Harnesses`, `Alerts`, `System`). Selecting any node opens a compact `30s` card that expands on click to show **Model Schema** and clickable **Cross-Memory Collisions**.
+- **2-Layer Drawer Tabs (`Simple` & `Advanced`) & Node Inspector:** **Simple** mode shows `Review` (`Proposals`, `Attention Pokes`, `Discoveries`), `Dream Lab` (with a plain-English Dream Explainer, active targets bar, `Dream Runs`, and `Live Sleep Log`), and `Settings` (`Dreaming`, `Sleep LLM`, `Privacy` with `// SECTION` dividers). Switching to **Advanced** (from the Settings dock) unlocks `Trainer` (direct in-place retraining), `Retrace` (`Recall Calls`, `Self-Model`, `Failure (SIM)`, `Optimizer`), `Manage` (`Brains & Projects`, `Merge`, `.ctxpack Plugins`, `Create Brain`, `Help Guide`), and advanced settings tabs (`Recall`, `Curiosity`, `Harnesses`, `Alerts`, `System`). Selecting any node opens a compact `30s` card that expands on click to show **Model Schema** and clickable **Cross-Memory Collisions**.
 
 <p align="center">
   <img src="./assets/locira-ui-advanced-dreamlab.png" alt="Advanced Mode — Dream Lab & Collision Audit" width="49%" />
@@ -176,14 +181,17 @@ Locira exposes `20` tools (`^[A-Za-z0-9_-]{1,64}$`) and `4` MCP resources (`loci
 - `locira_rsi_status` — Inspect bounded 5-gate CRSI status and weight history.
 - `locira_curiosity_seed` / `locira_discoveries_list` / `locira_discovery_verify` / `locira_self_profile` — Queue proactive curiosity research questions, inspect or empirically verify `self_researched` discoveries, and read Locira's emergent `locira_self` temperament/taste profile.
 
+*(The Hermes plugin [`plugins/hermes/locira/__init__.py`](../plugins/hermes/locira/__init__.py) also exposes `memory_link` and `memory_poke_resolve`, passes `--home <target>` explicitly on CLI subprocess calls, lists `active`/`in_flight` pokes, and skips `[kanban]` sync and session distillation on isolated domain brains.)*
+
 ### Attention Layer ("Pokes"), Proactive Curiosity & Autonomous Dispatch
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design. Quick CLI commands:
 ```bash
+locira link <src_id> <dst_id> --rel relates_to --weight 0.8 [--permanent] [--home ~/.locira-<slug>]
 locira poke scan
-locira poke list
+locira poke list   # includes active/in_flight pokes by default; pass --status open to narrow
 locira poke dispatch --dry-run
-locira poke resolve <id> --done
+locira poke resolve <id> --done [--home ~/.locira-<slug>]
 locira curiosity enable
 locira curiosity proactivity 0.65
 locira curiosity seed "Why does white miso amplify caramelized onions?" --topic cooking/umami --permanent
@@ -248,18 +256,23 @@ locira dream rollback <run_id> [--permanent]
 
 ### HTTP Endpoints
 - `GET /v1/dream/runs` — list recent Dream Lab runs
+- `POST /v1/dream/run-active` — run Dreaming/consolidation strictly on **Active Brains**
 - `GET /v1/dream/proposals` — list staged proposals (`consolidate`, `supersede`, `demote_playbook`, `repo_patch`)
 - `POST /v1/dream/proposals/{id}/approve` | `/reject` | `/apply-patch`
 - `POST /v1/dream/proposals/reject-all` — bulk-reject pending proposals (optionally filtered by `kind`)
 - `POST /v1/dream/runs/{id}/rollback` — single-transaction rollback of a Dream run (also marks that run's pending proposals `rejected`)
-- `POST /v1/dream/audit-collisions` — trigger a revolving topic-cluster collision audit pass
+- `POST /v1/dream/audit-collisions` — trigger a revolving topic-cluster collision audit pass (supports `?scope=active_brains`)
+- `PUT /v1/brains/active` | `POST /v1/brains/{id}/active` — activate or deactivate brains so Dreaming and Auto-Sleep target Active Brains only
+- `POST /v1/brains/merge` — merge multiple source brains into an existing or newly created target brain
+- `DELETE /v1/brains/{id}?delete_files=true|false` — unregister a brain (keeping files) or permanently remove its directory
+- `POST /v1/brains/{id}/guard` | `POST /v1/brains/{id}/scan-noise` — update per-brain system Contamination Guard settings and dry-run or clean system/harness noise
 - `POST /v1/brains/{id}/rename` | `POST /v1/projects/{uid}/rename` — rename registered brains or project layers inline
 
 ### Web Viewer (`Simple` & `Advanced` Modes)
-- **Information-Only Top Bar & `10s` Returned Brief:** Minimal telemetry pill showing `Live` count, active brain, and `Brain Idle` / firing status; whenever a recall runs, a **Returned to LLM** brief card slides down for `10s` (pinnable & copyable).
+- **Information-Only Top Bar & `10s` Returned Brief:** Minimal telemetry pill showing `Live` count, active brain, and `Brain Idle` / firing status (including the target brain name when incoming memories arrive); whenever a recall runs, a **Returned to LLM** brief card slides down for `10s` (pinnable & copyable).
 - **Hover / Pin Left Legend Rail:** Toggle visibility of **Brain Shell**, **7 Interns**, **Boss**, all **7 Brain Regions**, **Solid** strings, **Collisions** isolation, and the **7 plain-English Connection Strings** (`Contradicts`, `Edge-Case Clash`, `Apples vs Oranges`, `Important Catch`, `Backs It Up`, `Cause & Updates`, `Related Ideas`).
-- **12-Icon Bottom Quick-Access Dock:** Instant click-outside popovers for **Brains** (switch, toggle layers, inline rename, direct in-place retrain), **Recall**, **Filter**, **View**, **Sleep**, **Curiosity**, **Dream** (inline approve/reject/rollback), **Trainer**, **Retrace**, **Backup**, **Settings**, and **Panel**.
-- **Right-Edge Slide-Out 2-Layer Drawer, `30s` Cards & Floating Workers:** Click-outside-closing drawer with **Simple** (`Review`, `Dream Lab`, `Settings`) and **Advanced** (`Trainer`, `Retrace`, `Manage`, plus 8 Settings sub-tabs) modes, compact click-to-expand `30s` memory/notification cards (with **Model Schema** and clickable **Cross-Memory Collisions**), draggable floating Curiosity worker cards, and non-freezing `2s` bolt + `2s` fade + `5s` automatic idle reset.
+- **12-Icon Bottom Quick-Access Dock (4 Workflow Groups):** Instant click-outside popovers with hover tooltips for **Brains & Data** (`Brains`, `Backup`), **Explore & View** (`Recall`, `Retrace`, `Filter`, `View`), **Sleep, Dream & Learning** (`Sleep`, `Dream` with plain-English Explainer & Active-Brains-only controls, `Curiosity`, `Trainer`), and **System** (`Settings`, `Panel`).
+- **Right-Edge Slide-Out 2-Layer Drawer, `30s` Cards & Floating Workers:** Click-outside-closing drawer with **Simple** (`Review`, `Dream Lab`, `Settings`) and **Advanced** (`Trainer`, `Retrace`, `Manage` including `Merge`, plus 8 Settings sub-tabs with `// SECTION` dividers) modes, compact click-to-expand `30s` memory/notification cards (with **Model Schema**, clickable **Cross-Memory Collisions**, and target brain badges), draggable floating Curiosity worker cards with **⤢ Bigger Terminal** and **↗ Pop Out** controls, and non-freezing `2s` bolt + `2s` fade + `5s` automatic idle reset.
 
 ### `[dream]` Configuration (`config.toml`)
 ```toml

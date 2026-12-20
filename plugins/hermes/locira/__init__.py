@@ -205,10 +205,23 @@ def _resolve_sync_turns(hermes_home: Optional[str]) -> bool:
         if isinstance(val, bool):
             return val
         return str(val).strip().lower() not in ("0", "false", "no", "off")
-    env_val = _read_profile_env_value(hermes_home, "LOCIRA_SYNC_TURNS")
+    env_val = _read_profile_env_value(hermes_home, "LOCIRA_SYNC_TURNS") or os.environ.get("LOCIRA_SYNC_TURNS", "")
     if env_val:
         return env_val.strip().lower() not in ("0", "false", "no", "off")
-    return True
+    return False
+
+
+def _resolve_distill_sessions(hermes_home: Optional[str]) -> bool:
+    mem_cfg = _read_profile_memory_cfg(hermes_home)
+    if "locira_distill_sessions" in mem_cfg and mem_cfg["locira_distill_sessions"] is not None:
+        val = mem_cfg["locira_distill_sessions"]
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() in ("1", "true", "yes", "on")
+    env_val = _read_profile_env_value(hermes_home, "LOCIRA_DISTILL_SESSIONS") or os.environ.get("LOCIRA_DISTILL_SESSIONS", "")
+    if env_val:
+        return env_val.strip().lower() in ("1", "true", "yes", "on")
+    return False
 
 
 def _resolve_read_only(hermes_home: Optional[str]) -> bool:
@@ -244,6 +257,8 @@ _READ_ONLY_BLOCKED_TOOLS = frozenset({
     "memory_lesson_outcome",
     "memory_curiosity_seed",
     "memory_discovery_verify",
+    "memory_link",
+    "memory_poke_resolve",
 })
 
 
@@ -304,7 +319,8 @@ class LociraMemoryProvider:
         self._agent_context = "primary"
         self._session_id = ""
         self._include_private = False
-        self._sync_turns = True
+        self._sync_turns = False
+        self._distill_sessions = False
         self._read_only = False
         self._project_root: Optional[str] = None
         self._closed = False
@@ -339,6 +355,7 @@ class LociraMemoryProvider:
         self._hermes_home = kwargs.get("hermes_home") or None
         self._locira_home = _resolve_locira_home(self._hermes_home)
         self._sync_turns = _resolve_sync_turns(self._hermes_home)
+        self._distill_sessions = _resolve_distill_sessions(self._hermes_home)
         self._read_only = _resolve_read_only(self._hermes_home)
         self._project_root = _resolve_project_root(self._hermes_home)
         self._workspace = kwargs.get("agent_workspace") or os.getcwd()
@@ -357,6 +374,14 @@ class LociraMemoryProvider:
     def system_prompt_block(self) -> str:
         return SYSTEM_PROMPT_BLOCK_READ_ONLY if self._read_only else SYSTEM_PROMPT_BLOCK
 
+    def _is_isolated_domain_brain(self) -> bool:
+        try:
+            default_home = os.path.realpath(os.path.expanduser("~/.locira"))
+            cur_home = os.path.realpath(os.path.expanduser(self._locira_home or ""))
+            return bool(cur_home) and cur_home != default_home
+        except Exception:
+            return False
+
     def _run_cli(
         self,
         args: list[str],
@@ -366,7 +391,8 @@ class LociraMemoryProvider:
     ) -> dict[str, Any] | list[Any] | None:
         env = os.environ.copy()
         env["LOCIRA_HOME"] = self._locira_home
-        cmd = [self._bin]
+        env["LOCIRA_HOME_OVERRIDE"] = self._locira_home
+        cmd = [self._bin, "--home", self._locira_home]
         if allow_project:
             proj = None
             if self._project_root:
@@ -480,6 +506,8 @@ class LociraMemoryProvider:
             "you are solving a deliberate-practice",
             "exam task for ",
         )
+        if self._is_isolated_domain_brain() and "[kanban]" in low:
+            return
         if (
             not text
             or len(text) < 16
@@ -555,13 +583,16 @@ class LociraMemoryProvider:
                 "description": "Create or update a typed collision or associative edge between two memories in the same store.",
                 "parameters": {
                     "type": "object",
+                    "additionalProperties": True,
                     "properties": {
                         "src_id": {"type": "integer"},
                         "dst_id": {"type": "integer"},
                         "rel": {"type": "string"},
+                        "weight": {"type": "number"},
+                        "permanent": {"type": "boolean"},
                         "reason": {"type": "string"},
                     },
-                    "required": ["src_id", "dst_id", "rel", "reason"],
+                    "required": ["src_id", "dst_id", "rel"],
                 },
             },
             {
@@ -644,14 +675,29 @@ class LociraMemoryProvider:
             },
             {
                 "name": "memory_pokes_list",
-                "description": "List open Attention Layer pokes (deadlines, stalled projects, unresolved SIM, 2/3 lessons).",
+                "description": "List Attention Layer pokes (active, open, in_flight, snoozed, done, all).",
                 "parameters": {
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {
-                        "status": {"type": "string", "enum": ["open", "snoozed", "done", "all"]},
+                        "status": {"type": "string", "enum": ["active", "open", "in_flight", "snoozed", "done", "all"]},
                     },
                     "required": [],
+                },
+            },
+            {
+                "name": "memory_poke_resolve",
+                "description": "Mark a Locira attention/curiosity poke done or snoozed.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "status": {"type": "string", "enum": ["done", "snoozed"]},
+                        "snooze_hours": {"type": "number"},
+                        "note": {"type": "string"},
+                    },
+                    "required": ["id"],
                 },
             },
             {
@@ -814,6 +860,31 @@ class LociraMemoryProvider:
                 res = self._run_cli(cmd, timeout=5.0)
                 return json.dumps(res if res is not None else [], ensure_ascii=False)
 
+            if name == "memory_poke_resolve":
+                poke_id = int(args.get("id") or 0)
+                st = str(args.get("status") or "done").strip().lower()
+                cmd = ["poke", "resolve", str(poke_id), "--status", st]
+                if args.get("snooze_hours") is not None:
+                    cmd.extend(["--snooze", str(float(args["snooze_hours"]))])
+                if args.get("note"):
+                    cmd.extend(["--note", str(args["note"])])
+                res = self._run_cli(cmd, timeout=5.0)
+                return json.dumps(res or {"ok": False}, ensure_ascii=False)
+
+            if name == "memory_link":
+                src_id = int(args.get("src_id") or 0)
+                dst_id = int(args.get("dst_id") or 0)
+                rel = str(args.get("rel") or "relates_to").strip()
+                cmd = ["link", str(src_id), str(dst_id), "--rel", rel]
+                if args.get("weight") is not None:
+                    cmd.extend(["--weight", str(float(args["weight"]))])
+                if args.get("permanent"):
+                    cmd.append("--permanent")
+                res = self._run_cli(cmd, timeout=5.0)
+                if res is not None:
+                    self._wrote_memory_this_session = True
+                return json.dumps(res or {"ok": False}, ensure_ascii=False)
+
             if name == "memory_sim_list":
                 cmd = ["sim", "list"]
                 if args.get("query"):
@@ -975,7 +1046,15 @@ class LociraMemoryProvider:
         return collected
 
     def _distill_session_messages(self, messages: list[dict[str, Any]], *, trigger: str) -> None:
-        if self._closed or self._read_only or self._agent_context != "primary" or not messages:
+        if (
+            self._closed
+            or self._read_only
+            or not self._distill_sessions
+            or self._agent_context != "primary"
+            or not messages
+        ):
+            return
+        if self._is_isolated_domain_brain():
             return
 
         first_user = next((self._msg_text(m.get("content")).lower() for m in messages if m.get("role") == "user"), "")
@@ -983,6 +1062,8 @@ class LociraMemoryProvider:
             mk in first_user
             for mk in ("[locira attention poke", "[locira curiosity", "[locira discovery", "[cronjob ")
         ):
+            return
+        if self._is_isolated_domain_brain() and "[kanban]" in first_user:
             return
 
         tool_msgs = []

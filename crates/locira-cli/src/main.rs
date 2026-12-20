@@ -1,11 +1,11 @@
 mod ferro_import;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use locira_core::ambient::{discover_transcript_files, extract_ambient_signals};
 use locira_core::attention::{build_poke_prompt, dispatch_poke_with_log_and_env};
 use locira_core::belief::parse_as_of_timestamp;
-use locira_core::brains::slugify_brain_id;
+use locira_core::brains::{resolve_brain_identity, slugify_brain_id, user_home_dir};
 use locira_core::rsi::evaluate_verification_check;
 use locira_core::types::{
     AttentionStatus, AutonomyLevel, BrainRegion, CapabilityTier, EdgeRel, EvidenceRequest,
@@ -38,6 +38,9 @@ use tokio::sync::broadcast;
 struct Cli {
     #[arg(long, global = true)]
     project: Option<PathBuf>,
+
+    #[arg(long, global = true, help = "Override Locira brain home directory (defaults to LOCIRA_HOME_OVERRIDE / LOCIRA_HOME / ~/.locira)")]
+    home: Option<PathBuf>,
 
     #[arg(long, global = true)]
     json: bool,
@@ -143,6 +146,17 @@ enum Commands {
         origin: Option<String>,
         #[arg(long)]
         metadata_json: Option<String>,
+    },
+    /// Link two memory items with a typed graph edge
+    Link {
+        src_id: i64,
+        dst_id: i64,
+        #[arg(long, default_value = "relates_to")]
+        rel: String,
+        #[arg(long, default_value_t = 1.0)]
+        weight: f64,
+        #[arg(long)]
+        permanent: bool,
     },
     /// Manage procedural lessons and Mastery Gate transitions
     Lesson {
@@ -740,7 +754,12 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let home = DualBrainStore::default_locira_home();
+    let home = cli
+        .home
+        .clone()
+        .unwrap_or_else(DualBrainStore::default_locira_home);
+    let primary_home = user_home_dir().join(".locira");
+    let (brain_id, brain_name) = resolve_brain_identity(&primary_home, &home);
 
     match cli.command {
         Commands::Init { name, summary, tags } => {
@@ -907,10 +926,26 @@ async fn main() -> Result<()> {
             )?;
             let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
             let tel = HttpTelemetrySink::from_url(&tel_url);
+            let proj_uid = if target == StoreTarget::Project {
+                store.project_uid.clone()
+            } else {
+                None
+            };
+            let proj_name = if target == StoreTarget::Project {
+                store.project_display_name()
+            } else {
+                None
+            };
             tel.emit(TelemetryEvent::MemoryCreated {
                 item_id: id,
                 brain_region: region,
                 title,
+                brain_id: Some(brain_id.clone()),
+                brain_name: Some(brain_name.clone()),
+                item_uid: Some(uid.clone()),
+                store_target: Some(target.as_str().to_string()),
+                project_uid: proj_uid,
+                project_name: proj_name,
             })
             .await;
 
@@ -919,6 +954,48 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 println!("Saved memory #{id} in region={} ({:?})", region.as_str(), target);
+            }
+        }
+        Commands::Link {
+            src_id,
+            dst_id,
+            rel,
+            weight,
+            permanent,
+        } => {
+            let root = find_project_root(cli.project.as_deref());
+            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let norm_rel = rel.trim().to_ascii_lowercase();
+            let edge_rel = EdgeRel::from_str(&norm_rel).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Invalid --rel '{}'. Expected one of: relates_to, caused_by, fixes, depicts, part_of, supports, contradicts, supersedes, same_event, similar_to, references_project, graduated_from",
+                    rel
+                )
+            })?;
+            let target = if permanent || store.project_db.is_none() {
+                StoreTarget::Permanent
+            } else {
+                StoreTarget::Project
+            };
+            let w = weight.clamp(0.0, 1.0);
+            let edge_id = store.link_items(target, src_id, dst_id, edge_rel, w, "curated")?;
+            let out = json!({
+                "ok": true,
+                "edge_id": edge_id,
+                "src_id": src_id,
+                "dst_id": dst_id,
+                "rel": edge_rel.as_str(),
+                "weight": w,
+                "store": target.as_str(),
+            });
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                println!(
+                    "Linked #{src_id} --[{}]--> #{dst_id} (edge #{edge_id}, weight={w:.2}, store={})",
+                    edge_rel.as_str(),
+                    target.as_str()
+                );
             }
         }
         Commands::Recall {
@@ -1073,10 +1150,26 @@ async fn main() -> Result<()> {
                     )?;
                     let tel_url = resolve_telemetry_url(&home, &store.config.read().runtime.ui_telemetry_url);
                     let tel = HttpTelemetrySink::from_url(&tel_url);
+                    let proj_uid = if target == StoreTarget::Project {
+                        store.project_uid.clone()
+                    } else {
+                        None
+                    };
+                    let proj_name = if target == StoreTarget::Project {
+                        store.project_display_name()
+                    } else {
+                        None
+                    };
                     tel.emit(TelemetryEvent::MemoryCreated {
                         item_id: id,
                         brain_region: BrainRegion::Hippocampus,
                         title,
+                        brain_id: Some(brain_id.clone()),
+                        brain_name: Some(brain_name.clone()),
+                        item_uid: Some(uid.clone()),
+                        store_target: Some(target.as_str().to_string()),
+                        project_uid: proj_uid,
+                        project_name: proj_name,
                     })
                     .await;
                     let out = json!({ "id": id, "uid": uid, "store": target, "stage": stage.as_str(), "success_count": 1 });
@@ -1650,10 +1743,19 @@ async fn main() -> Result<()> {
                     if !no_scan {
                         let _ = store.scan_attention_pokes();
                     }
-                    let pokes = if matches!(status.as_deref(), None | Some("due")) {
-                        store.pending_attention_pokes(50, false, false)?
-                    } else {
-                        store.list_attention_pokes(status.as_deref(), 50)?
+                    let pokes = match status.as_deref() {
+                        None => {
+                            let mut combined = store.list_attention_pokes(Some("in_flight"), 50)?;
+                            let due = store.pending_attention_pokes(50, false, false)?;
+                            for p in due {
+                                if !combined.iter().any(|existing| existing.id == p.id) {
+                                    combined.push(p);
+                                }
+                            }
+                            combined
+                        }
+                        Some("due") => store.pending_attention_pokes(50, false, false)?,
+                        Some(st) => store.list_attention_pokes(Some(st), 50)?,
                     };
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&pokes)?);
@@ -1718,8 +1820,9 @@ async fn main() -> Result<()> {
                         let _ = done;
                         AttentionStatus::Done
                     };
-                    let item =
-                        store.resolve_attention_poke(id, st, effective_snooze, note.as_deref())?;
+                    let item = store
+                        .resolve_attention_poke(id, st, effective_snooze, note.as_deref())
+                        .with_context(|| format!("brain home={}", store.locira_home.display()))?;
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&item)?);
                     } else {
@@ -2591,6 +2694,7 @@ async fn main() -> Result<()> {
                             isolated: Some(isolated),
                             hermes_profiles,
                             sync_turns,
+                            ..Default::default()
                         },
                     )?;
                     let _ = DualBrainStore::open(std::path::Path::new(&entry.path), None)?;

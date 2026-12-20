@@ -643,11 +643,30 @@ async fn call_tool(
                 vt.as_ref(),
                 None,
             )?;
+            let primary_home = locira_core::brains::user_home_dir().join(".locira");
+            let (brain_id, brain_name) =
+                locira_core::brains::resolve_brain_identity(&primary_home, &store.locira_home);
+            let proj_uid = if target == StoreTarget::Project {
+                store.project_uid.clone()
+            } else {
+                None
+            };
+            let proj_name = if target == StoreTarget::Project {
+                store.project_display_name()
+            } else {
+                None
+            };
             telemetry
                 .emit(TelemetryEvent::MemoryCreated {
                     item_id: id,
                     brain_region: region,
                     title: title.clone(),
+                    brain_id: Some(brain_id),
+                    brain_name: Some(brain_name),
+                    item_uid: Some(uid.clone()),
+                    store_target: Some(target.as_str().to_string()),
+                    project_uid: proj_uid,
+                    project_name: proj_name,
                 })
                 .await;
             if origin == Origin::SelfResearched {

@@ -37,7 +37,7 @@ Every fresh AI chat normally starts with amnesia. Tools that bolt on basic vecto
 ### 1. Multiple Brains, Cleanly Separated (Permanent + Projects + Profiles)
 - **Permanent Brain (`~/.locira/permanent/`):** Universal skills, workflows, warnings, and preferences that apply everywhere.
 - **Project & Domain Brains (`<project>/.locira/` or isolated `.locira-<slug>/` profiles):** Notes, files, decisions, and domain packs scoped to one codebase or field (e.g., coding, physics, cooking, finance).
-- **Live Layer Control & Inline Management:** Flip your Permanent Brain and individual Project layers **ON or OFF** in the viewer (`X-Locira-Layers`), rename brains or sub-brains inline, switch profiles anytime, and launch **direct in-place retraining** on any real brain without creating disconnected sandbox copies.
+- **Live Layer Control & Lifecycle Management:** Flip **Active Brains** ON/OFF to control which brains Dreaming and Auto-Sleep touch, toggle Permanent and Project layers in the viewer (`X-Locira-Layers`), rename brains inline, **merge multiple brains** into one, **delete** brains cleanly (unregister keeping files or permanently delete on disk), keep domain brains free of unrelated harness/system chatter via the **Contamination Guard + Noise Cleaner**, and launch **direct in-place retraining** on any real brain without creating disconnected sandbox copies.
 
 ### 2. Seven Brain Regions Instead of One Big Pile
 Locira routes memories by cognitive role into 7 regions inspired by human neuroanatomy:
@@ -82,13 +82,13 @@ Locira refuses to turn a one-time guess into a permanent habit:
 When facts, APIs, or configs evolve (`v1 -> v2 -> v3`), Locira closes older `belief_triples` (`valid_until = now`) and links `supersedes` edges rather than deleting history. Current recall always gets the latest truth (`v3`), while `locira recall --as-of <date>` lets you inspect what was true on any past date.
 
 ### 6. Overnight Sleep, Ephemeral Dream Lab & Collision Engine
-- **Sleep Consolidation (`locira sleep`):** Deduplicates near-identical memories, distills atomic facts and lessons, advances the **revolving cross-chunk collision audit** (`meta.collision_audit_cursor`), and maintains clean link thresholds.
+- **Sleep Consolidation & Active-Brains-Only Dreaming (`locira sleep`):** Deduplicates near-identical memories, distills atomic facts and lessons, advances the **revolving cross-chunk collision audit** (`meta.collision_audit_cursor`), and maintains clean link thresholds. Automated Dreaming and Auto-Sleep run **only on Active Brains** (with a built-in Dream Explainer card and active-targets badge in the UI).
 - **Revolving Cross-Chunk Collision Audit:** Inspects topic clusters and singleton pools to surface 4 typed conflict relationships (`Contradicts`, `Edge-Case Clash`, `Apples vs Oranges`, `Important Catch`) plus structured `model_schema` constraints, while strictly reserving `demote_playbook` proposals for genuine factual/behavioral contradictions.
 - **OS-Isolated Ephemeral Dream Lab (`dream_sandbox.rs`, `dream.rs`):** Dreaming sessions run experiments and tests inside an isolated sandbox (`bwrap` + `overlayfs` on Linux, `git clone --shared` fallback) where live repos and `.locira/` databases are read-only and credential directories (`~/.ssh`, `~/.aws`, `.env*`) are masked.
 - **Rust-Enforced Safety Guardrails & Instant Rollback:** `pinned`, `rule`/`preference`/`decision`, `file_anchors`, and `Graduated` playbooks are automatically diverted into `dream_proposals` for human approval (`Approve` / `Reject` / `Reject All` / `Apply Patch`). Unpinned auto-tidying is atomic and reversible via `locira dream rollback <run_id>`, which restores archived parents and rejects that run's pending proposals in one transaction.
 
 ### 7. Proactive Curiosity & Overnight Brain Trainer
-- **Proactive Curiosity:** When enabled, Locira scans idle knowledge gaps, researches answers, pops live **draggable & expandable worker cards** onto the viewer while working (which disappear automatically when done or canceled), and self-verifies or debunks resulting discoveries.
+- **Proactive Curiosity:** When enabled, Locira scans idle knowledge gaps, researches answers, pops live **draggable & expandable worker cards** onto the viewer with one-click **⤢ Bigger Terminal** and **↗ Pop Out** window buttons for live research logs (vanishing automatically when done or canceled), and self-verifies or debunks resulting discoveries.
 - **Autonomous Brain Trainer (`trainer/`):** Build standalone portable `.ctxpack` domain brains (with Phase-0 web surveys, arXiv MathML verification, and multimodal media staging) or **retrain any existing brain directly in-place** — keeping every existing memory and neural link intact instead of training against a stale copy.
 
 ---
@@ -129,12 +129,12 @@ When facts, APIs, or configs evolve (`v1 -> v2 -> v3`), Locira closes older `bel
 </table>
 
 ### Viewer Highlights
-- **Information-Only Top Bar + `10s` Returned LLM Brief:** Shows connection status, active brain/layer summary, and real-time firing state. Whenever a recall runs, a **Returned to LLM** brief card slides down for **10 seconds** (pinnable & copyable) showing the exact context sent to the model.
-- **12-Icon Bottom Quick-Access Dock (3 Groups):** Instant click-outside popovers for **Brains** (switch, layer toggle, rename, retrain), **Recall** (search, live fire, recent traces), **Filter**, **View**, **Sleep**, **Curiosity**, **Dream** (inline approve/reject/rollback), **Trainer** (direct in-place attach/start), **Retrace**, **Backup**, **Settings**, and **Panel**.
+- **Information-Only Top Bar + Target-Brain Telemetry + `10s` Returned LLM Brief:** Shows connection status, active brain/layer summary, and real-time firing state (including the target brain name when new memories arrive). Whenever a recall runs, a **Returned to LLM** brief card slides down for **10 seconds** (pinnable & copyable) showing the exact context sent to the model.
+- **12-Icon Bottom Quick-Access Dock (4 Workflow Groups: Brains & Data · Explore & View · Sleep, Dream & Learning · System):** Instant click-outside popovers with hover tooltips across controls for **Brains** (switch, Activate/Deactivate, clean noise, merge, delete, layer toggle, rename, retrain), **Backup**, **Recall** (search, live fire, recent traces), **Retrace**, **Filter**, **View**, **Sleep**, **Dream** (built-in Dream Explainer, active-brains-only Dreaming, inline approve/reject/rollback), **Curiosity**, **Trainer** (direct in-place attach/start), **Settings**, and **Panel**.
 - **Hover / Pin Left Legend Rail (Normie-Friendly Connection Strings):** Click any item to toggle visibility of the **Brain Shell**, **7 Interns**, **Boss**, **7 Brain Regions**, **Solid** tubes, **Collisions** isolation, or any of the **7 plain-English Connection Strings**:
   - `Contradicts` (Red) · `Edge-Case Clash` (Orange) · `Apples vs Oranges` (Pink) · `Important Catch` (Purple) · `Backs It Up` (Green) · `Cause & Updates` (Blue) · `Related Ideas` (Gray).
-- **Right-Edge Slide-Out Drawer (2-Layer Tabs, Click-Outside Close):** Organized into **Review**, **Dream Lab**, **Settings** (plus Advanced **Trainer**, **Retrace**, and **Manage**) with flat secondary tabs (`Proposals` / `Attention Pokes` / `Discoveries`, etc.), smooth scrolling, zero nested accordions, and automatic slide-out on click-outside.
-- **Compact `30s` Cards & Movable Curiosity Workers:** Clicked neurons and live event notifications (*★ Playbook Graduated*, *✦ Discovery Ready*, *⚠ Memory Quarantined*) appear as compact `30s` cards that expand on click; running **Curiosity** workers pop out as draggable, expandable cards with live logs that vanish when completed or canceled.
+- **Right-Edge Slide-Out Drawer (2-Layer Tabs, Click-Outside Close):** Organized into **Review**, **Dream Lab**, **Settings** (with `// SECTION` dividers) plus Advanced **Trainer**, **Retrace**, and **Manage** (`Brains & Projects`, **Merge**, `.ctxpack Plugins`, `Create Brain`, `Help Guide`) with flat secondary tabs, smooth scrolling, hover tooltips across controls, and automatic slide-out on click-outside.
+- **Compact `30s` Cards & Movable Curiosity Workers:** Clicked neurons and live event notifications (*★ Playbook Graduated*, *✦ Discovery Ready*, *⚠ Memory Quarantined*, plus incoming memory brain badges) appear as compact `30s` cards that expand on click; running **Curiosity** workers pop out as draggable, expandable cards with live logs plus **⤢ Bigger Terminal** and **↗ Pop Out** buttons that vanish when completed or canceled.
 - **Non-Freezing `5s` Synapse Firing & Meta Quest 3 VR/MR:** Recalls fire `2s` electric bolts + `2s` fade and return to calm idle by `5s` without locking the camera. Enter WebXR **VR** or passthrough **Mixed Reality** on Quest 3 via `./scripts/start-vr-https.sh`.
 
 ---
@@ -167,6 +167,7 @@ By default on install, **Locira stays 100% offline, passive, and local**:
 - Search, embeddings (`bge-small`), and reranking (`ms-marco-MiniLM`) run locally on CPU (`cpu_builtin`), with `sleep.provider = "cpu_default"` and no cloud keys required.
 - Background Curiosity, passive session watching, and auto-weight tuning start **disabled** until you opt in via **Settings** or `~/.locira/config.toml`.
 - `scrubber.rs` redacts API keys, JWTs, PEM blocks, and high-entropy secrets before text is written to disk or indexed, and `locira-server` enforces loopback `Origin` checks and `X-Locira-Dream-Token` scoping.
+- **Contamination Guard:** Blocks unrelated system/harness/probe chatter from polluting isolated domain brains on ingest (with one-click **Clean Noise** scanning and soft-delete cleanup in the UI/API).
 
 ---
 
@@ -188,6 +189,7 @@ locira recall "API format" --json
 
 **Everyday commands & helpers:**
 - **Wire up AI coding tools:** `./scripts/setup-locira.sh` (auto-configures Hermes, Claude Code, Codex, Gemini CLI, OpenCode, Pi, Cursor, and more)
+- **Link memories explicitly & target specific brain homes:** `locira link <src_id> <dst_id> [--rel <rel>] [--weight <w>] [--permanent]`, `--home <dir>` / `LOCIRA_HOME_OVERRIDE`
 - **Run Sleep consolidation & collision audit:** `locira sleep`
 - **Inspect & manage Dream Lab proposals / rollbacks:**
   `locira dream status`, `locira dream proposals`, `locira dream approve <id|--all>`, `locira dream reject <id|--all>`, `locira dream apply-patch <id>`, `locira dream rollback <run_id>`

@@ -342,6 +342,26 @@ pub fn local_hour(now_ts: i64) -> u8 {
 }
 
 pub fn build_poke_prompt(item: &AttentionItem, autonomy: AutonomyLevel) -> String {
+    build_poke_prompt_for_home(item, autonomy, None)
+}
+
+pub fn build_poke_prompt_for_home(
+    item: &AttentionItem,
+    autonomy: AutonomyLevel,
+    locira_home: Option<&str>,
+) -> String {
+    let clean_home = locira_home.map(str::trim).filter(|s| !s.is_empty());
+    let home_line = clean_home
+        .map(|h| {
+            format!(
+                "Target Brain Home: {h} (IMPORTANT: pass `--home \"{h}\"` or set `LOCIRA_HOME=\"{h}\"` on any `locira` CLI command so memories, blames, links, and pokes hit this exact brain instead of ~/.locira).\n"
+            )
+        })
+        .unwrap_or_default();
+    let cli_home_flag = clean_home
+        .map(|h| format!(" --home \"{h}\""))
+        .unwrap_or_default();
+
     if item.kind == AttentionKind::CuriosityGap {
         let propose_step = if autonomy == AutonomyLevel::Propose {
             "\n7. In your final reply in Hermes, summarize what you discovered, what you empirically tested (and whether it worked or failed), and any suggested next steps, ending with an explicit question asking the user if they want you to proceed (for example: \"Would you like me to proceed with any of these next steps?\") so they see it and can reply to approve."
@@ -352,18 +372,21 @@ pub fn build_poke_prompt(item: &AttentionItem, autonomy: AutonomyLevel) -> Strin
             "[LOCIRA CURIOSITY RESEARCH POKE #{id} (curiosity_gap, score={score:.2})]\n\
 Topic: {title}\n\
 Gap Details: {body}\n\
+{home_line}\
 Constraint: STRICTLY READ-ONLY ON WORKSPACE SOURCE FILES (do NOT edit, create, or delete code/files in any repository). You MAY run empirical verification experiments inside /tmp and use your real research/dev tools freely — check already-installed local tools/runtimes (or an existing local Docker image) first to save time, and if needed for testing, you may download docs, packages, or toolchains into /tmp. Leaving /tmp files behind is fine if rm is restricted; never retry blocked rm/cleanup commands. Only persist distilled knowledge and test results back to Locira memory (via the `memory_*` / `locira_*` tools; NEVER run raw SQLite queries or inserts against `brain.db`).\n\
 Study Playbook:\n\
 1. Call `memory_recall` (or `locira_recall`) on this topic to check existing memories, Amygdala warnings, and Locira's `self_context` taste.\n\
 2. Research 2+ diverse sources (using web search when available) focusing on underlying mechanisms (WHY it works), functional roles/pairings/contrasts, substitutions, and common failure modes.\n\
 3. Empirically test the theory whenever testable (compile/run a minimal probe in /tmp, run a check/query, or test against real state using local runtimes/containers or `/tmp` installs) to verify whether it actually works or fails here — do not log untested guesses as confirmed fact. If something still cannot be tested locally, rely on authoritative source/web verification and mark the verdict `PARTIAL`.\n\
-4. Log both the mechanism and an explicit verdict line (`VERDICT: VERIFIED`, `VERDICT: REFUTED`, or `PARTIAL`) via `memory_remember` / `locira_remember` (with `kind=\"fact\"`, `origin=\"self_researched\"`, `sources=[...]`, `novelty_score=...`, `relevance_score=...`) — Locira auto-validates explicit empirical verdicts without manual review, and you can also call `locira_discovery_verify` / `memory_discovery_verify` to verify or debunk an existing discovery directly. If `locira_link` is available, wire graph edges (`caused_by`, `supports`, `relates_to`, `contradicts`); otherwise rely on automatic linking rather than editing SQLite directly. If a test disproves a theory or hits a pitfall, explicitly save an Amygdala warning via `memory_remember` / `locira_remember` (`kind=\"warning\"`, `origin=\"self_researched\"`, ...) so future sessions avoid it. Record a provisional rule via `memory_lesson_add` / `locira_record_lesson` only for verified repeatable procedures.\n\
+4. Log both the mechanism and an explicit verdict line (`VERDICT: VERIFIED`, `VERDICT: REFUTED`, or `PARTIAL`) via `memory_remember` / `locira_remember` (with `kind=\"fact\"`, `origin=\"self_researched\"`, `sources=[...]`, `novelty_score=...`, `relevance_score=...`) — Locira auto-validates explicit empirical verdicts without manual review, and you can also call `locira_discovery_verify` / `memory_discovery_verify` to verify or debunk an existing discovery directly. Wire graph edges (`caused_by`, `supports`, `relates_to`, `contradicts`, `fixes`) using `memory_link` / `locira_link` or `locira{cli_home_flag} link <src_id> <dst_id> --rel <rel>`; never edit SQLite directly. If a test disproves a theory or hits a pitfall, explicitly save an Amygdala warning via `memory_remember` / `locira_remember` (`kind=\"warning\"`, `origin=\"self_researched\"`, ...) so future sessions avoid it. Record a provisional rule via `memory_lesson_add` / `locira_record_lesson` only for verified repeatable procedures.\n\
 5. Optionally queue at most 1-2 crisp follow-up questions with `memory_curiosity_seed` / `locira_curiosity_seed` if further depth or a follow-up experiment is warranted.\n\
-6. If `locira_poke_resolve` is available, resolve this poke when finished (`status=\"done\"`, `note=\"<concise summary + test verdict>\"`); otherwise Locira marks it Done automatically when your run finishes cleanly.{propose_step}",
+6. If `locira_poke_resolve` / `memory_poke_resolve` is available, resolve this poke when finished (`status=\"done\"`, `note=\"<concise summary + test verdict>\"`), or run `locira{cli_home_flag} poke resolve {id} --done --note \"...\"`; otherwise Locira marks it Done automatically when your run finishes cleanly.{propose_step}",
             id = item.id,
             score = item.score,
             title = item.title,
             body = item.body,
+            home_line = home_line,
+            cli_home_flag = cli_home_flag,
             propose_step = propose_step,
         );
     }
@@ -373,11 +396,13 @@ Study Playbook:\n\
             "[LOCIRA DISCOVERY SHARE #{id} (discovery_share, score={score:.2})]\n\
 Discovery: {title}\n\
 Details: {body}\n\
+{home_line}\
 Instruction: Share this newly researched insight concisely with the user in 2-3 collaborative sentences, framing it as an experimental idea/hypothesis tied to their interests rather than an absolute rule. When surfaced, resolve with `locira_poke_resolve(id={id}, status=\"done\")`.",
             id = item.id,
             score = item.score,
             title = item.title,
             body = item.body,
+            home_line = home_line,
         );
     }
 
@@ -398,13 +423,15 @@ Instruction: Share this newly researched insight concisely with the user in 2-3 
         .map(|p| format!("\nProject Directory: {p}"))
         .unwrap_or_default();
     format!(
-        "[LOCIRA ATTENTION POKE #{id} ({kind}, score={score:.2})]\nTitle: {title}\nDetails: {body}{proj}\nInstruction: {mode}\nIf you delegate sub-tasks to other bots and are still waiting for their replies when your turn ends, snooze this poke with `locira_poke_resolve(id={id}, status=\"snoozed\", snooze_hours=1, note=\"Waiting on delegated bots\")` so Locira checks back automatically.\nWhen done, resolve this poke with `locira_poke_resolve(id={id}, status=\"done\", note=\"<concise summary>\")` (or `locira poke resolve {id} --done`).",
+        "[LOCIRA ATTENTION POKE #{id} ({kind}, score={score:.2})]\nTitle: {title}\nDetails: {body}{proj}\n{home_line}Instruction: {mode}\nIf you delegate sub-tasks to other bots and are still waiting for their replies when your turn ends, snooze this poke with `locira_poke_resolve(id={id}, status=\"snoozed\", snooze_hours=1, note=\"Waiting on delegated bots\")` so Locira checks back automatically.\nWhen done, resolve this poke with `locira_poke_resolve(id={id}, status=\"done\", note=\"<concise summary>\")` (or `locira{cli_home_flag} poke resolve {id} --done`).",
         id = item.id,
         kind = item.kind.as_str(),
         score = item.score,
         title = item.title,
         body = item.body,
         proj = proj_line,
+        home_line = home_line,
+        cli_home_flag = cli_home_flag,
         mode = mode_line
     )
 }
@@ -818,7 +845,14 @@ pub async fn dispatch_poke_with_log_and_env(
         .autonomy
         .unwrap_or_else(|| AutonomyLevel::from_str(&cfg.default_autonomy));
     let executor = cfg.executor.trim().to_ascii_lowercase();
-    let prompt = build_poke_prompt(item, autonomy);
+    let target_home = extra_env.and_then(|pairs| {
+        pairs
+            .iter()
+            .find(|(k, v)| k == "LOCIRA_HOME_OVERRIDE" && !v.trim().is_empty())
+            .or_else(|| pairs.iter().find(|(k, v)| k == "LOCIRA_HOME" && !v.trim().is_empty()))
+            .map(|(_, v)| v.as_str())
+    });
+    let prompt = build_poke_prompt_for_home(item, autonomy, target_home);
 
     if !dry_run && cfg.desktop_notify {
         let title = format!("Locira Alert ({})", item.kind.as_str());
@@ -1785,7 +1819,13 @@ mod tests {
         assert!(prompt.contains("never retry blocked rm/cleanup commands"));
         assert!(prompt.contains("NEVER run raw SQLite queries or inserts"));
         assert!(prompt.contains("`memory_remember`"));
+        assert!(prompt.contains("locira link"));
         assert!(prompt.contains("PARTIAL"));
+
+        let targeted_prompt =
+            build_poke_prompt_for_home(&item, AutonomyLevel::Propose, Some("/tmp/cad-brain"));
+        assert!(targeted_prompt.contains("Target Brain Home: /tmp/cad-brain"));
+        assert!(targeted_prompt.contains("--home \"/tmp/cad-brain\""));
 
         let mut cfg = AttentionSection::default();
         cfg.executor = "custom".into();

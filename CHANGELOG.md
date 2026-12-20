@@ -2,6 +2,18 @@
 
 All notable changes to Locira are documented in this file. The workspace version in [Cargo.toml](./Cargo.toml) is indexed on every push/release.
 
+## [Unreleased]
+
+### Added
+- **`locira link` CLI & Global `--home` Override (`crates/locira-cli/src/main.rs`, `crates/locira-store-sqlite/src/dual_brain/mod.rs`, `plugins/hermes/locira/__init__.py`):** Added `locira link <SRC_ID> <DST_ID> [--rel <rel>] [--weight <w>] [--permanent] [--home <dir>]`, global `--home` override, `LOCIRA_HOME_OVERRIDE` -> `LOCIRA_HOME` -> `~/.locira` home precedence, and Hermes plugin `memory_link` + `memory_poke_resolve` tools.
+- **Multi-Brain Lifecycle: Activate/Deactivate, Merge & Delete (`crates/locira-core/src/brains.rs`, `crates/locira-server/src/lib.rs`, `ui/`):** Added `active_brains` and `ignored_brains` registry fields, `PUT /v1/brains/active`, `POST /v1/brains/{id}/active`, `POST /v1/brains/merge` (combine multiple brains into an existing or new brain), and `DELETE /v1/brains/{id}?delete_files=true|false` (unregister keeping files or permanently delete the brain directory).
+- **System/Harness Contamination Guard & Noise Cleaner (`crates/locira-core/src/contamination.rs`, `ambient.rs`, `dual_brain/mod.rs`, `locira-server/src/lib.rs`, `plugins/hermes/locira/__init__.py`):** Added `detect_system_contamination` gating remember writes (HTTP `422` unless `force: true`), `POST /v1/brains/{id}/guard`, `POST /v1/brains/{id}/scan-noise` (dry-run & soft-delete cleanup), ambient boilerplate filtering, and Hermes `_is_isolated_domain_brain()` skipping `[kanban]` sync and session distillation on isolated domain brains.
+- **Active-Brains-Only Dreaming & Explainer (`crates/locira-server/src/lib.rs`, `ui/`):** Scoped Auto-Sleep, Live DB Sync Watcher, `POST /v1/dream/run-active`, and `POST /v1/dream/audit-collisions?scope=active_brains` strictly to **Active Brains**, and added a plain-English Dream Explainer card + active targets bar in the Dream Lab UI.
+- **HUD Reorganization, Universal Tooltips, Brain-Tagged Memory Toasts & Curiosity Pop-Out Terminal (`crates/locira-core/src/types.rs`, `locira-cli`, `locira-mcp`, `locira-server`, `ui/`):** Reorganized the 12-icon `#quickDock` into 4 workflow groups (`Brains & Data`, `Explore & View`, `Sleep, Dream & Learning`, `System`), added `data-tip` tooltips across static and dynamic controls (with `title` fallback promotion), populated `brain_id`/`brain_name` on `TelemetryEvent::MemoryCreated` to display target brain names on incoming memory toasts & status pills, and added `↗ Pop Out` and `⤢ Bigger Terminal` controls on floating Curiosity worker cards.
+
+### Fixed
+- Fixed cross-brain poke targeting by passing `LOCIRA_HOME_OVERRIDE` / `LOCIRA_HOME` and target brain home in `build_poke_prompt_for_home` plus `--home` in Hermes `_run_cli`, showing `in_flight` pokes by default in `locira poke list` when `--status` is omitted, reporting `locira_home` in `poke resolve` errors, and reading `lr.log || lr.output` when polling expanded Curiosity worker card logs.
+
 ## [2.0.0] - 2026-12-15
 
 ### Added

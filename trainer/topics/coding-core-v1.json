@@ -1,0 +1,25 @@
+{
+  "curiosity_depth": "deep",
+  "in_place": true,
+  "initial_seeds": [],
+  "modules": [
+    {
+      "goal": "Recall existing knowledge in coding-core-v1, verify formulas/facts, resolve contradictions, and deepen thin areas.",
+      "id": "m01_consolidate_gaps",
+      "title": "Audit & Expand coding-core-v1 Knowledge",
+      "topic": "coding-core-v1/core"
+    }
+  ],
+  "name": "coding core v1",
+  "persona": "Deep domain specialist continuing & expanding coding-core-v1.",
+  "research_profile": "auto",
+  "slug": "coding-core-v1",
+  "source_brain_id": "coding-core-v1",
+  "source_project": null,
+  "summary": "Imported brain coding-core-v1 ready for continued training.",
+  "tags": [
+    "coding-core-v1"
+  ],
+  "target_locira_home": "/home/ai/.locira-coding-core-v1",
+  "target_workspace": null
+}

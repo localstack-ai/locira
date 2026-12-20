@@ -132,6 +132,15 @@ pub fn extract_ambient_signals(
                 continue;
             }
             let low = s.to_ascii_lowercase();
+            if low.contains("[locira ")
+                || low.contains("locira_home")
+                || low.contains("brain.db")
+                || low.contains("hermes-gateway")
+                || low.contains("probe: target")
+                || low.contains("research objective:")
+            {
+                continue;
+            }
             let mut salience: f64 = 0.25;
             let mut is_lesson = false;
             let mut is_poke = false;
