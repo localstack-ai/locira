@@ -1,4 +1,8 @@
 <p align="center">
+  <strong>THE FRONTIER OF AI REASONING &amp; MEMORY</strong>
+</p>
+
+<p align="center">
   <img src="./docs/assets/locira-logo.png" alt="Locira — Cognitive Memory Engine" width="680" />
 </p>
 
@@ -8,7 +12,7 @@
   <a href="./.github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg" alt="CI" /></a>
 </p>
 
-**Locira gives any AI assistant a real, local brain on your computer so it remembers your projects, catches contradictions before they cause bugs, learns only from proven wins, and stays portable across models — 100% offline on CPU by default.**
+**Locira gives any AI assistant a real, local brain on your computer so it remembers your projects, catches contradictions before they cause bugs, learns only from proven wins, and stays portable across models — 100% offline on CPU by default.** Pairs with **[Callosa](https://github.com/localstack-ai/callosa)**, its real-time mid-`<think>` inner-voice companion app.
 
 > **Research & Technical Papers:**
 > - **[Visual UI & Help Guide (Every Button & Tab)](./docs/HELP_GUIDE.md)** — Screenshot-illustrated plain-English guide to every dock icon, drawer tab, Dream Lab vs. Sleep, model auto-detection, Save-as-Default, and deleting/restoring memories.
