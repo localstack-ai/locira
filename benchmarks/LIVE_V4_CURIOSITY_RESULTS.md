@@ -1,11 +1,10 @@
-# Locira SOTA v4.0 Benchmark Results
+# Live v4.0 Suite Results
 
-- **Mode:** `live`
-- **Overall Passed:** `True`
+Live ONNX CPU check (`4/4` tracks passed).
 
-| Track | Key Metrics | Passed |
+| Track | Result | Passed |
 | :--- | :--- | :---: |
-| **1. LoCoMo-Micro** | Baseline `0%` -> Locira v4 `100%` (p50 `116.466 ms`) | `True` |
-| **2. LongMemEval-Micro (Bi-Temporal)** | Supersession `True`, `--as-of` Recovery `True` | `True` |
-| **3. 4-Pillar v2** | Zero-overlap paraphrase `True`, 120-distractor precision/isolation `True`, Quarantine `True`, Sleep weights `True` (`113.592 ms`) | `True` |
-| **4. Bounded CRSI 5-Gates** | P8 zero-fix rejected `True`, Held-out floor `True`, Verifier `True`, Rollback `True` (`6.45 ms`) | `True` |
+| **1. LoCoMo-Micro** | `0%` → **`100%`** (`116.5 ms` p50) | Pass |
+| **2. LongMemEval-Micro** | Supersession & `--as-of` recovery | Pass |
+| **3. 4-Pillar v2** | Paraphrase, `120`-distractor isolation, quarantine, sleep weights (`113.6 ms`) | Pass |
+| **4. Bounded CRSI 5-Gates** | Zero-fix rejected, held-out floor, verifier, `6.45 ms` rollback | Pass |

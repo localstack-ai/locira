@@ -1,62 +1,17 @@
-# Lab Changes & Recommended Locira Default Settings
+# Lab Changes & Default Setting Notes
 
-> **Note:** `crates/locira-core/src/config.rs` and `~/.locira/config.toml` were **not** modified by this pass so you can review and approve any core default changes before applying them.
+Short summary of lab harness fixes and recommended `config.rs` defaults (core defaults were not auto-edited).
 
----
+## Lab Fixes Applied
+- **10-min timeouts:** raised exam/study limits from `90s → 600s` (eliminated shared-GPU timeouts from Runs #3–#7).
+- **Locira-only & GPU serialization:** added `--control-memory skip` and defaulted `--serialize-llm` to on.
+- **Exam memory & reasoning:** project-scoped methodology-only writes; `reasoning = max` default.
+- **Sleep & 4× parallel attention:** sleep every cycle, live per-task UI updates, up to 4 concurrent pokes, and 4-pass end-of-run sleep/dream/RSI/backup.
+- **Clean hygiene:** fixed project routing, stopped raw prompt dumps (`sync_turn` skip markers), unique `session_id`s per run for Mastery graduation, and `.lab_cursor.json` task/seed rotation.
+- **Live logs & UI:** streaming terminal logs for pokes/sleep, pinned run view, clean process-group stop, and auto-hosted `:8791` viewer when idle.
 
-## 1. Lab Harness & Hermes Plugin Fixes Applied
-
-| Area | File(s) | Change | Why |
-| :--- | :--- | :--- | :--- |
-| **10-min Execution Timeouts** | `lab/orchestrator.py`, `lab/runner/worker.py`, `lab/arena_ui.py`, `lab/dashboard.py` | Default `--exam-time-limit` `90s → 600s`; new `--study-time-limit 600s`; `run_hermes` subprocess grace `+15s → +30s`; `eval-task` container exec timeout `max(240, exam + 120)`; `study-cycle` timeout `max(1200, study + 600)`; `sleep` timeout `360s → 480s`; `sleep-and-backup` / `/api/sleep` timeout `480s → 600s`. | 100% of Locira's exam failures in Runs #3–#7 (56/56) were `105s` wall-clock timeouts under shared-GPU contention. |
-| **Locira-Only Mode & GPU Serialization** | `lab/orchestrator.py`, `lab/arena_ui.py`, `lab/dashboard.py` | Added `--control-memory skip` (`Skip (Locira Only — Full GPU)` in UI) to run Locira solo without launching a control container. Defaulted `Serialize LLM turns (single GPU)` checkbox to checked (`true`) for dual-arm runs. | Lets Locira train/eval at full single-GPU throughput (2× faster cycles) and run dual-arm comparisons only on periodic checkpoints. |
-| **Real-World Exam Memory Access (Project-Scoped, Methodology-Only)** | `plugins/hermes/locira/__init__.py`, `lab/runner/setup_hermes.py`, `lab/runner/worker.py` | Kept `read_only=False` and Locira MCP enabled during exams for realistic continuous learning, while `locira_project_root` routes writes into the Project Brain (enforcing Mastery Gate) and exam prompts instruct saving only reusable methodology (never copy-pasted solutions). (`locira_read_only` remains supported in the plugin if strict academic read-only mode is ever wanted.) | Matches real-world usage where agents learn from hard tasks and consolidate them during sleep, without bypassing Project Brain or polluting Permanent memory. |
-| **Reasoning Selector (`max` default)** | `lab/orchestrator.py`, `lab/arena_ui.py`, `lab/dashboard.py`, `lab/runner/setup_hermes.py`, `lab/runner/worker.py` | Exposed `Reasoning` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) in the Arena UI launcher and set the default to `max` across CLI and UI (`auxiliary.compression.reasoning_effort` stays `none`). Note: local `Inkling-2-Mini-IQ4R` emits reasoning tokens (~67–71% of output tokens in Run #7) even when `none` is sent. | Runs both arms at maximum reasoning effort by default while keeping effort configurable from the UI. |
-| **Sleep Every 1 Cycle & Live Task Updates** | `lab/orchestrator.py`, `lab/arena_ui.py`, `lab/dashboard.py` | Defaulted `--sleep-every` / `Sleep Every` to `1` (in addition to end-of-run deep sleep + dreaming + RSI + backup). Added per-task `state["live_exam"]` snapshots plus `run.log` fallback parsing so charts and task tables update after every single finished exam task. | Consolidates after every study cycle on long 10-minute runs and gives real-time visibility mid-exam instead of waiting 30–60 minutes for a cycle to finish. |
-| **4x Parallel Attention & Comprehensive Dreaming** | `lab/runner/setup_hermes.py`, `lab/runner/worker.py`, `lab/orchestrator.py`, `lab/arena_ui.py` | Restored `max_concurrent = 4`, `idle_max_concurrent = 4`, and `dispatch_timeout_secs = 1800` (matching host config) and explicitly enabled `dream_in_sleep` + `self_model_enabled`. `worker.py` now dispatches up to **4 pokes concurrently** per study cycle, and `sleep-and-backup` runs a 4-pass comprehensive pipeline: (1) Deep Sleep + Dreaming (`curiosity_questions`), (2) 4x parallel research on dreamed pokes, (3) Synthesis Sleep to link new dream discoveries, and (4) RSI + Backup (`1200s` container timeout). | Matches your 4x parallel attention setup and ensures dreamed questions are actually researched and consolidated back into the graph at the end of every run. |
-| **Project Brain Routing** | `plugins/hermes/locira/__init__.py`, `lab/runner/setup_hermes.py` | Added `locira_project_root` (`LOCIRA_PROJECT_ROOT`) so `_run_cli` reliably attaches `--project <WORKSPACE_DIR>` even when a sub-process cwd isn't matched. | Stops project-scoped memories from accidentally spilling into Permanent Brain. |
-| **Stop Raw Prompt Dumps** | `lab/runner/setup_hermes.py`, `plugins/hermes/locira/__init__.py` | Set `locira_sync_turns: false` in lab Hermes configs and added skip markers (`"you are solving a deliberate-practice"`, `"exam task for "`) to `sync_turn()`. | Prevents automated lab prompts from polluting Permanent Brain (`24/86` items in `main` were raw `Turn local-*` prompts reclassified as Amygdala warnings). |
-| **Methodology-Only Practice Prompts** | `lab/runner/worker.py` | Updated `build_practice_prompt` to instruct saving **only** reusable methodology, tactics, compiler rules, and pitfalls — never copy-pasted solutions or task-specific answers. Updated `feed_locira_practice_outcome` to use track-generic methodology wording instead of hardcoded Zig allocator text. | Keeps memory focused on transferable proof/coding methods rather than boilerplate or task answers. |
-| **Lesson Graduation Session IDs** | `lab/runner/worker.py`, `lab/orchestrator.py` | Passed `--run-id` to `worker.py study-cycle`; changed `feed_locira_practice_outcome` `session_id` from `cycle_{cycle}` to `{run_id}_gc{global_cycle}`. | `cycle_1..4` reused the exact same `session_id` across all 5 runs, trapping 4 lessons at `success_count=5, trust=0.835, distinct_sessions=1` (blocked just below `min_distinct_sessions=3`). |
-| **Persistent Task & Seed Rotation** | `lab/runner/worker.py`, `lab/runner/setup_hermes.py` | Added `.lab_cursor.json` tracking `global_cycle` and `seeded_indices`. Practice tasks now rotate across all 10 tasks (`lp1`–`lp10`) across runs, and all 10 core curiosity seeds are injected and prioritized before looping on follow-up pokes. | Previously every run reset `cycle=1..4` (only `lp1`–`lp4` ever ran) and follow-up pokes starved seeds 4–10. |
-
----
-
-## 2. Recommended Updates to Locira Core Defaults (`crates/locira-core/src/config.rs`)
-
-Based on the 5-run Lean 4 campaign audit (`lab/runs/lean4_*`) and `lab/brains/main`:
-
-1. **`sleep.timeout_secs`: `45` → `300`**
-   - **Observed:** Full `sleep-and-backup` (sleep + dreaming + RSI + backup) took **`53.07s` – `212.15s`** in Runs #3–#6 on local `Inkling-2-Mini-IQ4R` (and mid-run sleeps took **`~23s` – `262s`**).
-   - **Why:** Your host `~/.locira/config.toml` already sets `timeout_secs = 300`, whereas `Default for SleepSection` in `crates/locira-core/src/config.rs` is `45`. Any fresh setup using core defaults with a local LLM will repeatedly time out during sleep consolidation.
-
-2. **`sleep.max_items_per_run`: `24` → `100` (or `200`)**
-   - **Observed:** Active study runs accumulate 25–70+ new items per run; `~/.locira/config.toml` uses `200`, while `crates/locira-core/src/config.rs` defaults to `24`. Increasing the default to `100` keeps backlog consolidation from falling behind on active workspaces.
-
-3. **`[mastery]` thresholds: keep strict**
-   - **Core default:** `min_successes = 3`, `min_distinct_sessions = 2`, `min_trust = 0.75`, `max_failure_ratio = 0.20`, `quarantine_threshold = 0.35`.
-   - **Your config (`~/.locira/config.toml`):** `min_distinct_sessions = 3` (all other values identical).
-   - **Finding:** Keep your strict bar (`min_successes = 3`, `min_distinct_sessions = 3`, `min_trust = 0.75`). The 0 graduations in `main` were caused solely by the lab's `session_id = f"cycle_{cycle}"` bug, not an overly high threshold.
-
-4. **`curiosity.self_model_enabled` / Sleep Self-Reflection Dedup**
-   - **Observed:** `41 / 86` items in `lab/brains/main/locira_home/permanent/brain.db` were `Self curious_about:` preferences (many near-duplicates around Lean 4 tactic pipelines and induction).
-   - **Recommendation:** Add semantic deduplication or a per-topic/total cap on active `Self curious_about:` preference items during sleep self-reflection so they don't crowd out verified rules and warnings in Permanent Brain.
-
-5. **Hermes Plugin (`plugins/hermes/locira/__init__.py`)**
-   - The new `locira_project_root`, `locira_read_only`, and automated-prompt skip markers in `sync_turn()` are safe for general use outside the lab as well and keep Permanent Amygdala free of raw prompt dumps.
-
-6. **`sleep_llm.rs` `max_tokens` (`4096`) for Thinking Sleep Models**
-   - **Observed:** During `lean4-v2` 4-pass sleep on `Inkling-2-Mini-IQ4R`, Pass 1 processed `16` items (`4` lessons, `9` curiosity seeds, `2` self-reflections), while one batch fell back to CPU with `"Sleep model output did not contain a JSON object"`. Thinking models spend tokens inside `<think>...</think>` before emitting the JSON object, so `4096` `max_tokens` in `consolidate_batch_with_options` can truncate before the closing `}` on larger/dense batches.
-   - **Recommendation:** Raise `max_tokens` (e.g., `8192` or `12288`) or disable reasoning on sleep consolidation requests when talking to local thinking models.
-
----
-
-## 3. Core Attention, Empirical Learning, Project Brains & UI Fixes Applied (Host Binary + Lab)
-
-| Area | File(s) | Change | Why |
-| :--- | :--- | :--- | :--- |
-| **Immediate "Run Agent Now" & Auto-Resolved Solved Cards** | `crates/locira-core/src/attention.rs`, `crates/locira-store-sqlite/src/dual_brain/attention_store.rs`, `crates/locira-server/src/lib.rs`, `crates/locira-server/ui/js/hud.js`, `lab/runner/worker.py` | `post_attention_process` synchronously validates pokes, reserves concurrency slots, marks `in_flight`, upgrades manual `Notify` clicks to `Propose`, and rejects already-done or `DiscoveryShare` cards. `finish_attention_dispatch` automatically sets `status = 'done'` (and resolves curiosity source items) when an agent run finishes cleanly (`launched && error.is_none()`). HUD separates `discovery_share` cards into a compact banner with **Open Discoveries** / **Dismiss Notifications**, and `worker.py` excludes `discovery_share` from `pokes_open` & dispatch. | Fixes unresponsive **▶ Run Agent Now** clicks, stops solved cards from lingering in the active inbox, and stops FYI `discovery_share` notifications from inflating `open_pokes`. |
-| **Empirical Theory-Testing Playbook** | `crates/locira-core/src/attention.rs` | Updated `build_poke_prompt` for `CuriosityGap` to permit small throwaway verification experiments in `/tmp` (while keeping tracked repos strictly read-only), require empirical testing when testable, log `VERIFIED` / `REFUTED` / `PARTIAL` outcomes, and record Amygdala warnings (`contradicts`) when a theory fails. | Ensures Locira verifies hypotheses against the real toolchain/environment instead of saving untested assumptions as confirmed facts. |
-| **First-Class Project Brains + Overnight Auto-Sleep All** | `crates/locira-store-sqlite/src/dual_brain/mod.rs`, `crates/locira-server/src/lib.rs`, `crates/locira-server/ui/index.html`, `crates/locira-server/ui/js/api-adapter.js`, `crates/locira-server/ui/js/hud.js`, `crates/locira-server/ui/css/universe-hud.css` | Added `/v1/projects`, `/v1/projects/{uid}/sleep`, `/v1/projects/sleep-all`, `X-Locira-Project` routing, `?scope=project\|permanent\|all` filtering, `#projectSelect` HUD picker, `+ Brains` modal project attach/sleep/unregister UI, **Sleep Active Brain + All Projects**, and updated the background overnight sleep scheduler (`srv`) to sweep every registered Permanent Brain AND every registered Project Brain. | Lets you inspect, attach, and sleep any `<repo>/.locira/` Project Brain from `:8777` without needing separate CLI launches, and keeps all project brains consolidated overnight. |
-| **Live Scrolling Terminal Log Viewers** | `crates/locira-core/src/attention.rs`, `crates/locira-server/src/lib.rs`, `crates/locira-server/ui/*`, `lab/arena_ui.py`, `lab/dashboard.py` | Added chunked `dispatch_poke_with_log` (`PYTHONUNBUFFERED=1`), bounded server ring buffers (`poke_logs` + `sleep_log`), `GET /v1/attention/pokes/{id}/log`, `GET /v1/sleep/log`, clickable running Attention cards (`▸ Watch Live Log`) + `Live Sleep Log` terminal in the 3D HUD (`:8777`/`:8791`), and async streaming `POST /api/sleep` + `GET /api/sleep/log` + `Live Sleep & Dream Terminal` in Arena Lab (`:8790`). | Lets you click any running agent card or start Sleep & Dream and watch live stdout/stderr output stream in real time. |
-| **Arena UI Run Inspection, Graph Checkboxes, Clean Stop & Idle `:8791` Brain Viewer** | `lab/arena_ui.py`, `lab/dashboard.py`, `lab/stop.sh` | Fixed `refresh()` overwriting clicked runs (`USER_PINNED_RUN` + **▶ Jump to Live Run**), added synced **Graph** checkboxes persisted in `localStorage`, made `/api/stop` + `stop.sh` clean process groups + `current_run.txt` + `state.json` (fixing stuck Start/Sleep buttons), and made `arena_ui.py` auto-host `:8791` whenever no test container is running (handing off cleanly to Docker during runs & sleeps). | Eliminates snap-back when viewing historical runs, stuck buttons after Stop, and `ERR_CONNECTION_REFUSED` on `:8791`. |
+## Recommended Core Defaults (`crates/locira-core/src/config.rs`)
+- `sleep.timeout_secs`: `45 → 300` (local LLM sleeps ran `53–212 s`).
+- `sleep.max_items_per_run`: `24 → 100` (active runs add `25–70+` items).
+- `[mastery]`: keep strict (`min_successes = 3`, `min_distinct_sessions = 2–3`, `min_trust = 0.75`).
+- Dedup/cap `Self curious_about:` items during sleep, and raise `sleep_llm.rs` `max_tokens` above `4096` for thinking models.
