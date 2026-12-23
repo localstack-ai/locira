@@ -3,7 +3,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 HOST="${LOCIRA_TRAINER_HOST:-${TRAINER_HOST:-127.0.0.1}}"
-PORT="${LOCIRA_TRAINER_PORT:-${TRAINER_PORT:-8795}}"
+PORT="${LOCIRA_TRAINER_PORT:-${TRAINER_PORT:-8796}}"
 
 if [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
   PY="$REPO_ROOT/.venv/bin/python"

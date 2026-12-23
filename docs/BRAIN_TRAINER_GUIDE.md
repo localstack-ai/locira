@@ -7,13 +7,13 @@ Build **100% offline, self-contained `.ctxpack` domain brains** from any topic, 
 ### Inside Locira (Recommended)
 1. Open `http://127.0.0.1:8777` and click **`Trainer`** in the bottom dock (or the **`Trainer`** tab in the right-side Control Panel — available in both Simple and Advanced UI modes).
 2. For a roomy full-screen view, click **`↗ Full View`** or visit **`http://127.0.0.1:8777/trainer/`**.
-3. Locira automatically starts the trainer sidecar (`trainer/server.py` on `:8795`) on demand, or reuses it if it is already running.
+3. Locira automatically starts the trainer sidecar (`trainer/server.py` on `:8796`) on demand, or reuses it if it is already running.
 
 ### Standalone CLI
 ```bash
 ./trainer/run.sh
 ```
-Open `http://127.0.0.1:8795/`.
+Open `http://127.0.0.1:8796/`.
 
 ---
 

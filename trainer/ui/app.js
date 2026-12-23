@@ -1,10 +1,10 @@
-/* Locira Brain Trainer — Frontend Controller (Standalone :8795 + Embedded /trainer/) */
+/* Locira Brain Trainer — Frontend Controller (Standalone :8796 + Embedded /trainer/) */
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
   // Automatically route API requests through Locira proxy when mounted under /trainer/,
-  // or directly to /api when running standalone on :8795.
+  // or directly to /api when running standalone on :8796.
   const IS_MOUNTED = window.location.pathname.startsWith('/trainer');
   const API_BASE = IS_MOUNTED ? '/v1/trainer' : '/api';
 

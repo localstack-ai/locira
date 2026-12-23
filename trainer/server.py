@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone HTTP + SSE backend for Locira Brain Trainer (default 127.0.0.1:8795).
+"""Standalone HTTP + SSE backend for Locira Brain Trainer (default 127.0.0.1:8796).
 
 Also auto-managed and proxied inside Locira server at /v1/trainer/* and /trainer/.
 """
@@ -304,7 +304,7 @@ class TrainerHandler(http.server.BaseHTTPRequestHandler):
 def main() -> None:
     ap = argparse.ArgumentParser(description="Locira Brain Trainer standalone backend")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8795)
+    ap.add_argument("--port", type=int, default=8796)
     ap.add_argument("--packs-dir", default="")
     args = ap.parse_args()
     if args.packs_dir:

@@ -43,7 +43,7 @@ pub(crate) fn trainer_base_url() -> String {
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:8795".to_string())
+        .unwrap_or_else(|| "http://127.0.0.1:8796".to_string())
 }
 
 fn parse_loopback_host_port(base: &str) -> Option<(String, u16)> {

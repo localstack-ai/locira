@@ -11,7 +11,7 @@ See **[../docs/BRAIN_TRAINER_GUIDE.md](../docs/BRAIN_TRAINER_GUIDE.md)** for the
   ```bash
   ./trainer/run.sh
   ```
-  Then open http://127.0.0.1:8795/.
+  Then open http://127.0.0.1:8796/.
 
 ## Modes & Storage
 
