@@ -66,6 +66,9 @@ pub(crate) async fn post_settings(
             if patch.keys().any(|k| k.starts_with("attention.")) {
                 st.attention_wake.notify_one();
             }
+            if patch.keys().any(|k| k.starts_with("ambient.")) {
+                st.ambient_wake.notify_one();
+            }
             let mut resp = json!(map);
             if patch.contains_key("media.link_threshold") {
                 if let Ok((added, pruned)) = store.sync_similarity_edges() {

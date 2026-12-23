@@ -900,6 +900,41 @@ impl DualBrainStore {
         Ok(new_id)
     }
 
+    /// Save a replacement memory via `RememberRequest` and supersede `old_item_id`
+    /// when it is distinct (never self-superseding on exact content hash match).
+    /// Returns `(new_id, uid, region, did_supersede)`.
+    pub fn supersede_item_with_request(
+        &self,
+        target: StoreTarget,
+        old_item_id: i64,
+        req: &RememberRequest,
+        vec_text: Option<&QuantizedVec384>,
+    ) -> Result<(i64, String, BrainRegion, bool)> {
+        let (_, new_id, uid, region) = self.remember(req, vec_text, None)?;
+        if new_id == old_item_id {
+            return Ok((new_id, uid, region, false));
+        }
+        let db = self.target_db(target)?;
+        let now = Utc::now().timestamp();
+        db.write(|conn| {
+            conn.execute(
+                "UPDATE items
+                 SET freshness = 'superseded',
+                     superseded_by = ?1,
+                     valid_until = ?2,
+                     tier = 'archived',
+                     updated_at = ?2
+                 WHERE id = ?3 AND deleted_at IS NULL",
+                params![new_id, now, old_item_id],
+            )?;
+            Ok(())
+        })?;
+        db.slab_remove_text(old_item_id);
+        db.invalidate_slabs();
+        self.link_items(target, new_id, old_item_id, EdgeRel::Supersedes, 1.0, "ambient")?;
+        Ok((new_id, uid, region, true))
+    }
+
     pub fn set_quarantine(
         &self,
         target: StoreTarget,

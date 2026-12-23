@@ -565,122 +565,59 @@ pub(crate) async fn handle_memory(cmd: Commands, meta: &CliMeta) -> Result<()> {
             dry_run,
         } => {
             let root = find_project_root(meta.project.as_deref());
-            let store = DualBrainStore::open(&home, root.as_deref())?;
+            let store = Arc::new(DualBrainStore::open(&home, root.as_deref())?);
             let cfg = store.config.read().clone();
+            let infer = Arc::new(CpuInferenceProvider::with_config(&home, cfg.inference.clone()));
+            let researcher = LeadResearcher::new(store.clone(), infer.clone(), cfg.clone());
             let user_home = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.clone());
 
-            let run_once = || -> Result<serde_json::Value> {
-                let mut files: Vec<(String, PathBuf)> = if let Some(ref p) = path {
+            let run_once = || async {
+                let cfg_now = store.config.read().clone();
+                let files: Vec<(String, PathBuf)> = if let Some(ref p) = path {
                     if p.is_dir() {
-                        discover_transcript_files(p, &cfg.ambient.sources, &cfg.ambient.exclude_paths)
+                        let discovered = discover_transcript_files(
+                            p,
+                            &cfg_now.ambient.sources,
+                            &cfg_now.ambient.exclude_paths,
+                        );
+                        if discovered.is_empty() {
+                            collect_transcript_files_in_dir(
+                                p,
+                                &agent,
+                                &cfg_now.ambient.exclude_paths,
+                            )
+                        } else {
+                            discovered
+                        }
                     } else {
                         vec![(agent.clone(), p.clone())]
                     }
                 } else {
-                    discover_transcript_files(&user_home, &cfg.ambient.sources, &cfg.ambient.exclude_paths)
+                    discover_transcript_files(
+                        &user_home,
+                        &cfg_now.ambient.sources,
+                        &cfg_now.ambient.exclude_paths,
+                    )
                 };
-                if files.is_empty() && path.is_none() {
-                    files = Vec::new();
-                }
 
-                let mut files_scanned = 0usize;
-                let mut extracted_count = 0usize;
-                let mut stored_count = 0usize;
-                let mut previews = Vec::new();
-
-                for (ag, fpath) in files {
-                    let Ok(bytes) = std::fs::read(&fpath) else {
-                        continue;
-                    };
-                    files_scanned += 1;
-                    let key = fpath.to_string_lossy().to_string();
-                    let offset = store.get_ambient_cursor(&key).unwrap_or(0) as usize;
-                    if offset >= bytes.len() {
-                        continue;
-                    }
-                    let slice_end = (offset + cfg.ambient.max_bytes_per_tick).min(bytes.len());
-                    let chunk = String::from_utf8_lossy(&bytes[offset..slice_end]);
-                    let signals = extract_ambient_signals(&ag, &chunk, cfg.ambient.min_salience);
-                    extracted_count += signals.len();
-
-                    for sig in signals {
-                        if dry_run {
-                            previews.push(sig);
-                            continue;
-                        }
-                        if sig.is_lesson && cfg.ambient.auto_extract_lessons {
-                            let _ = store.record_lesson(
-                                &RecordLessonRequest {
-                                    title: sig.title.clone(),
-                                    trigger_pattern: sig.trigger_pattern.clone().unwrap_or_else(|| format!("ambient:{ag}")),
-                                    procedure_text: sig.procedure_text.clone().unwrap_or_else(|| sig.content.clone()),
-                                    anti_pattern: None,
-                                    verification_check: None,
-                                    scope: LessonScope::Project,
-                                    topic_path: Some(format!("ambient/{ag}")),
-                                    session_id: format!("ambient_{ag}"),
-                                    initial_outcome: Outcome::Success,
-                                },
-                                None,
-                            );
-                            stored_count += 1;
-                        } else {
-                            let kind = ItemKind::from_str(&sig.kind).unwrap_or(ItemKind::Episode);
-                            let _ = store.remember(
-                                &RememberRequest {
-                                    kind,
-                                    modality: Modality::Text,
-                                    origin: Origin::AgentInferred,
-                                    title: sig.title.clone(),
-                                    content: sig.content.clone(),
-                                    permanent: false,
-                                    topic_path: Some(format!("ambient/{ag}")),
-                                    project_uid: None,
-                                    agent_id: Some(ag.clone()),
-                                    branch: None,
-                                    pinned: false,
-                                    ephemeral: sig.due_at.is_some(),
-                                    event_time: sig.due_at,
-                                    expires_at: None,
-                                    sensitivity: Sensitivity::Normal,
-                                    file_anchors: vec![],
-                                    region_override: None,
-                                    metadata_json: None,
-                                },
-                                None,
-                                None,
-                            );
-                            stored_count += 1;
-                        }
-                        if sig.is_poke && cfg.ambient.auto_extract_pokes {
-                            let _ = store.scan_attention_pokes();
-                        }
-                    }
-
-                    if !dry_run {
-                        let _ = store.set_ambient_cursor(&key, &ag, slice_end as u64);
-                    }
-                }
-
-                Ok(json!({
-                    "files_scanned": files_scanned,
-                    "extracted": extracted_count,
-                    "stored": stored_count,
-                    "dry_run": dry_run,
-                    "previews": previews,
-                }))
+                let summary = store
+                    .run_ambient_watch_once(Some(&researcher), infer.as_ref(), &files, dry_run)
+                    .await?;
+                Ok::<_, anyhow::Error>(serde_json::to_value(summary)?)
             };
 
             if once || dry_run {
-                let res = run_once()?;
+                let res = run_once().await?;
                 println!("{}", serde_json::to_string_pretty(&res)?);
             } else {
                 let poll = std::time::Duration::from_secs(cfg.ambient.poll_secs.max(3));
                 loop {
-                    let res = run_once()?;
-                    if res["stored"].as_u64().unwrap_or(0) > 0 {
+                    let res = run_once().await?;
+                    if res["stored"].as_u64().unwrap_or(0) > 0
+                        || res["superseded"].as_u64().unwrap_or(0) > 0
+                    {
                         println!("{}", serde_json::to_string(&res)?);
                     }
                     tokio::time::sleep(poll).await;

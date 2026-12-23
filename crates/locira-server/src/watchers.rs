@@ -651,6 +651,65 @@ pub async fn serve_with_options(
         }
     });
 
+    // Background Ambient Learner Watcher: passively discovers local agent transcripts
+    // (including optional Callosa transcripts), scrubs secrets strictly first, distills
+    // high-signal M4 corrections & M10 lookups into compact offline cards, and deduplicates/links.
+    let amb_srv = srv.clone();
+    tokio::spawn(async move {
+        loop {
+            let (enabled, poll_secs, sources, exclude_paths) = {
+                let guard = amb_srv.default.store.config.read();
+                (
+                    guard.ambient.enabled,
+                    guard.ambient.poll_secs.clamp(3, 3600),
+                    guard.ambient.sources.clone(),
+                    guard.ambient.exclude_paths.clone(),
+                )
+            };
+            if !enabled {
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                    _ = amb_srv.ambient_wake.notified() => {}
+                }
+                continue;
+            }
+            let files = locira_core::ambient::discover_transcript_files(
+                &user_home_dir(),
+                &sources,
+                &exclude_paths,
+            );
+            if !files.is_empty() {
+                let store = amb_srv.default.store.clone();
+                let researcher = amb_srv.default.researcher.clone();
+                let infer = researcher.infer.clone();
+                match store
+                    .run_ambient_watch_once(Some(researcher.as_ref()), infer.as_ref(), &files, false)
+                    .await
+                {
+                    Ok(sum) if sum.stored > 0 || sum.superseded > 0 || sum.deduplicated > 0 => {
+                        tracing::info!(
+                            "Ambient learner tick: scanned={} extracted={} stored={} superseded={} dedup={} links={}",
+                            sum.files_scanned,
+                            sum.extracted,
+                            sum.stored,
+                            sum.superseded,
+                            sum.deduplicated,
+                            sum.links_created
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!("Ambient learner tick failed: {e}");
+                    }
+                    _ => {}
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(poll_secs)) => {}
+                _ = amb_srv.ambient_wake.notified() => {}
+            }
+        }
+    });
+
     // Automatic Nightly Sleep & Dreaming Scheduler: checks every 300s and runs once per >=20h inside sleep.window,
     // sweeping every registered Permanent Brain AND every registered Project Brain.
     let sleep_srv = srv.clone();

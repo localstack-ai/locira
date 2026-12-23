@@ -4,7 +4,7 @@ mod commands;
 use commands::*;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use locira_core::ambient::{discover_transcript_files, extract_ambient_signals};
+use locira_core::ambient::{collect_transcript_files_in_dir, discover_transcript_files};
 use locira_core::attention::{build_poke_prompt, dispatch_poke_with_log_and_env};
 use locira_core::belief::parse_as_of_timestamp;
 use locira_core::brains::{resolve_brain_identity, slugify_brain_id, user_home_dir};

@@ -1633,6 +1633,14 @@ pub struct AmbientExtraction {
     pub due_at: Option<i64>,
     pub is_poke: bool,
     pub is_lesson: bool,
+    #[serde(default)]
+    pub brain_region: Option<String>,
+    #[serde(default)]
+    pub signal_type: Option<String>,
+    #[serde(default)]
+    pub topic_path: Option<String>,
+    #[serde(default)]
+    pub distilled_by_llm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

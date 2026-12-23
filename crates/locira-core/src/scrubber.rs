@@ -4,6 +4,14 @@ use std::sync::LazyLock;
 static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     vec![
         (
+            "URL_BASIC_AUTH",
+            Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@").unwrap(),
+        ),
+        (
+            "URL_QUERY_SECRET",
+            Regex::new(r"(?i)([?&](?:api[-_]?key|apikey|x[-_]api[-_]key|access[-_]?token|auth[-_]?token|refresh[-_]?token|id[-_]?token|session[-_]?token|token|auth|secret|client[-_]?secret|password|passwd|pwd|private[-_]?key|sig|signature)=)([^&#\s)\]>]+)").unwrap(),
+        ),
+        (
             "PEM_PRIVATE_KEY",
             Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----").unwrap(),
         ),
@@ -54,7 +62,19 @@ fn shannon_entropy(s: &str) -> f64 {
 pub fn scrub_secrets(input: &str) -> String {
     let mut out = input.to_string();
     for (kind, re) in PATTERNS.iter() {
-        if *kind == "ENV_SECRET" {
+        if *kind == "URL_BASIC_AUTH" {
+            out = re
+                .replace_all(&out, |caps: &regex::Captures<'_>| {
+                    format!("{}[REDACTED_SECRET:URL_AUTH]@", &caps[1])
+                })
+                .into_owned();
+        } else if *kind == "URL_QUERY_SECRET" {
+            out = re
+                .replace_all(&out, |caps: &regex::Captures<'_>| {
+                    format!("{}[REDACTED_SECRET:URL_TOKEN]", &caps[1])
+                })
+                .into_owned();
+        } else if *kind == "ENV_SECRET" {
             out = re
                 .replace_all(&out, |caps: &regex::Captures<'_>| {
                     format!("{}=[REDACTED_SECRET:CREDENTIAL]", &caps[1])
@@ -112,5 +132,20 @@ mod tests {
     fn preserves_normal_prose_and_identifiers() {
         let raw = "Use snake_case fields in UniverseViewer api-adapter.js on port 8766.";
         assert_eq!(scrub_secrets(raw), raw);
+    }
+
+    #[test]
+    fn scrubs_url_basic_auth_and_query_tokens_while_keeping_endpoint_intact() {
+        let raw = "Local API is at http://admin:hunter2@192.168.1.50:8000/v1?page=2&api_key=my_key_12345&sort=desc and dashboard is https://status.example.com/feed?token=abc12345";
+        let clean = scrub_secrets(raw);
+        assert!(!clean.contains("admin:hunter2"), "basic auth leaked: {clean}");
+        assert!(!clean.contains("hunter2"), "password leaked: {clean}");
+        assert!(!clean.contains("my_key_12345"), "api_key leaked: {clean}");
+        assert!(!clean.contains("abc12345"), "token leaked: {clean}");
+        assert!(clean.contains("http://[REDACTED_SECRET:URL_AUTH]@192.168.1.50:8000/v1"));
+        assert!(clean.contains("page=2"));
+        assert!(clean.contains("sort=desc"));
+        assert!(clean.contains("api_key=[REDACTED_SECRET:URL_TOKEN]"));
+        assert!(clean.contains("https://status.example.com/feed?token=[REDACTED_SECRET:URL_TOKEN]"));
     }
 }

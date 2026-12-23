@@ -365,12 +365,147 @@ pub fn extract_json_object(raw: &str) -> Option<&str> {
     None
 }
 
+/// Repair unescaped LaTeX and regex backslashes inside JSON string literals
+/// before `serde_json::from_str` parsing (state-machine, no lookahead regex).
+pub fn repair_json_escapes(input: &str) -> String {
+    const R_LATEX: &[&str] = &[
+        "rho", "right", "rightarrow", "Rightarrow", "real", "rangle", "rceil", "rfloor", "rm",
+    ];
+    const T_LATEX: &[&str] = &[
+        "theta", "Theta", "times", "tau", "text", "textbf", "textit", "to", "top", "tilde", "tan",
+        "tanh", "triangle",
+    ];
+    const N_LATEX: &[&str] = &[
+        "neq", "nabla", "nu", "not", "notin", "norm", "natural", "newline", "noindent",
+    ];
+
+    let chars: Vec<char> = input.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut i = 0;
+    let mut in_string = false;
+
+    while i < len {
+        let ch = chars[i];
+        if !in_string {
+            out.push(ch);
+            if ch == '"' {
+                in_string = true;
+            }
+            i += 1;
+            continue;
+        }
+
+        // Inside a JSON string literal
+        match ch {
+            '"' => {
+                out.push('"');
+                in_string = false;
+                i += 1;
+            }
+            '\n' => {
+                out.push_str("\\n");
+                i += 1;
+            }
+            '\r' => {
+                out.push_str("\\r");
+                i += 1;
+            }
+            '\t' => {
+                out.push_str("\\t");
+                i += 1;
+            }
+            '\\' => {
+                if i + 1 >= len {
+                    out.push_str("\\\\");
+                    i += 1;
+                    continue;
+                }
+                let next = chars[i + 1];
+                match next {
+                    '\\' | '"' | '/' => {
+                        out.push('\\');
+                        out.push(next);
+                        i += 2;
+                    }
+                    'u' => {
+                        let is_hex4 = i + 5 < len
+                            && (i + 2..=i + 5).all(|k| chars[k].is_ascii_hexdigit());
+                        if is_hex4 {
+                            out.push('\\');
+                            out.push('u');
+                            i += 2;
+                        } else {
+                            out.push_str("\\\\u");
+                            i += 2;
+                        }
+                    }
+                    'b' | 'f' => {
+                        let after_is_alpha = i + 2 < len && chars[i + 2].is_ascii_alphabetic();
+                        if after_is_alpha {
+                            out.push_str("\\\\");
+                            out.push(next);
+                        } else {
+                            out.push('\\');
+                            out.push(next);
+                        }
+                        i += 2;
+                    }
+                    'r' | 't' | 'n' => {
+                        // Read contiguous ASCII alphabetic word starting at i + 1
+                        let mut end = i + 1;
+                        while end < len && chars[end].is_ascii_alphabetic() {
+                            end += 1;
+                        }
+                        let word: String = chars[i + 1..end].iter().collect();
+                        let list = match next {
+                            'r' => R_LATEX,
+                            't' => T_LATEX,
+                            _ => N_LATEX,
+                        };
+                        if list.iter().any(|&cmd| cmd == word) {
+                            out.push_str("\\\\");
+                            out.push(next);
+                        } else {
+                            out.push('\\');
+                            out.push(next);
+                        }
+                        i += 2;
+                    }
+                    _ => {
+                        out.push_str("\\\\");
+                        out.push(next);
+                        i += 2;
+                    }
+                }
+            }
+            _ => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 async fn send_chat_prompt(
     cfg: &SleepSection,
     system_prompt: &str,
     user_prompt: &str,
     max_tokens: u32,
     json_mode: bool,
+) -> Result<String> {
+    send_chat_prompt_with_options(cfg, system_prompt, user_prompt, max_tokens, json_mode, None)
+        .await
+}
+
+async fn send_chat_prompt_with_options(
+    cfg: &SleepSection,
+    system_prompt: &str,
+    user_prompt: &str,
+    max_tokens: u32,
+    json_mode: bool,
+    reasoning_effort: Option<&str>,
 ) -> Result<String> {
     if cfg.provider == "cpu_default" {
         return Err(anyhow!("sleep provider is set to cpu_default"));
@@ -506,6 +641,9 @@ async fn send_chat_prompt(
             if json_mode {
                 body["response_format"] = json!({ "type": "json_object" });
             }
+            if let Some(effort) = reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
             let mut req = client
                 .post(&url)
                 .header("content-type", "application/json")
@@ -600,6 +738,9 @@ async fn send_chat_prompt(
                     && (cfg.api_base.contains("127.0.0.1") || cfg.api_base.contains("localhost")))
             {
                 body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+            }
+            if let Some(effort) = reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
             }
             let mut req = client
                 .post(&url)
@@ -699,6 +840,7 @@ pub async fn consolidate_batch_with_options(
     let json_slice = extract_json_object(&raw)
         .ok_or_else(|| anyhow!("Sleep model output did not contain a JSON object"))?;
     let parsed: SleepLlmBatchOutput = serde_json::from_str(json_slice)
+        .or_else(|_| serde_json::from_str(&repair_json_escapes(json_slice)))
         .with_context(|| format!("Failed to parse sleep JSON payload: {json_slice}"))?;
     Ok(parsed)
 }
@@ -742,6 +884,7 @@ pub async fn consolidate_duplicate_pairs(
     let json_slice = extract_json_object(&raw)
         .ok_or_else(|| anyhow!("Sleep merge output did not contain a JSON object"))?;
     let parsed: SleepMergeBatchOutput = serde_json::from_str(json_slice)
+        .or_else(|_| serde_json::from_str(&repair_json_escapes(json_slice)))
         .with_context(|| format!("Failed to parse sleep merge JSON payload: {json_slice}"))?;
 
     let valid = parsed
@@ -810,6 +953,7 @@ pub fn parse_curiosity_research_json(raw: &str) -> Result<CuriosityResearchOutpu
     let json_slice = extract_json_object(raw)
         .ok_or_else(|| anyhow!("Curiosity LLM output did not contain a JSON object"))?;
     let mut parsed: CuriosityResearchOutput = serde_json::from_str(json_slice)
+        .or_else(|_| serde_json::from_str(&repair_json_escapes(json_slice)))
         .with_context(|| format!("Failed to parse curiosity JSON payload: {json_slice}"))?;
     parsed.title = parsed.title.trim().to_string();
     parsed.content = parsed.content.trim().to_string();
@@ -1211,6 +1355,7 @@ pub async fn audit_topic_cluster_collisions(
     let cleaned = extract_json_object(&raw)
         .ok_or_else(|| anyhow::anyhow!("collision audit output did not contain a JSON object"))?;
     let mut parsed: CollisionAuditOutput = serde_json::from_str(cleaned)
+        .or_else(|_| serde_json::from_str(&repair_json_escapes(cleaned)))
         .map_err(|e| anyhow::anyhow!("collision audit JSON parse failed: {} | raw={}", e, cleaned))?;
 
     let valid_ids: std::collections::HashSet<i64> = items.iter().map(|it| it.id).collect();
@@ -1231,6 +1376,151 @@ pub async fn audit_topic_cluster_collisions(
         c.reason = strip_raw_internal_ids(&c.reason);
     }
     Ok(parsed)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AmbientDistillCard {
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub brain_region: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub topic_path: Option<String>,
+    #[serde(default)]
+    pub signal_type: Option<String>,
+    #[serde(default)]
+    pub salience: Option<f64>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AmbientDistillBatchOutput {
+    #[serde(default)]
+    cards: Vec<AmbientDistillCard>,
+}
+
+pub const AMBIENT_DISTILL_SYSTEM_PROMPT: &str = r#"You are Locira's Everyday Knowledge Distiller.
+Extract compact, standalone, offline-ready knowledge cards ONLY from genuinely reusable high-signal turns:
+1. Mistake or correction: a user corrected an assumption, or a command/test failed and was then fixed with a verified root cause.
+2. External lookup or discovery: web research, docs, code, or config inspection revealed concrete facts, flags, formulas, or behavior.
+3. Explicit architectural rule or decision.
+
+Return {"cards": []} for small talk, greetings, acknowledgements, routine status chatter, or raw unedited log dumps.
+
+STRICT RULES:
+- Reject Hollow Knowledge Pointers: never replace actual technical knowledge with lazy stubs like "check the docs at https://...", "refer to the FCC chart", "consult the manual", "see the wiki page", or citation brackets like [1]. Always embed the actual commands, flags, formulas, numbers, thresholds, file paths, or rules directly so technical knowledge works offline.
+- Preserve Actionable Operational Links & Local Endpoints: DO keep real URLs, IPs, and ports when the address itself is operational or requested data — including local/LAN IPs and ports (127.0.0.1, localhost, 192.168.x.x, 10.x.x.x, 172.16-31.x.x, .local, .lan, NAS/Proxmox/Home Assistant), API endpoints, online tools, dashboards, status/news feeds, repo/issue links, or curated lists — alongside a crisp description of what the link/service does. Never include credentials in URLs.
+- Format: write one compact, dense, standalone paragraph of natural prose per card. Never use boilerplate section prefixes or raw internal numeric IDs.
+- Anchors first: use a crisp single-topic canonical title packed with exact technical anchors, and state the exact rule, command, formula, endpoint, or threshold in the first sentence.
+- Smart brain_region routing:
+  - "pfc" (kind "rule") for exact rules, commands, flags, formulas, thresholds, configs, and verified fixes.
+  - "neocortex" (kind "fact") for concepts, mechanisms, and architecture explanations.
+  - "amygdala" (kind "warning") ONLY for genuine high-severity footguns, data-loss risks, or silent traps — never in bulk.
+
+Respond with ONE valid JSON object ONLY matching:
+{
+  "cards": [
+    {
+      "title": "concise anchor-rich single-topic title",
+      "content": "one compact, dense, standalone paragraph of offline-ready prose",
+      "brain_region": "pfc",
+      "kind": "rule",
+      "topic_path": "domain/subtopic",
+      "signal_type": "correction",
+      "salience": 0.85,
+      "tags": ["domain", "subtopic"]
+    }
+  ]
+}"#;
+
+const AMBIENT_REWRITE_OFFLINE_PROMPT: &str = r#"Rewrite the memory note into one compact, dense, standalone paragraph of natural prose.
+Remove citation brackets like [1] and hollow knowledge pointers such as "check the docs at https://...", "refer to the manual", "consult the chart", or "see the wiki page", embedding the actual commands, flags, numbers, formulas, and rules directly.
+Preserve actionable operational links and local/LAN endpoints (127.0.0.1, localhost, 192.168.x.x, 10.x.x.x, .local, .lan, API endpoints, dashboards, online tools, status/news feeds) when described alongside what they do, with zero embedded credentials.
+Output ONLY the rewritten plain-text note with no JSON wrapper or boilerplate labels."#;
+
+pub fn parse_ambient_distill_json(raw: &str) -> Result<Vec<AmbientDistillCard>> {
+    let json_slice = extract_json_object(raw)
+        .ok_or_else(|| anyhow!("Ambient distill output did not contain a JSON object"))?;
+    let repaired = repair_json_escapes(json_slice);
+    let parsed: AmbientDistillBatchOutput = serde_json::from_str(&repaired)
+        .or_else(|_| serde_json::from_str(json_slice))
+        .with_context(|| format!("Failed to parse ambient distill JSON payload: {json_slice}"))?;
+    let cards = parsed
+        .cards
+        .into_iter()
+        .map(|mut c| {
+            c.title = c.title.trim().to_string();
+            c.content = c.content.trim().to_string();
+            c.brain_region = c
+                .brain_region
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            c.kind = c
+                .kind
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            c.topic_path = c
+                .topic_path
+                .map(|s| s.trim().trim_matches('/').to_string())
+                .filter(|s| !s.is_empty());
+            c.signal_type = c
+                .signal_type
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            c
+        })
+        .filter(|c| !c.title.is_empty() && !c.content.is_empty())
+        .collect();
+    Ok(cards)
+}
+
+pub async fn distill_ambient_window(
+    cfg: &SleepSection,
+    agent: &str,
+    scrubbed_window: &str,
+    signal_hint: &str,
+) -> Result<Vec<AmbientDistillCard>> {
+    // Defense-in-depth: scrub secrets strictly before any bytes leave memory.
+    let safe_window = crate::scrubber::scrub_secrets(scrubbed_window);
+    if safe_window.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let user_prompt = format!(
+        "Agent: {agent}\nDetected signal: {signal_hint}\n\nTranscript window:\n{safe_window}"
+    );
+    let raw = send_chat_prompt_with_options(
+        cfg,
+        AMBIENT_DISTILL_SYSTEM_PROMPT,
+        &user_prompt,
+        2048,
+        true,
+        Some("low"),
+    )
+    .await?;
+    parse_ambient_distill_json(&raw)
+}
+
+pub async fn rewrite_ambient_card_offline(
+    cfg: &SleepSection,
+    title: &str,
+    content: &str,
+) -> Result<String> {
+    let safe_title = crate::scrubber::scrub_secrets(title);
+    let safe_content = crate::scrubber::scrub_secrets(content);
+    let user_prompt = format!("Title: {safe_title}\nContent: {safe_content}");
+    let raw = send_chat_prompt_with_options(
+        cfg,
+        AMBIENT_REWRITE_OFFLINE_PROMPT,
+        &user_prompt,
+        512,
+        false,
+        Some("low"),
+    )
+    .await?;
+    Ok(raw.trim().to_string())
 }
 
 #[cfg(test)]
@@ -1609,5 +1899,103 @@ Let me reason about JSON: {"fake": true}
             .as_deref()
             .unwrap()
             .contains("Serious Eats"));
+    }
+
+    #[test]
+    fn repair_json_escapes_handles_latex_and_regex_while_preserving_valid_escapes() {
+        let raw = r#"{"cards":[{"title":"Formula & Regex","content":"Use \frac{a}{b}, \theta \neq 0, \beta = 2, \rho \approx 1.0, \sqrt{x}, \d+, \s+, \u03a9, and \\frac{1}{2}\nNext line"}]}"#;
+        let repaired = repair_json_escapes(raw);
+        let cards = parse_ambient_distill_json(raw).expect("should parse repaired LaTeX/regex JSON");
+        assert_eq!(cards.len(), 1);
+        let c = &cards[0].content;
+        assert!(c.contains(r"\frac{a}{b}"), "lost \\frac: {c} (repaired={repaired})");
+        assert!(c.contains(r"\theta"), "lost \\theta: {c}");
+        assert!(c.contains(r"\neq"), "lost \\neq: {c}");
+        assert!(c.contains(r"\beta"), "lost \\beta: {c}");
+        assert!(c.contains(r"\rho"), "lost \\rho: {c}");
+        assert!(c.contains(r"\sqrt{x}"), "lost \\sqrt: {c}");
+        assert!(c.contains(r"\d+"), "lost \\d+: {c}");
+        assert!(c.contains(r"\s+"), "lost \\s+: {c}");
+        assert!(c.contains('Ω'), "lost \\u03a9 decoding: {c}");
+        assert!(c.contains(r"\frac{1}{2}"), "already-escaped \\\\frac altered: {c}");
+        assert!(c.contains('\n'), "legitimate \\nNext line should stay newline: {c}");
+    }
+
+    #[test]
+    fn ambient_distill_prompt_has_no_word_ranges_or_boilerplate_labels() {
+        let range_re = regex::Regex::new(r"\d+\s*[-–]\s*\d+\s*words?").unwrap();
+        assert!(
+            !range_re.is_match(AMBIENT_DISTILL_SYSTEM_PROMPT),
+            "prompt must not specify word-count ranges"
+        );
+        for banned in ["TRIGGER:", "FAILURE:", "FIX:", "VERIFY:"] {
+            assert!(
+                !AMBIENT_DISTILL_SYSTEM_PROMPT.contains(banned),
+                "prompt must not contain boilerplate label {banned}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn distill_ambient_window_sends_low_reasoning_scrubs_and_repairs_json() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let raw_secret = "sk-supersecretkey1234567890abcdefghij";
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 32768];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+            assert!(
+                body.contains("\"reasoning_effort\":\"low\"")
+                    || body.contains("\"reasoning_effort\": \"low\""),
+                "missing reasoning_effort=low in body: {body}"
+            );
+            assert!(
+                !body.contains("sk-supersecretkey1234567890"),
+                "raw secret leaked to LLM request body: {body}"
+            );
+            assert!(
+                body.contains("[REDACTED_SECRET:API_TOKEN]"),
+                "expected redacted marker in LLM request body: {body}"
+            );
+            let inner = "{\"cards\":[{\"title\":\"Euler Totient Power\",\"content\":\"For gcd(a,n)=1, use \\frac{1}{p} and \\theta \\neq 0 with \\d+ digits.\",\"brain_region\":\"pfc\",\"kind\":\"rule\",\"signal_type\":\"tool_lookup\"}]}";
+            let resp = json!({
+                "choices": [{
+                    "message": { "content": inner }
+                }]
+            })
+            .to_string();
+            let http = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp.len(),
+                resp
+            );
+            let _ = stream.write_all(http.as_bytes()).await;
+        });
+
+        let cfg = SleepSection {
+            provider: "switchgear".into(),
+            model: "mistral-nano".into(),
+            api_base: format!("{base}/v1"),
+            ..Default::default()
+        };
+        let cards = distill_ambient_window(
+            &cfg,
+            "claude-code",
+            &format!("User: inspect formula with token {raw_secret}"),
+            "tool_lookup",
+        )
+        .await
+        .unwrap();
+        handle.await.unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].brain_region.as_deref(), Some("pfc"));
+        assert!(cards[0].content.contains(r"\frac{1}{p}"));
+        assert!(cards[0].content.contains(r"\theta"));
+        assert!(cards[0].content.contains(r"\neq"));
+        assert!(cards[0].content.contains(r"\d+"));
     }
 }

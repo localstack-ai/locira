@@ -470,6 +470,13 @@ pub struct AmbientSection {
     pub min_salience: f64,
     pub sources: Vec<String>,
     pub exclude_paths: Vec<String>,
+    pub llm_distill_enabled: bool,
+    pub max_card_chars: usize,
+    pub anti_pointer_strict: bool,
+    pub capture_corrections: bool,
+    pub capture_tool_lookups: bool,
+    pub dedup_threshold: f64,
+    pub protect_fresh_days: u64,
 }
 
 impl Default for AmbientSection {
@@ -486,8 +493,16 @@ impl Default for AmbientSection {
                 "claude-code".into(),
                 "codex".into(),
                 "gemini-cli".into(),
+                "callosa".into(),
             ],
             exclude_paths: vec!["**/secrets/**".into(), "**/.env*".into()],
+            llm_distill_enabled: true,
+            max_card_chars: 1020,
+            anti_pointer_strict: true,
+            capture_corrections: true,
+            capture_tool_lookups: true,
+            dedup_threshold: 0.85,
+            protect_fresh_days: 7,
         }
     }
 }
@@ -1271,6 +1286,34 @@ impl LociraConfig {
             serde_json::json!(self.ambient.sources),
         );
         m.insert(
+            "ambient.llm_distill_enabled".into(),
+            serde_json::json!(self.ambient.llm_distill_enabled),
+        );
+        m.insert(
+            "ambient.max_card_chars".into(),
+            serde_json::json!(self.ambient.max_card_chars),
+        );
+        m.insert(
+            "ambient.anti_pointer_strict".into(),
+            serde_json::json!(self.ambient.anti_pointer_strict),
+        );
+        m.insert(
+            "ambient.capture_corrections".into(),
+            serde_json::json!(self.ambient.capture_corrections),
+        );
+        m.insert(
+            "ambient.capture_tool_lookups".into(),
+            serde_json::json!(self.ambient.capture_tool_lookups),
+        );
+        m.insert(
+            "ambient.dedup_threshold".into(),
+            serde_json::json!(self.ambient.dedup_threshold),
+        );
+        m.insert(
+            "ambient.protect_fresh_days".into(),
+            serde_json::json!(self.ambient.protect_fresh_days),
+        );
+        m.insert(
             "curiosity.enabled".into(),
             serde_json::json!(self.curiosity.enabled),
         );
@@ -1865,6 +1908,41 @@ impl LociraConfig {
                         self.ambient.sources = list;
                     }
                 }
+                "ambient.llm_distill_enabled" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.llm_distill_enabled = b;
+                    }
+                }
+                "ambient.max_card_chars" => {
+                    if let Some(n) = v.as_u64() {
+                        self.ambient.max_card_chars = (n as usize).clamp(240, 2400);
+                    }
+                }
+                "ambient.anti_pointer_strict" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.anti_pointer_strict = b;
+                    }
+                }
+                "ambient.capture_corrections" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.capture_corrections = b;
+                    }
+                }
+                "ambient.capture_tool_lookups" => {
+                    if let Some(b) = v.as_bool() {
+                        self.ambient.capture_tool_lookups = b;
+                    }
+                }
+                "ambient.dedup_threshold" => {
+                    if let Some(n) = v.as_f64() {
+                        self.ambient.dedup_threshold = n.clamp(0.50, 0.99);
+                    }
+                }
+                "ambient.protect_fresh_days" => {
+                    if let Some(n) = v.as_u64() {
+                        self.ambient.protect_fresh_days = n.clamp(0, 365);
+                    }
+                }
                 "curiosity.enabled" => {
                     if let Some(b) = v.as_bool() {
                         self.curiosity.enabled = b;
@@ -2142,6 +2220,35 @@ mod tests {
         assert_eq!(map3["rsi.allow_prompt_evolution"], serde_json::json!(false));
         assert_eq!(map3["rsi.allow_verifier_synthesis"], serde_json::json!(false));
         assert_eq!(map3["retention.inactive_years"], serde_json::json!(4));
+
+        // Verify ambient learner benchmark defaults & patch roundtrips
+        let def_amb = LociraConfig::default();
+        assert!(def_amb.ambient.llm_distill_enabled);
+        assert_eq!(def_amb.ambient.max_card_chars, 1020);
+        assert!(def_amb.ambient.anti_pointer_strict);
+        assert!(def_amb.ambient.capture_corrections);
+        assert!(def_amb.ambient.capture_tool_lookups);
+        assert!((def_amb.ambient.dedup_threshold - 0.85).abs() < 1e-9);
+        assert_eq!(def_amb.ambient.protect_fresh_days, 7);
+        assert!(def_amb.ambient.sources.contains(&"callosa".to_string()));
+
+        let mut amb_patch = HashMap::new();
+        amb_patch.insert("ambient.llm_distill_enabled".into(), serde_json::json!(false));
+        amb_patch.insert("ambient.max_card_chars".into(), serde_json::json!(5000));
+        amb_patch.insert("ambient.anti_pointer_strict".into(), serde_json::json!(false));
+        amb_patch.insert("ambient.capture_corrections".into(), serde_json::json!(false));
+        amb_patch.insert("ambient.capture_tool_lookups".into(), serde_json::json!(false));
+        amb_patch.insert("ambient.dedup_threshold".into(), serde_json::json!(0.92));
+        amb_patch.insert("ambient.protect_fresh_days".into(), serde_json::json!(14));
+        cfg.apply_settings_patch(&amb_patch);
+        let map4 = cfg.to_settings_map();
+        assert_eq!(map4["ambient.llm_distill_enabled"], serde_json::json!(false));
+        assert_eq!(map4["ambient.max_card_chars"], serde_json::json!(2400));
+        assert_eq!(map4["ambient.anti_pointer_strict"], serde_json::json!(false));
+        assert_eq!(map4["ambient.capture_corrections"], serde_json::json!(false));
+        assert_eq!(map4["ambient.capture_tool_lookups"], serde_json::json!(false));
+        assert!((map4["ambient.dedup_threshold"].as_f64().unwrap() - 0.92).abs() < 1e-9);
+        assert_eq!(map4["ambient.protect_fresh_days"], serde_json::json!(14));
     }
 
     #[test]

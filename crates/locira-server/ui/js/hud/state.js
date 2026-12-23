@@ -603,6 +603,7 @@
       setR("setCuriosityInitTrust", "valCuriosityInitTrust", "curiosity.initial_research_trust");
       setR("setAttThresh", "valAttThresh", "attention.threshold");
       setR("setAmbSalience", "valAmbSalience", "ambient.min_salience");
+      setR("setAmbDedupThreshold", "valAmbDedup", "ambient.dedup_threshold");
       setR("setMaxFailRatio", "valMaxFailRatio", "mastery.max_failure_ratio");
       setR("setRsiMaxDrop", "valRsiMaxDrop", "rsi.max_heldout_drop");
       setR("setValueMinScore", "valValueMinScore", "value.min_score");
@@ -673,6 +674,12 @@
       setChk("setAmbExtractLessons", "ambient.auto_extract_lessons");
       setChk("setAmbExtractPokes", "ambient.auto_extract_pokes");
       setChk("setAmbExtractSim", "ambient.auto_extract_sim");
+      setChk("setAmbLlmDistill", "ambient.llm_distill_enabled");
+      setV("setAmbMaxCardChars", "ambient.max_card_chars");
+      setChk("setAmbAntiPointer", "ambient.anti_pointer_strict");
+      setChk("setAmbCaptureCorrections", "ambient.capture_corrections");
+      setChk("setAmbCaptureLookups", "ambient.capture_tool_lookups");
+      setV("setAmbProtectFreshDays", "ambient.protect_fresh_days");
 
       setChk("setRsiEnabled", "rsi.enabled");
       setChk("setRsiAutoSleep", "rsi.auto_tune_recall_in_sleep");

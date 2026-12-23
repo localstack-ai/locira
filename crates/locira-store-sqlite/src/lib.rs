@@ -11,8 +11,8 @@ pub use backup::{
     BrainRestoreReport,
 };
 pub use dual_brain::{
-    DualBrainStore, ReindexReport, ViewerEdgeDto, ViewerItemDto, ViewerRegionDto, ViewerStatsDto,
-    ViewerTopicDto,
+    AmbientIngestAction, AmbientWatchSummary, DualBrainStore, ReindexReport, ViewerEdgeDto,
+    ViewerItemDto, ViewerRegionDto, ViewerStatsDto, ViewerTopicDto,
 };
 pub use pack::{
     export_ctxpack, export_ctxpack_bytes, export_ctxpack_full, export_ctxpack_with_meta,

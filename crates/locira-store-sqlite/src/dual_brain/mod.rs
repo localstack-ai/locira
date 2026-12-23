@@ -1,3 +1,4 @@
+mod ambient_ingest;
 mod attention_store;
 mod curiosity_self;
 pub mod dream;
@@ -7,6 +8,8 @@ mod recall_queries;
 mod remember;
 mod sleep;
 mod viewer;
+
+pub use ambient_ingest::{AmbientIngestAction, AmbientWatchSummary};
 
 use recall_queries::{
     ensure_topic_tx, hydrate_from_db, lesson_stage_rank, make_summary_l0, make_summary_l1,
@@ -6367,6 +6370,412 @@ mod tests {
         store.forget_item(target, &id2.to_string(), false).unwrap();
         assert_eq!(store.purge_trash(target, 0).unwrap(), 1);
         assert!(store.list_trash(Some(target), 20).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ambient_watch_dedup_supersedes_and_links_related_cards() {
+        use locira_core::types::AmbientExtraction;
+
+        struct MockAmbientInfer {
+            vec_map: std::collections::HashMap<String, Vec<i8>>,
+        }
+
+        impl MockAmbientInfer {
+            fn scaled_basis(a: i8, b: i8) -> Vec<i8> {
+                let mut v = vec![0i8; 384];
+                v[0] = a;
+                v[1] = b;
+                v
+            }
+        }
+
+        #[async_trait]
+        impl InferenceProvider for MockAmbientInfer {
+            fn model_ready(&self) -> bool {
+                true
+            }
+            async fn embed_text_batch(&self, texts: &[&str]) -> Result<Vec<QuantizedVec384>> {
+                Ok(texts
+                    .iter()
+                    .map(|t| {
+                        let key = if t.contains("PRAGMA_SUPERSEDE") || t.contains("PRAGMA_BASE") {
+                            "pragma"
+                        } else if t.contains("PRAGMA_RELATED") {
+                            "related"
+                        } else {
+                            "other"
+                        };
+                        let raw = self
+                            .vec_map
+                            .get(key)
+                            .cloned()
+                            .unwrap_or_else(|| vec![1i8; 384]);
+                        QuantizedVec384(raw)
+                    })
+                    .collect())
+            }
+            async fn embed_visual_text(&self, _text: &str) -> Result<QuantizedVec512> {
+                Ok(QuantizedVec512(vec![0i8; 512]))
+            }
+            async fn embed_visual_image(
+                &self,
+                _rgb_bytes: &[u8],
+                _w: u32,
+                _h: u32,
+            ) -> Result<QuantizedVec512> {
+                Ok(QuantizedVec512(vec![0i8; 512]))
+            }
+            async fn rerank_batch(&self, _query: &str, docs: &[&str]) -> Result<Vec<f32>> {
+                Ok(vec![0.5; docs.len()])
+            }
+        }
+
+        let base =
+            std::env::temp_dir().join(format!("locira_amb_dedup_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = Arc::new(DualBrainStore::init_project(&home, &proj, "amb-dedup", None).unwrap());
+        let cfg = store.config.read().clone();
+
+        // Construct deterministic vectors:
+        // base == (100, 0), supersede == (98, 20) -> cosine ~0.98 >= 0.85
+        // related == (75, 66) -> cosine ~0.75 in [0.65, 0.85)
+        let mut vec_map = std::collections::HashMap::new();
+        vec_map.insert("pragma".to_string(), MockAmbientInfer::scaled_basis(100, 0));
+        vec_map.insert("related".to_string(), MockAmbientInfer::scaled_basis(75, 66));
+        let infer = Arc::new(MockAmbientInfer { vec_map });
+        let researcher =
+            locira_core::LeadResearcher::new(store.clone(), infer.clone(), cfg.clone());
+
+        let sig_initial = AmbientExtraction {
+            agent: "claude-code".into(),
+            kind: "rule".into(),
+            title: "SQLite PRAGMA_BASE foreign keys".into(),
+            content: "In Python 3.12+, call PRAGMA foreign_keys = ON with autocommit=True first."
+                .into(),
+            salience: 0.9,
+            trigger_pattern: None,
+            procedure_text: None,
+            due_at: None,
+            is_poke: false,
+            is_lesson: false,
+            brain_region: Some("pfc".into()),
+            signal_type: Some("correction".into()),
+            topic_path: Some("coding/sqlite".into()),
+            distilled_by_llm: true,
+        };
+        let a1 = store
+            .ingest_ambient_extraction(Some(&researcher), infer.as_ref(), &sig_initial, &cfg)
+            .await
+            .unwrap();
+        let id1 = match a1 {
+            AmbientIngestAction::Stored { item_id, brain_region, .. } => {
+                assert_eq!(brain_region, BrainRegion::Pfc);
+                item_id
+            }
+            other => panic!("expected Stored, got {other:?}"),
+        };
+
+        // Exact duplicate -> Deduplicated
+        let a_dup = store
+            .ingest_ambient_extraction(Some(&researcher), infer.as_ref(), &sig_initial, &cfg)
+            .await
+            .unwrap();
+        assert!(
+            matches!(a_dup, AmbientIngestAction::Deduplicated { item_id } if item_id == id1),
+            "expected Deduplicated, got {a_dup:?}"
+        );
+
+        // High-similarity updated card -> Superseded (old archived + supersedes edge)
+        let sig_update = AmbientExtraction {
+            title: "SQLite PRAGMA_SUPERSEDE foreign keys".into(),
+            content: "In Python 3.12+, connect autocommit=True, execute PRAGMA foreign_keys = ON, verify fetchone()[0] == 1, then set autocommit=False.".into(),
+            ..sig_initial.clone()
+        };
+        let a2 = store
+            .ingest_ambient_extraction(Some(&researcher), infer.as_ref(), &sig_update, &cfg)
+            .await
+            .unwrap();
+        let id2 = match a2 {
+            AmbientIngestAction::Superseded { new_id, old_id, .. } => {
+                assert_eq!(old_id, id1);
+                new_id
+            }
+            other => panic!("expected Superseded, got {other:?}"),
+        };
+
+        let proj_db = store.project_db.as_ref().unwrap();
+        let (old_fresh, old_tier, old_sup_by): (String, String, Option<i64>) = proj_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT freshness, tier, superseded_by FROM items WHERE id = ?1",
+                    params![id1],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(old_fresh, "superseded");
+        assert_eq!(old_tier, "archived");
+        assert_eq!(old_sup_by, Some(id2));
+
+        let sup_edge: i64 = proj_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM edges WHERE src_id = ?1 AND dst_id = ?2 AND rel = 'supersedes'",
+                    params![id2, id1],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(sup_edge, 1);
+
+        // Related-but-distinct card (cosine ~0.75 in [0.65, 0.85)) -> Stored + relates_to edge
+        let sig_related = AmbientExtraction {
+            kind: "fact".into(),
+            title: "SQLite PRAGMA_RELATED WAL mode".into(),
+            content: "WAL mode writes changes to a separate log allowing concurrent readers while checkpoints merge pages back.".into(),
+            brain_region: Some("neocortex".into()),
+            signal_type: Some("tool_lookup".into()),
+            ..sig_initial
+        };
+        let a3 = store
+            .ingest_ambient_extraction(Some(&researcher), infer.as_ref(), &sig_related, &cfg)
+            .await
+            .unwrap();
+        let id3 = match a3 {
+            AmbientIngestAction::Stored {
+                item_id,
+                brain_region,
+                links_created,
+            } => {
+                assert_eq!(brain_region, BrainRegion::Neocortex);
+                assert!(links_created >= 1, "expected relates_to link, got 0");
+                item_id
+            }
+            other => panic!("expected Stored with link, got {other:?}"),
+        };
+
+        let rel_edge: i64 = proj_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM edges WHERE src_id = ?1 AND dst_id = ?2 AND rel = 'relates_to'",
+                    params![id3, id2],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(rel_edge, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn sleep_protects_fresh_distilled_and_reference_cards_from_decay_and_trust_erosion() {
+        let base =
+            std::env::temp_dir().join(format!("locira_fresh_protect_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store =
+            DualBrainStore::init_project(&home, &proj, "fresh-protect-test", None).unwrap();
+        // Set aggressive raw_days = 1 and protect_fresh_days = 7.
+        {
+            let mut cfg = store.config.write();
+            cfg.retention.raw_days = 1;
+            cfg.ambient.protect_fresh_days = 7;
+        }
+
+        // 1. Fresh ambient-distilled PFC rule with error words that reclassification would normally turn into Amygdala
+        let (_, pfc_id, _, pfc_reg) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Rule,
+                    modality: Modality::Text,
+                    origin: Origin::AgentInferred,
+                    title: "Fix borrow error with Arc clone".into(),
+                    content: "When an async task fails with a borrow error, clone Arc<SqliteDb> before spawn_blocking.".into(),
+                    permanent: false,
+                    topic_path: Some("ambient/claude-code".into()),
+                    project_uid: None,
+                    agent_id: Some("claude-code".into()),
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: Some(BrainRegion::Pfc),
+                    metadata_json: Some(
+                        serde_json::json!({"ambient_distilled": true, "protect_fresh": true})
+                            .to_string(),
+                    ),
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(pfc_reg, BrainRegion::Pfc);
+
+        // 2. Fresh neocortex fact reference card
+        let (_, neo_id, _, neo_reg) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Fact,
+                    modality: Modality::Text,
+                    origin: Origin::AgentInferred,
+                    title: "SQLite crash recovery mechanism".into(),
+                    content: "WAL replay restores committed frames after a crash without rewriting untouched B-tree pages.".into(),
+                    permanent: false,
+                    topic_path: Some("coding/sqlite".into()),
+                    project_uid: None,
+                    agent_id: Some("claude-code".into()),
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: Some(BrainRegion::Neocortex),
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(neo_reg, BrainRegion::Neocortex);
+
+        // 3. Fresh lesson (< 7d old) — idle trust decay must skip it
+        let (_, fresh_lesson_id, _, _) = store
+            .record_lesson(
+                &RecordLessonRequest {
+                    title: "Fresh lesson 3d old".into(),
+                    trigger_pattern: "fresh trigger".into(),
+                    procedure_text: "fresh procedure".into(),
+                    anti_pattern: None,
+                    verification_check: None,
+                    scope: LessonScope::Project,
+                    topic_path: None,
+                    session_id: "s1".into(),
+                    initial_outcome: Outcome::Success,
+                },
+                None,
+            )
+            .unwrap();
+
+        // 4. Old unprotected episode (> 7d old) — must STILL decay!
+        let (_, old_ep_id, _, _) = store
+            .remember(
+                &RememberRequest {
+                    kind: ItemKind::Episode,
+                    modality: Modality::Text,
+                    origin: Origin::AgentInferred,
+                    title: "Old unpinned scratch note".into(),
+                    content: "Temporary debug log from last month.".into(),
+                    permanent: false,
+                    topic_path: None,
+                    project_uid: None,
+                    agent_id: Some("shared".into()),
+                    branch: None,
+                    pinned: false,
+                    ephemeral: false,
+                    event_time: None,
+                    expires_at: None,
+                    sensitivity: Sensitivity::Normal,
+                    file_anchors: vec![],
+                    region_override: None,
+                    metadata_json: None,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+        let now = Utc::now().timestamp();
+        let hundred_days_ago = now - 100 * 86_400;
+        let three_days_ago = now - 3 * 86_400;
+        let proj_db = store.project_db.as_ref().unwrap();
+        proj_db
+            .write(|conn| {
+                // Force low salience & old last_accessed (100d -> compute_salience ~0.12 < 0.15)
+                // on fresh cards to stress-test fresh protection, and backdate the old episode by 100d.
+                conn.execute(
+                    "UPDATE items SET last_accessed = ?1, salience_score = 0.01 WHERE id IN (?2, ?3)",
+                    params![hundred_days_ago, pfc_id, neo_id],
+                )?;
+                conn.execute(
+                    "UPDATE items SET trust_score = 0.90, created_at = ?1 WHERE id = ?2",
+                    params![three_days_ago, fresh_lesson_id],
+                )?;
+                conn.execute(
+                    "UPDATE lessons SET last_verified_at = ?1, last_decay_at = NULL WHERE item_id = ?2",
+                    params![three_days_ago, fresh_lesson_id],
+                )?;
+                conn.execute(
+                    "UPDATE items SET created_at = ?1, last_accessed = ?1, salience_score = 0.01 WHERE id = ?2",
+                    params![hundred_days_ago, old_ep_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let _ = store
+            .run_sleep_consolidation_with_trace_targets(&[StoreTarget::Project])
+            .unwrap();
+
+        for (id, expected_reg) in [(pfc_id, "pfc"), (neo_id, "neocortex")] {
+            let (trust, decay, tier, region): (f64, f64, String, String) = proj_db
+                .read(|conn| {
+                    conn.query_row(
+                        "SELECT trust_score, decay_score, tier, brain_region FROM items WHERE id = ?1",
+                        params![id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .map_err(Into::into)
+                })
+                .unwrap();
+            assert!((trust - 1.0).abs() < 1e-9, "id={id} trust eroded to {trust}");
+            assert!((decay - 0.0).abs() < 1e-9, "id={id} decay bumped to {decay}");
+            assert_eq!(tier, "active", "id={id} tier changed to {tier}");
+            assert_eq!(region, expected_reg, "id={id} region reclassified to {region}");
+        }
+
+        let fresh_trust: f64 = proj_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT trust_score FROM items WHERE id = ?1",
+                    params![fresh_lesson_id],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert!(
+            (fresh_trust - 0.90).abs() < 1e-9,
+            "fresh 3d lesson trust eroded to {fresh_trust}"
+        );
+
+        let (old_decay, old_tier): (f64, String) = proj_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT decay_score, tier FROM items WHERE id = ?1",
+                    params![old_ep_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert!(old_decay > 0.0, "expected old unprotected episode to decay");
+        assert_eq!(old_tier, "decaying");
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -603,6 +603,8 @@ impl DualBrainStore {
     ) -> Result<(SleepReport, Vec<i64>, Vec<(i64, i64)>)> {
         let cfg = self.config.read().clone();
         let now = Utc::now().timestamp();
+        let protect_fresh_secs = (cfg.ambient.protect_fresh_days as i64).saturating_mul(86_400);
+        let fresh_protect_cutoff = now.saturating_sub(protect_fresh_secs);
         let mut report = SleepReport {
             duplicates_merged: 0,
             links_created: 0,
@@ -746,8 +748,21 @@ impl DualBrainStore {
                        AND decay_score < 1.0
                        AND tier != 'archived'
                        AND freshness != 'superseded'
-                       AND valid_until IS NULL",
-                    params![raw_cutoff, cfg.value.min_score],
+                       AND valid_until IS NULL
+                       AND (?3 = ?4 OR created_at <= ?3)
+                       AND NOT (
+                           ?3 < ?4
+                           AND ephemeral = 0
+                           AND (
+                               (brain_region IN ('pfc', 'neocortex') AND kind IN ('rule', 'fact'))
+                               OR (json_valid(metadata_json) AND (
+                                   json_extract(metadata_json, '$.ambient_distilled') = 1
+                                   OR json_extract(metadata_json, '$.protect_fresh') = 1
+                               ))
+                           )
+                           AND (created_at > ?3 OR last_accessed > ?3)
+                       )",
+                    params![raw_cutoff, cfg.value.min_score, fresh_protect_cutoff, now],
                 )?;
                 report.items_pruned += expired + stale_decay;
                 Ok(())
@@ -766,11 +781,14 @@ impl DualBrainStore {
                 String,
                 String,
                 Option<String>,
+                i64,
+                String,
             )> = db.read(|conn| {
                 let mut stmt = conn.prepare(
                     "SELECT i.id, i.kind, i.modality, i.brain_region, i.quarantined, i.pinned,
                             i.trust_score, i.ephemeral, i.decay_score, i.tier, i.title,
-                            COALESCE(i.content, ''), l.stage
+                            COALESCE(i.content, ''), l.stage, i.created_at,
+                            COALESCE(i.metadata_json, '{}')
                      FROM items i
                      LEFT JOIN lessons l ON l.item_id = i.id
                      WHERE i.deleted_at IS NULL
@@ -792,16 +810,46 @@ impl DualBrainStore {
                         r.get::<_, String>(9)?,
                         format!("{}|||{}", r.get::<_, String>(10)?, r.get::<_, String>(11)?),
                         r.get::<_, Option<String>>(12)?,
+                        r.get::<_, i64>(13)?,
+                        r.get::<_, String>(14)?,
                     ))
                 })?;
                 Ok(rows.filter_map(|r| r.ok()).collect())
             })?;
 
             let mut updates: Vec<(i64, ItemKind, BrainRegion)> = Vec::new();
-            for (id, kind_s, mod_s, cur_reg_s, quar, pin, trust, eph, decay, tier, title_body, stage_s) in
-                class_rows
+            for (
+                id,
+                kind_s,
+                mod_s,
+                cur_reg_s,
+                quar,
+                pin,
+                trust,
+                eph,
+                decay,
+                tier,
+                title_body,
+                stage_s,
+                created_at,
+                metadata_json,
+            ) in class_rows
             {
                 let cur_kind = ItemKind::from_str(&kind_s).unwrap_or(ItemKind::Fact);
+                let meta_val: Value =
+                    serde_json::from_str(&metadata_json).unwrap_or_else(|_| Value::Null);
+                let is_protected_card = meta_val
+                    .get("ambient_distilled")
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                    || meta_val.get("protect_fresh").and_then(|v| v.as_bool()) == Some(true);
+                let is_fresh_ref = protect_fresh_secs > 0
+                    && created_at > fresh_protect_cutoff
+                    && matches!(cur_reg_s.as_str(), "pfc" | "neocortex")
+                    && matches!(cur_kind, ItemKind::Rule | ItemKind::Fact);
+                if is_protected_card || is_fresh_ref {
+                    continue;
+                }
                 let modality = Modality::from_str(&mod_s).unwrap_or(Modality::Text);
                 let stage = stage_s.as_deref().and_then(LessonStage::from_str);
                 let (title, body) = title_body.split_once("|||").unwrap_or((&title_body, ""));
@@ -859,8 +907,9 @@ impl DualBrainStore {
                         .collect())
                 })?;
                 let mut cooled: Vec<(i64, f64)> = Vec::new();
+                let min_idle_secs = 86_400_i64.max(protect_fresh_secs);
                 for (id, trust, anchor_ts) in rows {
-                    if now - anchor_ts < 86_400 {
+                    if now - anchor_ts < min_idle_secs {
                         continue;
                     }
                     let decayed = apply_idle_trust_decay(trust, anchor_ts, now, &cfg.mastery);
@@ -1181,7 +1230,8 @@ impl DualBrainStore {
                         .and_then(|v| v.as_bool())
                         == Some(true)
                         || meta.get("sleep_extracted_fact").and_then(|v| v.as_bool())
-                            == Some(true);
+                            == Some(true)
+                        || meta.get("ambient_distilled").and_then(|v| v.as_bool()) == Some(true);
                     !is_self_extracted
                         && meta.get("sleep_llm_model").and_then(|v| v.as_str())
                             != Some(model_name.as_str())
