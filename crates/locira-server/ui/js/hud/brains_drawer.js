@@ -5,8 +5,6 @@
   var $ = H.$;
   var state = H.state;
   var SETTINGS_KEY = H.SETTINGS_KEY;
-  var TRAINER_FORM_KEY = H.TRAINER_FORM_KEY;
-  var RESEARCH_PROFILE_PRESETS = H.RESEARCH_PROFILE_PRESETS;
   function exitRetraceSession() { return H.exitRetraceSession && H.exitRetraceSession.apply(this, arguments); }
   function formatSleepSummary() { return H.formatSleepSummary && H.formatSleepSummary.apply(this, arguments); }
   function loadBrain() { return H.loadBrain && H.loadBrain.apply(this, arguments); }
@@ -51,10 +49,10 @@
       var badge = $("dreamActiveTargetsBadge");
       if (!badge) return;
       var activeList = (state.brains || []).filter(function (b) {
-        return !b.trainer_slug && isBrainActiveEntry(b);
+        return isBrainActiveEntry(b);
       });
       var inactiveCount = (state.brains || []).filter(function (b) {
-        return !b.trainer_slug && !isBrainActiveEntry(b);
+        return !isBrainActiveEntry(b);
       }).length;
       if (!activeList.length) {
         badge.textContent = "Active Dream Targets: Shared Core (default)";
@@ -302,11 +300,8 @@
         } else {
           var cur = prevLayers;
           var cleaned = cur.filter(function (id) { return !!validSet[id]; });
-          if (FG.api.getActiveBrain().indexOf("trainer:") === 0 && state.activeStartupProject && validSet[state.activeStartupProject]) {
-            if (cleaned.indexOf(state.activeStartupProject) === -1) cleaned.push(state.activeStartupProject);
-          }
           if (cleaned.length !== cur.length) {
-            FG.api.setActiveLayers(cleaned, { transient: FG.api.getActiveBrain().indexOf("trainer:") === 0 });
+            FG.api.setActiveLayers(cleaned, { transient: false });
           }
         }
         updateBrainLayersLabel();
@@ -465,7 +460,7 @@
       var srcBox = $("mergeSourceList");
       var tgtSel = $("mergeTargetSelect");
       if (!srcBox || !tgtSel) return;
-      var regularBrains = (state.brains || []).filter(function (b) { return !b.trainer_slug; });
+      var regularBrains = state.brains || [];
       var prevChecked = new Set(Array.from(srcBox.querySelectorAll("input:checked")).map(function (el) { return el.value; }));
       var prevTarget = tgtSel.value;
 
@@ -512,8 +507,7 @@
       var activeViewId = FG.api.getActiveBrain();
       var statusEl = $("brainsModalStatus");
 
-      var regularBrains = (state.brains || []).filter(function (b) { return !b.trainer_slug; });
-      var trainerBrains = (state.brains || []).filter(function (b) { return !!b.trainer_slug; });
+      var regularBrains = state.brains || [];
       var activeGroup = regularBrains.filter(isBrainActiveEntry);
       var inactiveGroup = regularBrains.filter(function (b) { return !isBrainActiveEntry(b); });
 
@@ -531,15 +525,13 @@
         badge.className = "brain-badge" + (b.isolated ? " priv" : "");
         badge.textContent = b.isolated ? "Private (0700)" : "Shared Core";
         title.appendChild(badge);
-        if (!b.trainer_slug) {
-          var actPill = document.createElement("button");
-          actPill.type = "button";
-          actPill.className = "brain-active-pill" + (isDreamActive ? " is-active" : "");
-          actPill.textContent = isDreamActive ? "● Active (Dreaming ON)" : "○ Inactive (Skipped)";
-          actPill.setAttribute("data-tip", "Toggle Active Brain Scope|Active brains participate in Dreaming, Collision Audits, and overnight Auto-Sleep; inactive brains are left untouched.|on:Included in Dreaming|off:Skipped by Dreaming");
-          actPill.onclick = function () { toggleBrainActiveAction(b, statusEl); };
-          title.appendChild(actPill);
-        }
+        var actPill = document.createElement("button");
+        actPill.type = "button";
+        actPill.className = "brain-active-pill" + (isDreamActive ? " is-active" : "");
+        actPill.textContent = isDreamActive ? "● Active (Dreaming ON)" : "○ Inactive (Skipped)";
+        actPill.setAttribute("data-tip", "Toggle Active Brain Scope|Active brains participate in Dreaming, Collision Audits, and overnight Auto-Sleep; inactive brains are left untouched.|on:Included in Dreaming|off:Skipped by Dreaming");
+        actPill.onclick = function () { toggleBrainActiveAction(b, statusEl); };
+        title.appendChild(actPill);
         head.appendChild(title);
 
         var statsText = (b.stats ? (b.stats.items + " memories · " + b.stats.links + " tracts · " + b.stats.due_pokes + " alerts") : "");
@@ -561,25 +553,12 @@
         bView.onclick = function () { switchBrain(b.id); };
         acts.appendChild(bView);
 
-        if (!b.trainer_slug) {
-          var bAct = document.createElement("button");
-          bAct.className = "btn btn-sm" + (isDreamActive ? " btn-toggle-on" : "");
-          bAct.textContent = isDreamActive ? "Deactivate" : "Activate";
-          bAct.setAttribute("data-tip", isDreamActive ? "Deactivate Brain|Excludes this brain from Dreaming and overnight Auto-Sleep." : "Activate Brain|Includes this brain in Dreaming, Collision Audits, and overnight Auto-Sleep.");
-          bAct.onclick = function () { toggleBrainActiveAction(b, statusEl); };
-          acts.appendChild(bAct);
-        }
-
-        var bTrainBrain = document.createElement("button");
-        bTrainBrain.className = "btn btn-sm";
-        bTrainBrain.textContent = "Retrain \u2192";
-        bTrainBrain.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this real brain without cloning into a sandbox.");
-        bTrainBrain.onclick = function () {
-          state.pendingTrainerPullKey = "brain:" + b.id;
-          if (typeof setUiMode === "function") setUiMode(true);
-          if (state.openControlPanel) state.openControlPanel("trainer");
-        };
-        acts.appendChild(bTrainBrain);
+        var bAct = document.createElement("button");
+        bAct.className = "btn btn-sm" + (isDreamActive ? " btn-toggle-on" : "");
+        bAct.textContent = isDreamActive ? "Deactivate" : "Activate";
+        bAct.setAttribute("data-tip", isDreamActive ? "Deactivate Brain|Excludes this brain from Dreaming and overnight Auto-Sleep." : "Activate Brain|Includes this brain in Dreaming, Collision Audits, and overnight Auto-Sleep.");
+        bAct.onclick = function () { toggleBrainActiveAction(b, statusEl); };
+        acts.appendChild(bAct);
         card.appendChild(acts);
 
         var moreDet = document.createElement("details");
@@ -614,31 +593,29 @@
         };
         moreActs.appendChild(bRenameBrain);
 
-        if (!b.trainer_slug) {
-          var bGuard = document.createElement("button");
-          bGuard.className = "btn btn-sm" + (b.block_system_noise ? " btn-toggle-on" : "");
-          bGuard.textContent = b.block_system_noise ? "Noise Guard: ON" : "Noise Guard: OFF";
-          bGuard.setAttribute("data-tip", "System Noise Guard|Blocks host OS, GPU, and Locira harness errors from contaminating this brain.|on:Rejects system noise writes|off:Allows all writes");
-          bGuard.onclick = function () {
-            if (!base || !FG.api.setBrainGuard) return;
-            FG.api.setBrainGuard(base, b.id, { block_system_noise: !b.block_system_noise }).then(function (r) {
-              if (statusEl) {
-                statusEl.textContent = (r && r.ok)
-                  ? ("Noise Guard " + (!b.block_system_noise ? "enabled" : "disabled") + " on '" + (b.name || b.id) + "'.")
-                  : ("Error: " + ((r && r.error) || "failed"));
-              }
-              refreshBrainsList();
-            });
-          };
-          moreActs.appendChild(bGuard);
+        var bGuard = document.createElement("button");
+        bGuard.className = "btn btn-sm" + (b.block_system_noise ? " btn-toggle-on" : "");
+        bGuard.textContent = b.block_system_noise ? "Noise Guard: ON" : "Noise Guard: OFF";
+        bGuard.setAttribute("data-tip", "System Noise Guard|Blocks host OS, GPU, and Locira harness errors from contaminating this brain.|on:Rejects system noise writes|off:Allows all writes");
+        bGuard.onclick = function () {
+          if (!base || !FG.api.setBrainGuard) return;
+          FG.api.setBrainGuard(base, b.id, { block_system_noise: !b.block_system_noise }).then(function (r) {
+            if (statusEl) {
+              statusEl.textContent = (r && r.ok)
+                ? ("Noise Guard " + (!b.block_system_noise ? "enabled" : "disabled") + " on '" + (b.name || b.id) + "'.")
+                : ("Error: " + ((r && r.error) || "failed"));
+            }
+            refreshBrainsList();
+          });
+        };
+        moreActs.appendChild(bGuard);
 
-          var bScan = document.createElement("button");
-          bScan.className = "btn btn-sm";
-          bScan.textContent = "Clean Noise";
-          bScan.setAttribute("data-tip", "Scan & Clean System Noise|Scans this brain for leaked host OS, GPU, test-probe, or harness meta items and lets you remove them.");
-          bScan.onclick = function () { runNoiseCleanAction(b, statusEl); };
-          moreActs.appendChild(bScan);
-        }
+        var bScan = document.createElement("button");
+        bScan.className = "btn btn-sm";
+        bScan.textContent = "Clean Noise";
+        bScan.setAttribute("data-tip", "Scan & Clean System Noise|Scans this brain for leaked host OS, GPU, test-probe, or harness meta items and lets you remove them.");
+        bScan.onclick = function () { runNoiseCleanAction(b, statusEl); };
+        moreActs.appendChild(bScan);
 
         var bEnv = document.createElement("button");
         bEnv.className = "btn btn-sm";
@@ -653,7 +630,7 @@
         };
         moreActs.appendChild(bEnv);
 
-        if (b.id !== "core" && !b.trainer_slug) {
+        if (b.id !== "core") {
           var bUnreg = document.createElement("button");
           bUnreg.className = "btn btn-sm";
           bUnreg.textContent = "Unregister";
@@ -772,10 +749,6 @@
       if (inactiveGroup.length) {
         listEl.appendChild(mkEl("div", "brain-group-hdr", "Inactive Brains (" + inactiveGroup.length + ") — Skipped by Dreaming"));
         inactiveGroup.forEach(appendBrainCard);
-      }
-      if (trainerBrains.length) {
-        listEl.appendChild(mkEl("div", "brain-group-hdr", "Trainer Workspaces (" + trainerBrains.length + ")"));
-        trainerBrains.forEach(appendBrainCard);
       }
 
       renderMergeBrainsPane();
@@ -905,18 +878,6 @@
               });
             };
             acts.appendChild(bSleepP);
-
-            var bTrainProj = document.createElement("button");
-            bTrainProj.className = "btn btn-sm";
-            bTrainProj.textContent = "Retrain \u2192";
-            bTrainProj.disabled = !p.exists_on_disk;
-            bTrainProj.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this real project sub-brain (no sandbox copy) to continue or expand training.");
-            bTrainProj.onclick = function () {
-              state.pendingTrainerPullKey = "project:" + p.uid;
-              if (typeof setUiMode === "function") setUiMode(true);
-              if (state.openControlPanel) state.openControlPanel("trainer");
-            };
-            acts.appendChild(bTrainProj);
 
             var bRenProj = document.createElement("button");
             bRenProj.className = "btn btn-sm";

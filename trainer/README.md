@@ -1,31 +1,27 @@
-# Standalone Brain Trainer (`trainer/`)
+# Locira Brain Trainer
 
-Trains portable **`.ctxpack` sub-brain packs** separately from `~/.locira` using your local LLM + web search. Full guide: [docs/BRAIN_TRAINER_GUIDE.md](../docs/BRAIN_TRAINER_GUIDE.md).
+Build **100% offline, self-contained Locira `.ctxpack` domain brains** from any topic, local notes, or training-time web research — with a **Simple 3-Step Mode** for quick builds and an **Advanced Mode** for power users (Docker + Pi Agent sandbox, custom websearch providers, `M1`–`M10` cognitive memory recipes, anti-pointer rewriting, and live console logs).
+
+See **[../docs/BRAIN_TRAINER_GUIDE.md](../docs/BRAIN_TRAINER_GUIDE.md)** for the full walkthrough.
 
 ## Quick Start
 
+- **Inside Locira UI (recommended):** Open `http://127.0.0.1:8777` → bottom dock **`Trainer`** (or open the full-screen view at `http://127.0.0.1:8777/trainer/`). Locira automatically starts the trainer sidecar on demand.
+- **Standalone server:**
+  ```bash
+  ./trainer/run.sh
+  ```
+  Then open http://127.0.0.1:8795/.
+
+## Modes & Storage
+
+- **Simple Mode (default):** Enter a topic (or drag `.txt`/`.md` notes), confirm your auto-discovered LLM model, pick a style (`Fast`, `Offline Mastery`, or `Deep Research`), and click **Train Brain**.
+- **Advanced Mode:** Configure **Sandbox Engine** (`Local Isolated Sandbox` or `Docker + Pi Agent`), **Websearch Provider** (`Auto Free`, `SearXNG`, `Brave`, `Tavily`, or `Exa`), and **Memory Architecture** (`M1`–`M10`, target count, temperature, strict anti-pointer rewriting, Hook → DeepRef links, optional Sleep).
+- **Packs Library:** Saved under `trainer/packs/<slug>/` (`<slug>.ctxpack` + `genesis.json` or legacy `<slug>.meta.json`). Sandbox temp runs live in `trainer/runs/`.
+
+## Optional: Build the Docker + Pi Agent Sandbox Image
+
 ```bash
-./trainer/train.sh food --daemon     # train standalone
-./trainer/status.sh food             # check progress & logs
-./trainer/eval.sh food --mode mock   # offline eval (or --mode live)
-./trainer/plug.sh food               # add to Main Brain (or: plug.sh food merge)
-./trainer/stop.sh food               # pause cleanly (resumes on restart)
+docker build -t locira-brain-trainer:latest trainer/sandbox/
 ```
-
-## Common Commands
-
-```bash
-# Auto-build curriculum from a research question
-./trainer/train.sh --question "Formal verification for distributed consensus" --research-profile exact --daemon
-# Preview plan only
-./trainer/train.sh --question "Why do urban scaling laws differ?" --plan-only
-# Nightly schedule
-./trainer/train.sh food --schedule 22:00-07:00 --daemon
-# Inspect or retag pack
-locira pack inspect trainer/packs/food.ctxpack
-locira projects tag food food cooking nutrition protein
-# Verify an arXiv paper directly
-python3 trainer/arxiv_reader.py hep-th/0701199
-```
-
-Default mode keeps `~/.locira` untouched (`auto_plug = false`). Use **`Brain Trainer`** in `http://127.0.0.1:8777` for the GUI.
+*(Or click **Build Docker Image** inside Advanced Mode. If `callosa-brain-trainer:latest` is already built on the host, it is reused automatically.)*

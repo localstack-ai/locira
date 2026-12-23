@@ -1835,6 +1835,10 @@ impl DualBrainStore {
         })?;
         let _ = superseded_old_ids;
 
+        if matches!(pred.as_str(), "likes" | "dislikes") {
+            let _ = self.cap_self_traits(20, 20, 10);
+        }
+
         Ok(new_item_id)
     }
 
@@ -2247,7 +2251,103 @@ impl DualBrainStore {
                      WHERE id = ?2 AND deleted_at IS NULL",
                     params![now, it_id],
                 )?;
+                let _ = tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![it_id]);
+                let _ = tx.execute("DELETE FROM vec_text WHERE item_id = ?1", params![it_id]);
+                let _ = tx.execute("DELETE FROM vec_text_bin WHERE item_id = ?1", params![it_id]);
             }
+            tx.commit()?;
+            Ok(())
+        })?;
+
+        Ok(total)
+    }
+
+    /// Cap active `likes` / `dislikes` traits (preserving pinned rows) and trim old `mind_changes`
+    /// history while removing pruned rows from FTS and vector tables.
+    pub fn cap_self_traits(
+        &self,
+        max_likes: usize,
+        max_dislikes: usize,
+        max_mind_changes: usize,
+    ) -> Result<usize> {
+        let now = Utc::now().timestamp();
+        let mut total = 0usize;
+
+        self.permanent_db.write(|conn| {
+            let tx = conn.transaction()?;
+
+            for (pred, cap) in [("likes", max_likes), ("dislikes", max_dislikes)] {
+                if cap == 0 {
+                    continue;
+                }
+                let rows: Vec<(i64, i64, bool)> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT b.id, b.item_id, i.pinned
+                         FROM belief_triples b
+                         JOIN items i ON i.id = b.item_id
+                         WHERE i.deleted_at IS NULL AND b.valid_until IS NULL
+                           AND b.subject = 'locira_self' AND b.predicate = ?1
+                         ORDER BY i.pinned DESC, b.confidence DESC, i.updated_at DESC, b.item_id DESC",
+                    )?;
+                    let mapped = stmt.query_map(params![pred], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))
+                    })?;
+                    mapped.filter_map(|r| r.ok()).collect()
+                };
+
+                let mut kept = 0usize;
+                for (bt_id, it_id, pinned) in rows {
+                    if pinned || kept < cap {
+                        kept += 1;
+                    } else {
+                        tx.execute(
+                            "UPDATE belief_triples
+                             SET valid_until = ?1
+                             WHERE id = ?2 AND valid_until IS NULL",
+                            params![now, bt_id],
+                        )?;
+                        total += tx.execute(
+                            "UPDATE items
+                             SET deleted_at = ?1, valid_until = ?1, updated_at = ?1
+                             WHERE id = ?2 AND deleted_at IS NULL",
+                            params![now, it_id],
+                        )?;
+                        let _ = tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![it_id]);
+                        let _ = tx.execute("DELETE FROM vec_text WHERE item_id = ?1", params![it_id]);
+                        let _ = tx.execute("DELETE FROM vec_text_bin WHERE item_id = ?1", params![it_id]);
+                    }
+                }
+            }
+
+            if max_mind_changes > 0 {
+                let retired_ids: Vec<i64> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT DISTINCT i.id
+                         FROM items i
+                         JOIN belief_triples b ON b.item_id = i.id
+                         WHERE i.deleted_at IS NULL
+                           AND b.subject = 'locira_self'
+                           AND b.predicate != 'temperament'
+                           AND (b.valid_until IS NOT NULL OR i.superseded_by IS NOT NULL)
+                         ORDER BY COALESCE(b.valid_until, i.updated_at) DESC, i.id DESC",
+                    )?;
+                    let mapped = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+                    mapped.filter_map(|r| r.ok()).collect()
+                };
+
+                for it_id in retired_ids.into_iter().skip(max_mind_changes) {
+                    total += tx.execute(
+                        "UPDATE items
+                         SET deleted_at = ?1, updated_at = ?1
+                         WHERE id = ?2 AND deleted_at IS NULL",
+                        params![now, it_id],
+                    )?;
+                    let _ = tx.execute("DELETE FROM items_fts WHERE rowid = ?1", params![it_id]);
+                    let _ = tx.execute("DELETE FROM vec_text WHERE item_id = ?1", params![it_id]);
+                    let _ = tx.execute("DELETE FROM vec_text_bin WHERE item_id = ?1", params![it_id]);
+                }
+            }
+
             tx.commit()?;
             Ok(())
         })?;

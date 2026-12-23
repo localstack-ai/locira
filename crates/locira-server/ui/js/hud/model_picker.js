@@ -692,97 +692,6 @@
     };
   }
 
-  function mountTrainerModelControls(ctx) {
-    if (!ctx) return;
-    var base = ctx.base || resolveBase();
-    var barSel = $("trDetectedSelect");
-    var badge = $("trApiTypeBadge");
-    var btnDet = $("btnTrDetectModels");
-    var btnTest = $("btnTrTestModel");
-    var stLine = $("trModelTestStatus");
-    var btnQuickDet = $("btnTrQuickDetect");
-    var btnQuickTest = $("btnTrQuickTest");
-    var quickSummary = $("trActiveModelSummary");
-
-    function refreshSummary() {
-      var epUrl = ctx.getEndpoint ? ctx.getEndpoint() : "";
-      var modId = ctx.getModel ? ctx.getModel() : "";
-      if (quickSummary) {
-        quickSummary.textContent = (modId || "(no model)") + " @ " + (epUrl || "(no endpoint)");
-      }
-      populateDetectedServerSelect(barSel, state.detectedEndpoints, epUrl);
-      var matched = findEndpointByUrl(epUrl);
-      if (matched) updateApiBadge(badge, matched);
-    }
-    onUpdate("trainer", refreshSummary);
-    refreshSummary();
-
-    function runDetect(triggerBtn) {
-      if (!base) { setStatusLine(stLine, "Demo mode — live server required.", "err"); return; }
-      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "Scanning…"; }
-      setStatusLine(stLine, "Scanning local model servers…", "info");
-      var extras = ctx.getEndpoint && ctx.getEndpoint() ? [ctx.getEndpoint()] : [];
-      discover(base, extras, true).then(function (res) {
-        if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = "⚡ Detect Local"; }
-        refreshSummary();
-        var eps = (res && res.endpoints) || [];
-        if (eps.length) {
-          setStatusLine(stLine, "Found " + eps.length + " local server(s). Pick one or click Test Model.", "ok");
-          if (ctx.onStatus) ctx.onStatus("Detected " + eps.length + " local model server(s).");
-        } else {
-          setStatusLine(stLine, "No local servers found on default ports.", "info");
-        }
-      });
-    }
-
-    function runTest(triggerBtn) {
-      if (!base) { setStatusLine(stLine, "Demo mode — live server required.", "err"); return; }
-      var epUrl = ctx.getEndpoint ? ctx.getEndpoint() : "";
-      var modId = ctx.getModel ? ctx.getModel() : "";
-      if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "Testing…"; }
-      setStatusLine(stLine, "Testing " + (modId || "model") + " @ " + epUrl + "…", "info");
-      test(base, {
-        role: "chat",
-        provider: "auto",
-        api_base: epUrl,
-        model: modId,
-      }).then(function (res) {
-        if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = "Test Model"; }
-        var fmt = formatTestResult(res);
-        setStatusLine(stLine, fmt.text, fmt.tone);
-        if (ctx.onStatus) ctx.onStatus(fmt.text);
-        if (res && res.api_type && badge) {
-          updateApiBadge(badge, { ok: !!res.ok, server_kind: res.server_kind, api_type: res.api_type, error: res.error });
-        }
-      });
-    }
-
-    if (btnDet) btnDet.onclick = function () { runDetect(btnDet); };
-    if (btnQuickDet) btnQuickDet.onclick = function () { runDetect(btnQuickDet); };
-    if (btnTest) btnTest.onclick = function () { runTest(btnTest); };
-    if (btnQuickTest) btnQuickTest.onclick = function () { runTest(btnQuickTest); };
-
-    if (barSel) {
-      barSel.onchange = function () {
-        var idx = parseInt(barSel.value, 10);
-        var ep = isFinite(idx) ? state.detectedEndpoints[idx] : null;
-        if (!ep) return;
-        updateApiBadge(badge, ep);
-        var chatModels = filterModelsForRole(ep.models, "chat");
-        var modelIds = chatModels.map(function (m) { return m.id; });
-        if (ctx.applyServer) ctx.applyServer(ep.api_base || ep.origin, modelIds, ep);
-        refreshSummary();
-        setStatusLine(stLine, "Selected " + ep.label + " [" + ep.api_type + "] · " + modelIds.length + " model(s).", ep.ok ? "ok" : "info");
-      };
-    }
-
-    if (!state.detectedAt && base) {
-      discover(base, ctx.getEndpoint && ctx.getEndpoint() ? [ctx.getEndpoint()] : [], false);
-    }
-
-    return { refreshSummary: refreshSummary, updateBadge: function (ep) { updateApiBadge(badge, ep); }, setStatus: function (t, tone) { setStatusLine(stLine, t, tone); } };
-  }
-
   H.modelPicker = {
     discover: discover,
     probe: probe,
@@ -801,6 +710,5 @@
     bindSleepPanelControls: bindSleepPanelControls,
     mountHarnessModelControls: mountHarnessModelControls,
     mountInferenceModelControls: mountInferenceModelControls,
-    mountTrainerModelControls: mountTrainerModelControls,
   };
 })();

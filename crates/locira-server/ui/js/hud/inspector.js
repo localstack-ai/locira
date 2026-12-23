@@ -5,8 +5,6 @@
   var $ = H.$;
   var state = H.state;
   var SETTINGS_KEY = H.SETTINGS_KEY;
-  var TRAINER_FORM_KEY = H.TRAINER_FORM_KEY;
-  var RESEARCH_PROFILE_PRESETS = H.RESEARCH_PROFILE_PRESETS;
   function applyActiveLayers() { return H.applyActiveLayers && H.applyActiveLayers.apply(this, arguments); }
   function handleTelemetryEvent() { return H.handleTelemetryEvent && H.handleTelemetryEvent.apply(this, arguments); }
   function loadBrain() { return H.loadBrain && H.loadBrain.apply(this, arguments); }

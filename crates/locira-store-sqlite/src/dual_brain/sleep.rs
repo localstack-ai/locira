@@ -969,6 +969,9 @@ impl DualBrainStore {
             if let Ok(retired_curious) = self.retire_and_prune_curious_about_traits(16, 21) {
                 report.items_pruned += retired_curious;
             }
+            if let Ok(pruned_self) = self.cap_self_traits(20, 20, 10) {
+                report.items_pruned += pruned_self;
+            }
         }
         let _ = self.scan_attention_pokes();
 
@@ -1770,8 +1773,12 @@ impl DualBrainStore {
                     }
                 }
 
-                if reflect_self {
+                const MAX_SELF_REFLECTIONS_PER_SLEEP: usize = 2;
+                if reflect_self && report.llm_self_reflections < MAX_SELF_REFLECTIONS_PER_SLEEP {
                     for refl in batch_out.self_reflections.iter().take(2) {
+                        if report.llm_self_reflections >= MAX_SELF_REFLECTIONS_PER_SLEEP {
+                            break;
+                        }
                         let pred = refl.predicate.trim().to_ascii_lowercase();
                         let obj = scrub_secrets(refl.object_val.trim());
                         if obj.is_empty()
@@ -2021,6 +2028,9 @@ impl DualBrainStore {
         if targets.contains(&StoreTarget::Permanent) {
             if let Ok(retired_curious) = self.retire_and_prune_curious_about_traits(16, 21) {
                 report.items_pruned += retired_curious;
+            }
+            if let Ok(pruned_self) = self.cap_self_traits(20, 20, 10) {
+                report.items_pruned += pruned_self;
             }
         }
         let _ = self.scan_attention_pokes();

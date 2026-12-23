@@ -875,90 +875,74 @@
     },
 
     trainerStatus: function (base) {
-      if (!base) return Promise.resolve({ ok: false, available: false, topics: [], trainers: [] });
+      if (!base) return Promise.resolve({ ok: false, online: false, llm_servers: [], active_jobs: [], library_count: 0 });
       return fetch(base + "/v1/trainer/status", { headers: brainHeaders({ Accept: "application/json" }), cache: "no-store" })
         .then(function (r) { return r.json(); })
-        .catch(function (err) { return { ok: false, error: String(err), topics: [], trainers: [] }; });
+        .catch(function (err) { return { ok: false, online: false, error: String(err), llm_servers: [], active_jobs: [] }; });
     },
 
-    trainerStart: function (base, payload) {
+    trainerPresets: function (base) {
+      if (!base) return Promise.resolve({ presets: [], methods: [], websearch_providers: [] });
+      return fetch(base + "/v1/trainer/presets", { headers: brainHeaders({ Accept: "application/json" }), cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { presets: [], methods: [], websearch_providers: [] }; });
+    },
+
+    trainerBrains: function (base) {
+      if (!base) return Promise.resolve({ brains: [] });
+      return fetch(base + "/v1/trainer/brains", { headers: brainHeaders({ Accept: "application/json" }), cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { brains: [] }; });
+    },
+
+    trainerDownloadUrl: function (base, relPath) {
+      return (base || "") + "/v1/trainer/brains/download?path=" + encodeURIComponent(relPath || "");
+    },
+
+    trainerInstallBrain: function (base, payload) {
       if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/start", {
+      return fetch(base + "/v1/trainer/brains/install", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload || {}),
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
-    trainerStop: function (base, topic) {
+    trainerJobs: function (base) {
+      if (!base) return Promise.resolve({ jobs: [] });
+      return fetch(base + "/v1/trainer/jobs", { headers: brainHeaders({ Accept: "application/json" }), cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { jobs: [] }; });
+    },
+
+    trainerStartJob: function (base, payload) {
       if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/stop", {
-        method: "POST",
-        headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ topic: topic || null }),
-      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
-    },
-
-    trainerLog: function (base, topic, lines) {
-      if (!base) return Promise.resolve({ ok: false, running: false, log: "" });
-      var q = new URLSearchParams();
-      if (topic) q.set("topic", topic);
-      if (lines) q.set("lines", String(lines));
-      return fetch(base + "/v1/trainer/log?" + q.toString(), {
-        headers: brainHeaders({ Accept: "application/json" }),
-        cache: "no-store",
-      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, running: false, error: String(err), log: "" }; });
-    },
-
-    trainerFetchModels: function (base, endpoint) {
-      if (!base) return Promise.resolve({ ok: false, models: [], error: "Demo mode" });
-      return fetch(base + "/v1/trainer/models", {
-        method: "POST",
-        headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ endpoint: endpoint || "" }),
-      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, models: [], error: String(err) }; });
-    },
-
-    trainerGetDefaults: function (base) {
-      if (!base) return Promise.resolve({ ok: false, has_saved_defaults: false, defaults: null });
-      return fetch(base + "/v1/trainer/defaults", {
-        headers: brainHeaders({ Accept: "application/json" }),
-        cache: "no-store",
-      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
-    },
-
-    trainerSaveDefaults: function (base, payload) {
-      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/defaults", {
+      return fetch(base + "/v1/trainer/jobs/start", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload || {}),
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
-    trainerResetDefaults: function (base) {
+    trainerStopJob: function (base, jobId) {
       if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/defaults", {
-        method: "DELETE",
-        headers: brainHeaders({ Accept: "application/json" }),
+      return fetch(base + "/v1/trainer/jobs/stop", {
+        method: "POST",
+        headers: brainHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ job_id: jobId || "" }),
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 
-    trainerPlug: function (base, payload) {
-      if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/plug", {
-        method: "POST",
-        headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload || {}),
-      }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
+    trainerJobEventsUrl: function (base, jobId) {
+      return (base || "") + "/v1/trainer/jobs/" + encodeURIComponent(jobId || "") + "/events";
     },
 
-    trainerImportBrain: function (base, payload) {
+    trainerBuildDocker: function (base) {
       if (!base) return Promise.resolve({ ok: false, error: "Demo mode" });
-      return fetch(base + "/v1/trainer/import-brain", {
+      return fetch(base + "/v1/trainer/sandbox/build-image", {
         method: "POST",
         headers: brainHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload || {}),
+        body: "{}",
       }).then(function (r) { return r.json(); }).catch(function (err) { return { ok: false, error: String(err) }; });
     },
 

@@ -60,55 +60,6 @@ pub(crate) async fn get_brains(State(st): State<ServerState>) -> impl IntoRespon
             }
         }));
     }
-    let tdir_opt = resolve_trainer_dir(&st.primary_home);
-    for (tid, slug, lhome, ws, running) in discover_trainer_brains(&st.primary_home) {
-        let mut items_count = 0usize;
-        let mut links_count = 0usize;
-        let mut due_pokes = 0usize;
-        if let Ok((tstore, _)) = st.open_trainer_store(&tid, &lhome, &ws) {
-            let (pc, pl) = tstore.project_store_counts();
-            items_count = pc;
-            links_count = pl;
-            if let Ok(pokes) = tstore.pending_attention_pokes(50, false, false) {
-                due_pokes = pokes.len();
-            }
-        }
-        let custom_name = tdir_opt
-            .as_ref()
-            .map(|td| td.join("topics").join(format!("{slug}.json")))
-            .and_then(|tp| std::fs::read_to_string(tp).ok())
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| {
-                v.get("name")
-                    .and_then(|n| n.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| slug.clone());
-        enriched.push(json!({
-            "id": tid,
-            "slug": slug,
-            "display_name": custom_name,
-            "name": if running {
-                format!("🧪 {custom_name} (Training Live)")
-            } else {
-                format!("🧪 {custom_name} (Trainer)")
-            },
-            "path": ws.display().to_string(),
-            "description": "Brain Trainer workspace",
-            "agents": ["trainer"],
-            "isolated": true,
-            "trainer_slug": slug,
-            "trainer_running": running,
-            "created_at": 0,
-            "stats": {
-                "items": items_count,
-                "links": links_count,
-                "due_pokes": due_pokes,
-            }
-        }));
-    }
     Json(json!({
         "default_brain": "core",
         "active_brains": active_brains,
@@ -195,62 +146,6 @@ pub(crate) async fn post_rename_brain(
             Json(json!({ "ok": false, "error": "Name must be between 1 and 80 characters" })),
         )
             .into_response();
-    }
-
-    if let Some(raw_slug) = id.strip_prefix("trainer:") {
-        let slug = match slugify_brain_id(raw_slug) {
-            Ok(s) => s,
-            Err(e) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({ "ok": false, "error": e.to_string() })),
-                )
-                    .into_response();
-            }
-        };
-        let Some(trainer_dir) = resolve_trainer_dir(&st.primary_home) else {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "trainer directory not found" })),
-            )
-                .into_response();
-        };
-        let topics_dir = trainer_dir.join("topics");
-        let _ = std::fs::create_dir_all(&topics_dir);
-        let topic_path = topics_dir.join(format!("{slug}.json"));
-        let mut tval: Value = if topic_path.is_file() {
-            std::fs::read_to_string(&topic_path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_else(|| json!({ "slug": slug }))
-        } else {
-            json!({ "slug": slug })
-        };
-        if let Some(obj) = tval.as_object_mut() {
-            obj.insert("name".to_string(), Value::String(trimmed.clone()));
-            if let Some(ref desc) = body.description {
-                obj.insert("summary".to_string(), Value::String(desc.trim().to_string()));
-            }
-        }
-        if let Ok(raw) = serde_json::to_string_pretty(&tval) {
-            let _ = std::fs::write(&topic_path, raw);
-        }
-        let meta_path = trainer_dir.join("packs").join(format!("{slug}.meta.json"));
-        if meta_path.is_file() {
-            if let Ok(mut mval) = std::fs::read_to_string(&meta_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .ok_or(())
-            {
-                if let Some(obj) = mval.as_object_mut() {
-                    obj.insert("name".to_string(), Value::String(trimmed.clone()));
-                }
-                if let Ok(raw) = serde_json::to_string_pretty(&mval) {
-                    let _ = std::fs::write(&meta_path, raw);
-                }
-            }
-        }
-        return Json(json!({ "ok": true, "id": id, "name": trimmed })).into_response();
     }
 
     match rename_brain(&st.primary_home, &id, &trimmed, body.description.as_deref()) {

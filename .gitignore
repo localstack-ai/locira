@@ -1,4 +1,5 @@
 /target
+v3/target/
 **/*.rs.bk
 .locira/memory.db*
 .locira/thumbs/
@@ -20,6 +21,12 @@ lab/brains/
 lab/.build-stage/
 trainer/brains/
 trainer/backups/
+trainer/runs/
+trainer/packs/**/*.ctxpack
+trainer/packs/**/*.meta.json
+trainer/packs/**/brain_db/
+trainer/packs/**/memories.jsonl
+trainer/packs/**/genesis.json
 trainer/packs/*.ctxpack
 trainer/packs/*.meta.json
 locira-review-files/

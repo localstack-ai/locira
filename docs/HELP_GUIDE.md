@@ -21,7 +21,7 @@ Quick plain-English tour of the **3D Living Brain Viewer** (`./scripts/open-view
 | :--- | :--- |
 | **Brains & Data** | **Brains** (switch/activate/merge/delete) · **Backup** (`.tar.gz`, `.ctxpack`, defaults) |
 | **Explore & View** | **Recall** (live search & fire) · **Retrace** (3D flight replay) · **Filter** (time travel & collisions) · **View** (layout, Quest 3 VR/MR) |
-| **Sleep & Learning** | **Sleep** (current brain) · **Dream** (Active Brains pipeline) · **Curiosity** (research gaps) · **Trainer** (build/retrain packs) |
+| **Sleep & Learning** | **Sleep** (current brain) · **Dream** (Active Brains pipeline) · **Curiosity** (research gaps) · **Trainer** (build offline `.ctxpack` brains) |
 | **System** | **Settings** (`Simple`/`Advanced`, `⚡ Detect Local`) · **Panel** (right slide-out drawer) |
 
 <table>
@@ -54,7 +54,7 @@ Quick plain-English tour of the **3D Living Brain Viewer** (`./scripts/open-view
   </tr>
   <tr>
     <td width="50%" align="center"><img src="./assets/help/help-12-inspector.png" alt="Node Inspector" width="100%" /><br /><sub>Node Inspector &amp; Delete/Restore</sub></td>
-    <td width="50%" align="center"><img src="./assets/help/help-10-trainer.png" alt="Brain Trainer Tab" width="100%" /><br /><sub>Brain Trainer (Advanced)</sub></td>
+    <td width="50%" align="center"><img src="./assets/help/help-10-trainer.png" alt="Brain Trainer Tab" width="100%" /><br /><sub>Brain Trainer (Simple &amp; Advanced)</sub></td>
   </tr>
 </table>
 

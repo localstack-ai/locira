@@ -1146,23 +1146,6 @@ pub fn resolve_brain_identity(primary_home: &Path, locira_home: &Path) -> (Strin
     if norm_target == norm_primary {
         return ("core".to_string(), "Core".to_string());
     }
-    if locira_home.file_name().and_then(|s| s.to_str()) == Some("locira_home") {
-        if let Some(parent) = locira_home.parent() {
-            let grand_is_brains = parent
-                .parent()
-                .and_then(|g| g.file_name())
-                .and_then(|s| s.to_str())
-                == Some("brains");
-            if grand_is_brains {
-                if let Some(slug) = parent.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()) {
-                    return (
-                        format!("trainer:{slug}"),
-                        format!("Trainer: {}", title_case_slug(slug)),
-                    );
-                }
-            }
-        }
-    }
     if let Some(fname) = locira_home.file_name().and_then(|s| s.to_str()) {
         if let Some(slug) = fname.strip_prefix(".locira-").filter(|s| !s.is_empty()) {
             return (slug.to_string(), title_case_slug(slug));
@@ -1388,21 +1371,6 @@ mod tests {
         let (_, del_perm) = delete_brain_in(&primary, &user_home, "temp-del", true).unwrap();
         assert!(del_perm);
         assert!(!user_home.join(".locira-temp-del").exists());
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn resolve_brain_identity_identifies_trainer_homes() {
-        let base = std::env::temp_dir().join(format!("locira_trainer_id_{}", uuid::Uuid::now_v7()));
-        let primary = base.join("home").join(".locira");
-        let trainer_home = base.join("trainer").join("brains").join("food").join("locira_home");
-        std::fs::create_dir_all(&primary).unwrap();
-        std::fs::create_dir_all(&trainer_home).unwrap();
-
-        let (bid, bname) = resolve_brain_identity(&primary, &trainer_home);
-        assert_eq!(bid, "trainer:food");
-        assert_eq!(bname, "Trainer: Food");
 
         let _ = std::fs::remove_dir_all(&base);
     }

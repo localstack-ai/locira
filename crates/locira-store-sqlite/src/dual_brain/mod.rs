@@ -4886,6 +4886,151 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn self_traits_no_false_supersession_and_cap_20_20() {
+        let base = std::env::temp_dir().join(format!("locira_self_cap_{}", Uuid::now_v7()));
+        let home = base.join("home");
+        let proj = base.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let store = DualBrainStore::init_project(&home, &proj, "self-cap-test", None).unwrap();
+
+        // 1. Default temperament creates 3 rows with zero false superseded_by links
+        let prof0 = store.get_self_profile().unwrap();
+        assert_eq!(prof0.temperament.len(), 3);
+        let sup0: i64 = store
+            .permanent_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM items WHERE agent_id = 'locira_self' AND superseded_by IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(sup0, 0, "expected zero false supersession across initial temperament seeds");
+
+        // 2. Record 25 distinct likes (1 pinned) and 25 distinct dislikes -> cap keeps pinned + 20 unpinned each
+        let pinned_like_id = store
+            .record_self_trait(
+                "likes",
+                "pinned anchor clarity principle unique0",
+                0.95,
+                "Core pinned like",
+                &[],
+            )
+            .unwrap();
+        store
+            .permanent_db
+            .write(|conn| {
+                conn.execute(
+                    "UPDATE items SET pinned = 1 WHERE id = ?1",
+                    params![pinned_like_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        for i in 0..24 {
+            store
+                .record_self_trait(
+                    "likes",
+                    &format!("distinct craft taste alpha{i} beta{i} gamma{i}"),
+                    0.85,
+                    "Verified positive pattern",
+                    &[],
+                )
+                .unwrap();
+        }
+        for i in 0..25 {
+            store
+                .record_self_trait(
+                    "dislikes",
+                    &format!("distinct failure pattern delta{i} epsilon{i} zeta{i}"),
+                    -0.80,
+                    "Verified negative pattern",
+                    &[],
+                )
+                .unwrap();
+        }
+
+        let prof1 = store.get_self_profile().unwrap();
+        assert_eq!(
+            prof1.likes.len(),
+            20,
+            "expected 20 likes total (with pinned preserved), got {}",
+            prof1.likes.len()
+        );
+        assert!(
+            prof1.likes.iter().any(|t| t.id == pinned_like_id),
+            "expected pinned like to survive cap"
+        );
+        assert_eq!(
+            prof1.dislikes.len(),
+            20,
+            "expected 20 dislikes after cap, got {}",
+            prof1.dislikes.len()
+        );
+
+        let sup1: i64 = store
+            .permanent_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM items WHERE deleted_at IS NULL AND agent_id = 'locira_self' AND superseded_by IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(sup1, 0, "expected zero false supersession across distinct likes/dislikes");
+
+        let (active_cnt, fts_cnt): (i64, i64) = store
+            .permanent_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT (SELECT COUNT(*) FROM items WHERE deleted_at IS NULL), (SELECT COUNT(*) FROM items_fts)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(active_cnt, fts_cnt, "expected items_fts to stay in parity after pruning");
+
+        // 3. 14 genuine mind-changes (dislike -> like on same object_val) cap mind_changes at <= 10
+        for i in 0..14 {
+            let obj = format!("mind change flip topic theta{i} iota{i} kappa{i}");
+            store
+                .record_self_trait("dislikes", &obj, -0.75, "Initial dislike", &[])
+                .unwrap();
+            store
+                .record_self_trait("likes", &obj, 0.90, "Later liked", &[])
+                .unwrap();
+        }
+        let prof2 = store.get_self_profile().unwrap();
+        assert!(
+            prof2.mind_changes.len() <= 10,
+            "expected <= 10 mind_changes retained, got {}",
+            prof2.mind_changes.len()
+        );
+        let (active_cnt2, fts_cnt2): (i64, i64) = store
+            .permanent_db
+            .read(|conn| {
+                conn.query_row(
+                    "SELECT (SELECT COUNT(*) FROM items WHERE deleted_at IS NULL), (SELECT COUNT(*) FROM items_fts)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(active_cnt2, fts_cnt2, "expected items_fts parity after mind_changes trim");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[tokio::test]
     async fn partial_outcome_updates_counter_and_decays_trust() {
         let base = std::env::temp_dir().join(format!("locira_partial_{}", Uuid::now_v7()));

@@ -5,8 +5,6 @@
   var $ = H.$;
   var state = H.state;
   var SETTINGS_KEY = H.SETTINGS_KEY;
-  var TRAINER_FORM_KEY = H.TRAINER_FORM_KEY;
-  var RESEARCH_PROFILE_PRESETS = H.RESEARCH_PROFILE_PRESETS;
   var SLEEP_PRESETS = H.SLEEP_PRESETS;
   function closeDockPopover() { return H.closeDockPopover && H.closeDockPopover.apply(this, arguments); }
   function loadBrain() { return H.loadBrain && H.loadBrain.apply(this, arguments); }
@@ -725,7 +723,7 @@
       if (!modal || !bodyEl) return;
       state.logModalOpts = opts;
       if ($("logModalTitle")) {
-        $("logModalTitle").textContent = opts.title || (opts.type === "sleep" ? "Live Sleep Log" : (opts.type === "trainer" ? ("Brain Trainer Log · " + (opts.topic || "food")) : ("Attention Log · #" + opts.id)));
+        $("logModalTitle").textContent = opts.title || (opts.type === "sleep" ? "Live Sleep Log" : ("Attention Log · #" + opts.id));
       }
       bodyEl.style.fontSize = state.logModalFontSize + "px";
       bodyEl.textContent = "Loading log…";
@@ -742,7 +740,7 @@
         if (!modal || modal.classList.contains("hidden")) return;
         var req = (opts.type === "sleep")
           ? FG.api.getSleepLog(base)
-          : (opts.type === "trainer" ? FG.api.trainerLog(base, opts.topic || "food", 500) : FG.api.getPokeLog(base, opts.id));
+          : FG.api.getPokeLog(base, opts.id);
         req.then(function (res) {
           if (!modal || modal.classList.contains("hidden")) return;
           if ($("logModalDot")) $("logModalDot").classList.toggle("hidden", !(res && res.running));
@@ -769,10 +767,8 @@
       var base = (state.data && state.data.baseUrl) || FG.api.resolveBase() || window.location.origin;
       var endpoint = opts.type === "sleep"
         ? "/v1/sleep/log"
-        : (opts.type === "trainer"
-          ? ("/v1/trainer/log?topic=" + encodeURIComponent(opts.topic || "food") + "&lines=600")
-          : ("/v1/attention/pokes/" + encodeURIComponent(opts.id) + "/log"));
-      var key = opts.type === "sleep" ? "sleep" : (opts.type === "trainer" ? ("trainer-" + (opts.topic || "food")) : ("poke-" + String(opts.id || "0")));
+        : ("/v1/attention/pokes/" + encodeURIComponent(opts.id) + "/log");
+      var key = opts.type === "sleep" ? "sleep" : ("poke-" + String(opts.id || "0"));
       var w = window.open("", "locira-log-" + key, "width=1120,height=780,resizable=yes,scrollbars=yes");
       if (!w) {
         openLogModal(opts);
@@ -783,7 +779,7 @@
         var curL = FG.api.getActiveLayers();
         headers["X-Locira-Layers"] = curL.length ? curL.join(",") : "__none__";
       }
-      var titleTxt = opts.title || (opts.type === "sleep" ? "Live Sleep Consolidation Log" : (opts.type === "trainer" ? ("Brain Trainer Log · " + (opts.topic || "food")) : ("Attention Dispatch Log · #" + opts.id)));
+      var titleTxt = opts.title || (opts.type === "sleep" ? "Live Sleep Consolidation Log" : ("Attention Dispatch Log · #" + opts.id));
       var html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Locira Log</title>" +
         "<style>" +
         "body{margin:0;background:#060a14;color:#e2e8f0;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;}" +
@@ -881,7 +877,7 @@
       if (!isAdv) {
         var curTab = document.querySelector(".cp-tab.active");
         var tabName = curTab ? curTab.getAttribute("data-cp-tab") : "review";
-        if (tabName === "trainer" || tabName === "retrace" || tabName === "brains") {
+        if (tabName === "retrace" || tabName === "brains") {
           setPanelTab("review");
         } else {
           renderPanelSubtabs(tabName);
@@ -1047,7 +1043,6 @@
         populateHermesProfileSelect(state.savedHermesProfile);
       } else if (tabName === "trainer") {
         mountOpsInto("opsHostTrainer", "trainer");
-        if (state.refreshTrainerPull) state.refreshTrainerPull();
       }
       renderPanelSubtabs(tabName, subtabName);
     }

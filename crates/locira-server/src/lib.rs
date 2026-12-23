@@ -65,6 +65,7 @@ pub fn build_router(state: AppState) -> Router {
 fn build_router_from_server(srv: ServerState) -> Router {
     let cors = auth::build_cors_layer(srv.auth.clone());
     let auth_state = srv.auth.clone();
+    let minds_eye = srv.minds_eye.clone();
 
     Router::new()
         .route("/", get(serve_index))
@@ -164,19 +165,15 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/v1/rsi/runs", get(get_rsi_runs))
         .route("/v1/rsi/tune-recall", post(post_rsi_tune_recall))
         .route("/v1/rsi/rollback/{id}", post(post_rsi_rollback))
+        .route("/trainer", get(serve_trainer_redirect))
+        .route("/trainer/", get(serve_trainer_index))
+        .route("/trainer/{file}", get(serve_trainer_asset))
         .route("/v1/trainer/status", get(get_trainer_status))
+        .route("/v1/trainer/brains/install", post(post_trainer_install_brain))
         .route(
-            "/v1/trainer/defaults",
-            get(get_trainer_defaults)
-                .post(post_trainer_defaults)
-                .delete(delete_trainer_defaults),
+            "/v1/trainer/{*rest}",
+            get(proxy_trainer_get).post(proxy_trainer_post),
         )
-        .route("/v1/trainer/start", post(post_trainer_start))
-        .route("/v1/trainer/stop", post(post_trainer_stop))
-        .route("/v1/trainer/log", get(get_trainer_log))
-        .route("/v1/trainer/models", post(post_trainer_models))
-        .route("/v1/trainer/plug", post(post_trainer_plug))
-        .route("/v1/trainer/import-brain", post(post_trainer_import_brain))
         .route("/v1/beliefs", get(get_beliefs))
         .route("/v1/telemetry/event", post(post_telemetry_event))
         .route("/v1/setup/status", get(get_setup_status))
@@ -193,6 +190,7 @@ fn build_router_from_server(srv: ServerState) -> Router {
         .route("/mcp", post(post_mcp))
         .fallback(get(serve_static))
         .with_state(srv)
+        .merge(locira_v3_server::v3_embedded_router(minds_eye))
         .layer(axum::middleware::from_fn_with_state(
             auth_state,
             auth::security_guard,
@@ -2412,10 +2410,16 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
     }
 
     #[tokio::test]
-    async fn trainer_status_and_log_endpoints_work() {
+    async fn trainer_ui_and_status_offline_handling_work() {
         let base = std::env::temp_dir().join(format!("locira_srv_trainer_{}", uuid::Uuid::now_v7()));
         let home = base.join("home");
         std::fs::create_dir_all(&home).unwrap();
+        let prev_url = std::env::var_os("LOCIRA_TRAINER_URL");
+        let prev_no = std::env::var_os("LOCIRA_TRAINER_NO_AUTOSTART");
+        unsafe {
+            std::env::set_var("LOCIRA_TRAINER_URL", "http://127.0.0.1:19899");
+            std::env::set_var("LOCIRA_TRAINER_NO_AUTOSTART", "1");
+        }
 
         let store = Arc::new(DualBrainStore::open(&home, None).unwrap());
         let (tx, _) = broadcast::channel(16);
@@ -2435,8 +2439,41 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             telemetry_sink: tel,
         });
 
-        let st_res = app
+        let ui_res = app
             .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/trainer/")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ui_res.status(), StatusCode::OK);
+        let ui_html = String::from_utf8(
+            axum::body::to_bytes(ui_res.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(ui_html.contains("Locira Brain Trainer"));
+
+        let js_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/trainer/app.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_res.status(), StatusCode::OK);
+
+        let st_res = app
             .oneshot(
                 Request::builder()
                     .method("GET")
@@ -2454,64 +2491,41 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         )
         .unwrap();
         assert_eq!(st_json["ok"], json!(true));
-        assert_eq!(st_json["available"], json!(true));
-        assert!(st_json["defaults"].get("top_k").is_some());
-        assert!(st_json["topics"].as_array().is_some_and(|a| !a.is_empty()));
+        assert_eq!(st_json["online"], json!(false));
 
-        let log_res = app
-            .oneshot(
-                Request::builder()
-                    .method("GET")
-                    .uri("/v1/trainer/log?topic=food&lines=50")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(log_res.status(), StatusCode::OK);
-        let log_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(log_res.into_body(), 1024 * 1024)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(log_json["ok"], json!(true));
-        assert_eq!(log_json["slug"], json!("food"));
-
+        unsafe {
+            match prev_url {
+                Some(v) => std::env::set_var("LOCIRA_TRAINER_URL", v),
+                None => std::env::remove_var("LOCIRA_TRAINER_URL"),
+            }
+            match prev_no {
+                Some(v) => std::env::set_var("LOCIRA_TRAINER_NO_AUTOSTART", v),
+                None => std::env::remove_var("LOCIRA_TRAINER_NO_AUTOSTART"),
+            }
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    #[test]
-    fn trainer_slugify_question_extracts_clean_slug() {
-        let s1 = slugify_question("How might quantum gravity reconcile black hole information with spacetime emergence?")
-            .unwrap();
-        assert_eq!(s1, "quantum-gravity-reconcile-black-hole");
-        assert!(s1.len() <= 36);
-
-        let s2 = slugify_question("Why do things work?").unwrap();
-        assert_eq!(s2, "things");
-
-        assert!(slugify_question("   ???   ").is_err());
-    }
-
     #[tokio::test]
-    async fn test_trainer_import_brain_endpoint() {
-        let base = std::env::temp_dir().join(format!("locira_srv_tr_imp_{}", uuid::Uuid::now_v7()));
+    async fn trainer_install_brain_validates_path_and_installs_ctxpack() {
+        let base = std::env::temp_dir().join(format!("locira_srv_tr_inst_{}", uuid::Uuid::now_v7()));
         let home = base.join("home");
+        let src_home = base.join("src_home");
         let trainer_dir = home.join("trainer");
-        std::fs::create_dir_all(trainer_dir.join("topics")).unwrap();
-        std::fs::write(trainer_dir.join("brain_trainer.py"), "# dummy trainer\n").unwrap();
+        let pack_dir = trainer_dir.join("packs").join("demo-pack");
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::write(trainer_dir.join("server.py"), "# stub\n").unwrap();
 
-        let store = Arc::new(DualBrainStore::open(&home, None).unwrap());
-        store
+        let src_store = DualBrainStore::open(&src_home, None).unwrap();
+        src_store
             .remember(
                 &RememberRequest {
                     kind: ItemKind::Fact,
                     modality: Modality::Text,
                     origin: Origin::UserExplicit,
-                    title: "Ito Lemma Core".into(),
-                    content: "Stochastic Ito lemma includes a second-order quadratic variation drift term.".into(),
-                    topic_path: Some("math/sde".into()),
+                    title: "Euler Totient Theorem".into(),
+                    content: "If gcd(a,n)=1 then a^phi(n) == 1 (mod n).".into(),
+                    topic_path: Some("math/nt".into()),
                     permanent: true,
                     project_uid: None,
                     agent_id: None,
@@ -2529,7 +2543,31 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
                 None,
             )
             .unwrap();
+        let (pack_bytes, _) = export_ctxpack_bytes(
+            &src_store,
+            None,
+            false,
+            Some("demo-pack"),
+            Some("math"),
+            Some("Demo offline pack"),
+            vec!["math".into()],
+            Vec::new(),
+        )
+        .unwrap();
+        std::fs::write(pack_dir.join("demo-pack.ctxpack"), &pack_bytes).unwrap();
+        std::fs::write(
+            pack_dir.join("genesis.json"),
+            json!({
+                "brain_id": "demo-pack",
+                "topic": "Number Theory Demo",
+                "method": "M9_scaled_error_driven_facts",
+                "items": 1
+            })
+            .to_string(),
+        )
+        .unwrap();
 
+        let store = Arc::new(DualBrainStore::open(&home, None).unwrap());
         let (tx, _) = broadcast::channel(16);
         let tel: Arc<dyn TelemetrySink> = Arc::new(BroadcastTelemetrySink { tx: tx.clone() });
         let infer = Arc::new(locira_infer_onnx::CpuInferenceProvider::with_config(
@@ -2547,55 +2585,46 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             telemetry_sink: tel,
         });
 
-        let resp = app
+        let bad_resp = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/v1/trainer/import-brain")
+                    .uri("/v1/trainer/brains/install")
                     .header("Content-Type", "application/json")
                     .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "source_brain_id": "core",
-                            "target_slug": "pulled-core-study",
-                            "focus_question": "Expand Stratonovich midpoint limits"
-                        }))
-                        .unwrap(),
+                        json!({ "path": "../../etc/passwd", "mode": "sub-brain" }).to_string(),
                     ))
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(bad_resp.status(), StatusCode::FORBIDDEN);
+
+        let ok_resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/trainer/brains/install")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({ "path": "demo-pack/demo-pack.ctxpack", "mode": "sub-brain" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
         let val: Value = serde_json::from_slice(
-            &axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            &axum::body::to_bytes(ok_resp.into_body(), 1024 * 1024)
                 .await
                 .unwrap(),
         )
         .unwrap();
         assert_eq!(val["ok"], json!(true));
-        assert_eq!(val["slug"], json!("pulled-core-study"));
-        assert_eq!(val["in_place"], json!(true));
-        assert_eq!(val["continued"], json!(true));
-        assert_eq!(val["target_locira_home"], json!(home.display().to_string()));
-        assert!(val["total_items"].as_u64().unwrap_or(0) >= 1);
-        assert_eq!(val["focus_added"], json!(true));
-        assert!(!trainer_dir
-            .join("brains")
-            .join("pulled-core-study")
-            .join("workspace")
-            .join(".locira")
-            .join("memory.db")
-            .is_file());
-        let topic_written: Value = serde_json::from_str(
-            &std::fs::read_to_string(trainer_dir.join("topics").join("pulled-core-study.json"))
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(topic_written["in_place"], json!(true));
-        assert_eq!(
-            topic_written["target_locira_home"],
-            json!(home.display().to_string())
-        );
+        assert_eq!(val["mode"], json!("sub-brain"));
+        assert!(val["imported"].as_u64().unwrap_or(0) >= 1);
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -2604,19 +2633,6 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
     async fn test_rename_brain_and_project_endpoints() {
         let base = std::env::temp_dir().join(format!("locira_srv_rename_{}", uuid::Uuid::now_v7()));
         let home = base.join("home");
-        let trainer_dir = home.join("trainer");
-        let t_ws = trainer_dir.join("brains").join("math-test").join("workspace");
-        let t_lhome = trainer_dir.join("brains").join("math-test").join("locira_home");
-        std::fs::create_dir_all(trainer_dir.join("topics")).unwrap();
-        std::fs::write(trainer_dir.join("brain_trainer.py"), "# dummy trainer\n").unwrap();
-        let _ = DualBrainStore::init_project_with_tags(
-            &t_lhome,
-            &t_ws,
-            "math-test",
-            Some("Math test"),
-            vec!["math".into()],
-        )
-        .unwrap();
 
         let proj_ws = base.join("proj_one");
         std::fs::create_dir_all(&proj_ws).unwrap();
@@ -2663,20 +2679,6 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
             .unwrap();
         assert_eq!(r_core.status(), StatusCode::OK);
 
-        let r_trainer = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/brains/trainer:math-test/rename")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(json!({ "name": "Stochastic Mastery" }).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(r_trainer.status(), StatusCode::OK);
-
         let r_proj = app
             .clone()
             .oneshot(
@@ -2711,9 +2713,6 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         assert!(brains_arr
             .iter()
             .any(|b| b["id"] == json!("core") && b["name"] == json!("My Primary Brain")));
-        assert!(brains_arr
-            .iter()
-            .any(|b| b["id"] == json!("trainer:math-test") && b["display_name"] == json!("Stochastic Mastery")));
         let updated_projs = store.list_projects().unwrap();
         assert_eq!(updated_projs[0].name, "Renamed Project");
 
@@ -3622,7 +3621,7 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
     }
 
     #[tokio::test]
-    async fn saved_defaults_survive_factory_reset_and_trainer_defaults_roundtrip() {
+    async fn saved_defaults_survive_factory_reset() {
         let base = std::env::temp_dir().join(format!(
             "locira_srv_saved_defaults_{}",
             uuid::Uuid::now_v7()
@@ -3732,115 +3731,6 @@ open(os.path.join(done_dir, poke_id), "w").write("1")
         assert_eq!(rs_json["_reset_mode"], json!("saved"));
         assert_eq!(rs_json["recall.default_token_budget"], json!(4750));
         assert_eq!(rs_json["sleep.model"], json!("qwen-local"));
-
-        // Trainer defaults GET (pre-populated from saved sleep loopback model), POST, DELETE
-        let tr_get_init = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/trainer/defaults")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(tr_get_init.status(), StatusCode::OK);
-        let tr_init_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(tr_get_init.into_body(), 1_000_000)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(tr_init_json["has_saved_defaults"], json!(false));
-        assert_eq!(tr_init_json["defaults"]["endpoint"], json!("http://127.0.0.1:8899/v1"));
-        assert_eq!(tr_init_json["defaults"]["model"], json!("qwen-local"));
-
-        let tr_post = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/trainer/defaults")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"endpoint":"http://127.0.0.1:11434/v1","model":"qwen3:8b","research_profile":"creative","temperature":0.7,"top_k":64,"study_minutes":15}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(tr_post.status(), StatusCode::OK);
-        let tr_post_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(tr_post.into_body(), 1_000_000)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(tr_post_json["saved"], json!(true));
-        assert_eq!(tr_post_json["defaults"]["model"], json!("qwen3:8b"));
-        assert_eq!(tr_post_json["defaults"]["top_k"], json!(64));
-
-        // Clear optional sampling field back to null (Auto)
-        let tr_clear = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/trainer/defaults")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"top_k":null}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(tr_clear.status(), StatusCode::OK);
-        let tr_clear_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(tr_clear.into_body(), 1_000_000)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(tr_clear_json["defaults"]["top_k"].is_null());
-
-        let tr_status = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/trainer/status")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(tr_status.status(), StatusCode::OK);
-        let tr_st_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(tr_status.into_body(), 1_000_000)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(tr_st_json["has_saved_defaults"], json!(true));
-        assert_eq!(tr_st_json["defaults"]["model"], json!("qwen3:8b"));
-
-        let tr_del = app
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/v1/trainer/defaults")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(tr_del.status(), StatusCode::OK);
-        let tr_del_json: Value = serde_json::from_slice(
-            &axum::body::to_bytes(tr_del.into_body(), 1_000_000)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(tr_del_json["reset"], json!(true));
-        assert_eq!(tr_del_json["has_saved_defaults"], json!(false));
 
         let _ = std::fs::remove_dir_all(&base);
     }

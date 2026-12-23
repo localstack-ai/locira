@@ -1,0 +1,16 @@
+[package]
+name = "locira-v3-dream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+rayon.workspace = true
+regex.workspace = true
+locira-v3-schema = { path = "../locira-v3-schema" }
+locira-v3-physics = { path = "../locira-v3-physics" }
+locira-v3-spatial = { path = "../locira-v3-spatial" }

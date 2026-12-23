@@ -212,10 +212,12 @@ impl DualBrainStore {
             }
 
             // Pillar 4: Bi-Temporal belief extraction & contradiction supersession
-            if matches!(
-                req.kind,
-                ItemKind::Fact | ItemKind::Decision | ItemKind::Preference | ItemKind::Rule | ItemKind::ProjectRef
-            ) {
+            if req.agent_id.as_deref() != Some("locira_self")
+                && matches!(
+                    req.kind,
+                    ItemKind::Fact | ItemKind::Decision | ItemKind::Preference | ItemKind::Rule | ItemKind::ProjectRef
+                )
+            {
                 let triples = extract_belief_triples(&clean_title, &clean_content);
                 for tr in triples {
                     let mut existing_stmt = tx.prepare(

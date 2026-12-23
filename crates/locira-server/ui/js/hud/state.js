@@ -59,35 +59,6 @@
   }
 
   var SETTINGS_KEY = "locira-brain-settings";
-  var TRAINER_FORM_KEY = "locira-trainer-form-v4";
-  var RESEARCH_PROFILE_PRESETS = {
-    exact: { temperature: "0.15", topP: "0.85", topK: "20", sleepTemperature: "0.10", curiosityDepth: "practical" },
-    balanced: { temperature: "0.35", topP: "0.90", topK: "40", sleepTemperature: "0.15", curiosityDepth: "practical" },
-    creative: { temperature: "0.70", topP: "0.95", topK: "60", sleepTemperature: "0.25", curiosityDepth: "deep" },
-    frontier: { temperature: "0.90", topP: "0.95", topK: "80", sleepTemperature: "0.35", curiosityDepth: "unlimited" },
-  };
-  var QUESTION_STOPWORDS = {
-    what: 1, why: 1, how: 1, when: 1, where: 1, who: 1, which: 1, does: 1, do: 1, did: 1,
-    is: 1, are: 1, was: 1, were: 1, be: 1, been: 1, being: 1, can: 1, could: 1, should: 1,
-    would: 1, will: 1, may: 1, might: 1, the: 1, a: 1, an: 1, of: 1, in: 1, on: 1, at: 1,
-    to: 1, for: 1, from: 1, by: 1, with: 1, about: 1, into: 1, through: 1, over: 1,
-    between: 1, and: 1, or: 1, but: 1, if: 1, as: 1, that: 1, this: 1, these: 1, those: 1,
-    it: 1, its: 1, we: 1, our: 1, us: 1, you: 1, your: 1, they: 1, their: 1, work: 1,
-    works: 1, really: 1, actually: 1,
-  };
-  function slugifyQuestionJs(q) {
-    var raw = String(q || "").trim().toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    if (!raw.length) return "";
-    var meaningful = raw.filter(function (t) { return t.length >= 2 && !QUESTION_STOPWORDS[t]; });
-    var chosen = (meaningful.length ? meaningful : raw).slice(0, 5);
-    var out = "";
-    for (var i = 0; i < chosen.length; i++) {
-      var cand = out ? (out + "-" + chosen[i]) : chosen[i];
-      if (cand.length <= 36) out = cand; else break;
-    }
-    if (!out) out = chosen[0].slice(0, 36);
-    return out.replace(/^[-_]+|[-_]+$/g, "");
-  }
   var SLEEP_PRESETS = {
     switchgear: { base: "http://127.0.0.1:8899/v1", model: "qwen4", models: ["qwen4", "inkling2-mini", "qwen3.8-iqr4", "qwen3-coder-next", "gpt-oss-20b"] },
     ollama: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", models: ["qwen2.5:7b", "llama3.2:3b", "qwen3:8b"] },
@@ -128,42 +99,20 @@
       },
       solidStrings: false
     },
-    pendingTrainerPullKey: null,
     opsTab: "pokes",
     opsPollTimer: null,
     expandedPokeLogs: {},
     pokeLogTimer: null,
     sleepLogTimer: null,
-    trainerLogTimer: null,
-    trainerModels: [],
     hasSavedDefault: false,
-    trainerFormHadLocal: (function () {
-      try { return !!localStorage.getItem(TRAINER_FORM_KEY); } catch (_) { return false; }
-    })(),
-    trainerServerDefaultsApplied: false,
-    trainerForm: Object.assign({
-      topic: "food",
-      customTopic: "",
-      question: "",
-      model: "Qwen4-35B-A3B-Unbound",
-      endpoint: "http://127.0.0.1:8000/v1",
-      reasoning: "max",
-      researchProfile: "auto",
-      curiosityDepth: "auto",
-      temperature: "",
-      topP: "",
-      topK: "",
-      sleepTemperature: "",
-      studyMinutes: 10,
-      maxTurns: 40,
-      cooldownSecs: 15,
-      maxCycles: 0,
-      schedule: "",
-      plugMode: "sub-brain",
-      autoPlug: false,
-    }, (function () {
-      try { return JSON.parse(localStorage.getItem(TRAINER_FORM_KEY) || "{}"); } catch (_) { return {}; }
-    })()),
+    trainer: {
+      preset: "offline_mastery",
+      advMode: (function () { try { return localStorage.getItem("locira-trainer-adv") === "1"; } catch (_) { return false; } })(),
+      jobId: null,
+      sse: null,
+      lastStatus: null,
+      pendingTopic: "",
+    },
     logModalTimer: null,
     logModalOpts: null,
     logModalFontSize: 13,
@@ -1091,8 +1040,6 @@
 
   H.state = state;
   H.SETTINGS_KEY = SETTINGS_KEY;
-  H.TRAINER_FORM_KEY = TRAINER_FORM_KEY;
-  H.RESEARCH_PROFILE_PRESETS = RESEARCH_PROFILE_PRESETS;
   H.SLEEP_PRESETS = SLEEP_PRESETS;
   H.handleTelemetryEvent = handleTelemetryEvent;
   H.initTooltips = initTooltips;
@@ -1105,7 +1052,6 @@
   H.setFiringStatus = setFiringStatus;
   H.setSleepDatalist = setSleepDatalist;
   H.showCanvasTip = showCanvasTip;
-  H.slugifyQuestionJs = slugifyQuestionJs;
   H.startLiveSyncPoll = startLiveSyncPoll;
   H.syncSettingsUI = syncSettingsUI;
   H.updateSleepProviderVisibility = updateSleepProviderVisibility;

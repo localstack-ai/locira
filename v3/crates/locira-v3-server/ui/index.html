@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Locira v3.1 — Universal Mind's Eye Studio</title>
+  <link rel="stylesheet" href="/minds-eye/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="/" class="btn nav-back-btn" title="Return to Locira 3D Living Brain Viewer">← Brain Viewer</a>
+      <div>
+        <h1>Locira v3.1 <span>Universal Mind's Eye</span></h1>
+        <p class="subtitle">Exergetic Bond-Graph Kernel · Live SSE Thought Stream · Rayon Dream Discovery · 111 Components</p>
+      </div>
+    </div>
+    <div id="health-pill" class="pill">Connecting…</div>
+  </header>
+
+  <main class="grid">
+    <section class="panel viewport-panel">
+      <div class="panel-head toolbar">
+        <h2>Mental Sketchpad</h2>
+        <div class="controls">
+          <select id="demo-select" title="Select preset mechanism or Bond-Graph scenario">
+            <optgroup label="Mechanisms (3D CAD &amp; Collision)">
+              <option value="model:transmission-1st">Auto Trans — 1st Gear (+3.0:1)</option>
+              <option value="model:transmission-direct">Auto Trans — Direct (+1.0:1)</option>
+              <option value="model:transmission-reverse">Auto Trans — Reverse (-2.0:1)</option>
+              <option value="model:transmission-bindup">Auto Trans — FAULT: Bind-Up</option>
+              <option value="model:manual-gearbox">Manual Parallel Gearbox (+3.0:1)</option>
+              <option value="model:novel-splitter">Novel 2-Stage Splitter (+12.0:1)</option>
+              <option value="model:hydraulic-press">Hydraulic Press</option>
+              <option value="model:heui-injector">HEUI Diesel Injector (7:1)</option>
+              <option value="model:heui-fault">HEUI Diesel — FAULT: Low ICP</option>
+            </optgroup>
+            <optgroup label="Universal Kernel (All Domains)">
+              <option value="univ:heui-normal">HEUI 7:1 Bond Graph (Normal)</option>
+              <option value="univ:heui-low-icp">HEUI 7:1 — FAULT: Low ICP</option>
+              <option value="univ:steak-dry">Steak — Dry Cast Iron</option>
+              <option value="univ:steak-wet">Steak — FAULT: Wet @ 100°C</option>
+              <option value="univ:steak-thin-pan">Steak — FAULT: Thin Pan</option>
+              <option value="univ:trans-bindup">Universal Trans — Bind-Up</option>
+              <option value="univ:hyd-snubber">Hydraulic Snubber</option>
+              <option value="univ:rc-snubber">RC Electrical Snubber</option>
+              <option value="univ:perpetual-fault">FAULT: Negative-R Perpetual</option>
+            </optgroup>
+          </select>
+          <div class="seg-group" role="tablist" aria-label="View Mode">
+            <button id="btn-cutaway" class="seg-btn active" type="button">Cutaway</button>
+            <button id="btn-iso" class="seg-btn" type="button">Isometric</button>
+            <button id="btn-3d" class="seg-btn" type="button">Live 3D</button>
+          </div>
+          <button id="btn-reset-view" class="btn icon-btn" type="button" title="Reset camera / view">↺</button>
+          <a id="btn-export-png" class="btn icon-btn" href="/v3/active/picture?view=cutaway&width=1280&height=720" target="_blank" rel="noopener" title="Export CPU-rendered PNG">PNG</a>
+        </div>
+      </div>
+
+      <div class="stage" id="stage-box">
+        <canvas id="view-2d"></canvas>
+        <canvas id="three-canvas" class="hidden"></canvas>
+        <div id="stage-title" class="stage-overlay-title">Loading…</div>
+        <div id="stage-hint" class="stage-overlay-hint">Hover parts for details · Drag to orbit in Live 3D</div>
+        <div id="stage-tooltip" class="stage-tooltip hidden"></div>
+      </div>
+
+      <div id="kin-strip" class="kin-strip"></div>
+
+      <div class="legend-panel">
+        <div class="legend-head">
+          <span class="legend-title">Interactive Part &amp; Curve Legend</span>
+          <span class="legend-sub" id="legend-sub">Hover any item to highlight</span>
+        </div>
+        <div id="legend-bar" class="legend-grid"></div>
+      </div>
+
+      <div class="panel-head mt stream-head">
+        <h2>Real-Time Thinking Stream (SSE) <span id="sse-status" class="legend-sub">Connecting…</span></h2>
+        <div class="controls">
+          <button id="btn-watch-build" class="btn play-btn" type="button">▶ Watch Live Build</button>
+          <button id="btn-watch-trans" class="btn play-btn-alt" type="button">▶ Trans</button>
+          <button id="btn-watch-steak" class="btn play-btn-alt" type="button">▶ Steak</button>
+        </div>
+      </div>
+      <div id="stream-out" class="scroll-box">
+        <div class="empty-hint">Live thoughts, part spawns, faults, and simulations appear here automatically.</div>
+      </div>
+    </section>
+
+    <section class="panel side-panel">
+      <div class="panel-head">
+        <h2>Compile &amp; Test Any Thought</h2>
+      </div>
+      <div class="deduce-row">
+        <input id="compile-input" type="text" value="hold a 48V DC motor rotor stalled with no current limit" />
+        <button id="btn-compile" class="btn primary" type="button">Compile</button>
+      </div>
+      <div id="compile-out" class="scroll-box">
+        <div class="empty-hint">Type any physical claim and click Compile to simulate it live on the universal kernel.</div>
+      </div>
+
+      <div class="panel-head mt">
+        <h2>Boundary Deduction</h2>
+      </div>
+      <div class="deduce-row">
+        <input id="deduce-input" type="text" value="rigid case with input and output shafts, variable ratio, automatic shifting under load" />
+        <button id="btn-deduce" class="btn primary" type="button">Deduce</button>
+      </div>
+      <div id="deduce-out" class="scroll-box"></div>
+
+      <div class="panel-head mt">
+        <h2>SCAP / Exergy / Spatial Conscience</h2>
+      </div>
+      <div id="violations-out" class="scroll-box"></div>
+
+      <div class="panel-head mt">
+        <h2>Dream Discovery (Rayon)</h2>
+        <button id="btn-dream" class="btn" type="button">Run Dream (64)</button>
+      </div>
+      <div id="dream-out" class="scroll-box">
+        <div class="empty-hint">Click Run Dream (64) to mutate designs across CPU cores and quarantine valid winners.</div>
+      </div>
+
+      <div class="panel-head mt">
+        <h2>CPU Tier 2 Escalation</h2>
+        <button id="btn-t2" class="btn" type="button">Run PDE Check</button>
+      </div>
+      <div id="tier2-out" class="scroll-box">
+        <div class="empty-hint">Cross-check Tier 1 Bond Graphs against a 100-node NumPy PDE (0 MB GPU VRAM).</div>
+      </div>
+      <div class="panel-head mt">
+        <h2>Component Catalog</h2>
+        <span id="catalog-count" class="legend-sub">Loading…</span>
+      </div>
+      <div class="deduce-row">
+        <input id="catalog-search" type="text" placeholder="Search injector, turbo, gear, igbt, aerospike..." />
+        <select id="catalog-category" aria-label="Filter by category">
+          <option value="">All Categories</option>
+        </select>
+        <button id="btn-catalog" class="btn" type="button">Search</button>
+      </div>
+      <div id="catalog-out" class="scroll-box">
+        <div class="empty-hint">Loading real engineering component catalog…</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/vendor/three.min.js" defer></script>
+  <script src="/minds-eye/assets/app.js" defer></script>
+</body>
+</html>

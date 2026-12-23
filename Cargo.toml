@@ -9,11 +9,17 @@ members = [
     "crates/locira-mcp",
     "crates/locira-setup",
     "crates/locira-cli",
+    "v3/crates/locira-v3-schema",
+    "v3/crates/locira-v3-physics",
+    "v3/crates/locira-v3-spatial",
+    "v3/crates/locira-v3-dream",
+    "v3/crates/locira-v3-server",
 ]
 
 [workspace.package]
 version = "2.0.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [workspace.dependencies]
 anyhow = "1"
@@ -47,4 +53,8 @@ mime_guess = "2"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 flate2 = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+futures = "0.3"
+rayon = "1.12"
+tokio-stream = { version = "0.1", features = ["sync"] }
+tempfile = "3"

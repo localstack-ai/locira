@@ -27,6 +27,11 @@
       <span id="firingStatus" class="hud-state">Brain Idle</span>
       <button id="topBriefToggleBtn" type="button" class="top-brief-btn hidden" data-tip="Toggle Last Memory Brief|Shows or hides the most recent context brief returned to the LLM.">Last Brief</button>
     </div>
+
+    <a href="/minds-eye" id="topMindsEyeLink" class="top-nav-pill" data-tip="Open Mind's Eye Studio|Switch to Locira's live 3D/2D mental physics simulator, Bond-Graph kernel, and 111-component catalog.">
+      <span class="top-nav-dot"></span>
+      <span>Mind's Eye</span>
+    </a>
   </header>
 
   <!-- Returned Memory Brief Card (Appears below Top Info Bar when a Memory Fires) -->
@@ -253,7 +258,7 @@
       </svg>
       <span>Curiosity</span>
     </button>
-    <button type="button" class="dock-btn" data-dock="trainer" data-tip="Brain Trainer (In-Place)|Start or stop autonomous trainers and attach any brain for direct in-place retraining without sandbox copies.">
+    <button type="button" class="dock-btn" data-dock="trainer" data-tip="Brain Trainer|Build 100% offline, self-contained .ctxpack domain brains with Simple 3-Step or Advanced controls.">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9 3h6"></path>
         <path d="M10 3v5l-5 8a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-8V3"></path>
@@ -278,6 +283,14 @@
       <span>Panel</span>
       <span id="panelBadge" class="dock-badge hidden">0</span>
     </button>
+    <a href="/minds-eye" class="dock-btn dock-link" data-tip="Open Mind's Eye Studio|Launch the integrated 3D/2D mental physics engine and component catalog.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2 3 7v10l9 5 9-5V7z"></path>
+        <path d="M3 7l9 5 9-5"></path>
+        <path d="M12 12v10"></path>
+      </svg>
+      <span>Mind's Eye</span>
+    </a>
   </nav>
 
   <!-- Hidden Backing Controls for Dock Popovers & Legend (avoids panel duplication without breaking legacy bindings) -->
@@ -317,7 +330,6 @@
     <input id="setCuriositySeedInput" type="text" />
     <button id="btnRunCuriosity" type="button">✦ Run Curiosity Cycle Now</button>
     <div id="curiosityRunStatus"></div>
-    <button id="btnTrainerQuick" type="button"></button>
     <input id="setDreamEnabled" type="checkbox" checked />
     <input id="setDreamAuditEnabled" type="checkbox" checked />
     <input id="setAutoRotate" type="checkbox" />
@@ -339,7 +351,7 @@
         <button class="cp-tab active" data-cp-tab="review" data-tip="Review &amp; Inbox|Approve Dream proposals, handle Attention Pokes, and verify Curiosity Discoveries.">Review</button>
         <button class="cp-tab" data-cp-tab="dreamlab" data-tip="Dream Lab &amp; Sleep Logs|See what Dreaming does, run Dreaming on active brains only, inspect runs, and view live Sleep logs.">Dream Lab</button>
         <button class="cp-tab" data-cp-tab="settings" data-tip="Settings &amp; Models|Configure Dreaming guardrails, Sleep LLM, Privacy, Recall weights, Curiosity, Harnesses, Alerts, and System.">Settings</button>
-        <button class="cp-tab cp-adv-only" data-cp-tab="trainer" data-tip="Brain Trainer|Configure and run autonomous study cycles or attach existing brains for in-place retraining.">Trainer</button>
+        <button class="cp-tab" data-cp-tab="trainer" data-tip="Brain Trainer|Build 100% offline, self-contained .ctxpack domain brains with Simple 3-Step or Advanced controls.">Trainer</button>
         <button class="cp-tab cp-adv-only" data-cp-tab="retrace" data-tip="Retrace &amp; Diagnostics|Replay Recall paths, inspect Self-Model taste, Failure Memory (SIM), and Optimizer (RSI).">Retrace</button>
         <button class="cp-tab cp-adv-only" data-cp-tab="brains" data-tip="Manage Brains|Activate/deactivate brains for Dreaming, delete, merge, clean noise, install .ctxpack plugins, and create brains.">Manage</button>
       </div>
@@ -390,7 +402,6 @@
                   <button id="tabOpsSelf" class="btn btn-sm">Self-Model</button>
                   <button id="tabOpsSim" class="btn btn-sm">Failure Memory</button>
                   <button id="tabOpsRsi" class="btn btn-sm">Optimizer</button>
-                  <button id="tabOpsTrainer" class="btn btn-sm">Trainer</button>
                 </div>
                 <button id="btnCloseOps" class="btn btn-sm">✕</button>
               </div>
@@ -909,7 +920,7 @@
                   <div class="help-card"><h4>3D Controls &amp; 5s Bolts</h4><p>Left-drag to orbit, right-drag to pan, scroll to zoom. Clicking a neuron or running Recall fires a 2s electric bolt + 2s fade and resets cleanly after 5s without freezing. Use the left-edge Legend rail to toggle individual regions, string types, or Solid strings.</p></div>
                   <div class="help-card"><h4>Sleep vs. Dream Lab</h4><p><strong>Sleep</strong> cleans only the brain you are currently viewing (merges duplicates, links ideas, promotes 3/3 lessons). <strong>Dream Lab</strong> runs Sleep + Conflict Check across all Active Brains with safety guardrails: pinned/graduated edits go to Review → Proposals, and every Dream run has 1-click Rollback.</p></div>
                   <div class="help-card"><h4>Auto Local Model Detection</h4><p>Click <strong>⚡ Detect Local</strong> in Quick Dock Settings, Settings → Sleep LLM, Harnesses, System, or Brain Trainer to scan local ports, fingerprint API types (Switchgear, Ollama, llama.cpp, vLLM, etc.), pick models by role, and run live connection tests.</p></div>
-                  <div class="help-card"><h4>Saving Your Config as Default</h4><p>Click <strong>✓ Save as Default</strong> to snapshot your full config to <code>~/.locira/defaults/config.toml</code> (and Trainer defaults to <code>trainer.json</code>). New brains inherit your template automatically, and it survives <strong>↺ Factory Reset</strong>. Click <strong>↺ Load Saved Default</strong> anytime to restore it.</p></div>
+                  <div class="help-card"><h4>Saving Your Config as Default</h4><p>Click <strong>✓ Save as Default</strong> to snapshot your full config to <code>~/.locira/defaults/config.toml</code>. New brains inherit your template automatically, and it survives <strong>↺ Factory Reset</strong>. Click <strong>↺ Load Saved Default</strong> anytime to restore it.</p></div>
                   <div class="help-card"><h4>Deleting &amp; Restoring Memories</h4><p>Every memory offers undoable <strong>Delete</strong> (from Recall hits, Retrace stops, Discoveries, toasts, and Node Inspector) with an instant Undo button. Expand the Node Inspector for <strong>✕ Erase Permanently</strong> when you want a memory gone for good.</p></div>
                   <div class="help-card"><h4>Mastery Gate &amp; Quarantine</h4><p>3+ wins across 2+ sessions graduate to Basal Ganglia; repeated failures quarantine in Amygdala as explicit warnings.</p></div>
                   <div class="help-card"><h4>Attention, Harnesses &amp; Backups</h4><p>Autonomy modes: Notify Only, Propose First, or Automatic Action. Auto-detects Hermes, Claude, Codex, Gemini, and others; full <code>.tar.gz</code> backup &amp; restore supported.</p></div>

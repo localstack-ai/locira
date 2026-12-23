@@ -307,6 +307,15 @@ fn is_public_lan_asset_or_pair(method: &Method, path: &str) -> bool {
     path == "/"
         || path == "/favicon.png"
         || path == "/v1/health"
+        || path == "/minds-eye"
+        || path == "/minds-eye/"
+        || path.starts_with("/minds-eye/assets/")
+        || path == "/trainer"
+        || path == "/trainer/"
+        || path == "/trainer/styles.css"
+        || path == "/trainer/app.js"
+        || path == "/trainer/favicon.png"
+        || path == "/v3/health"
         || path.starts_with("/css/")
         || path.starts_with("/js/")
         || path.starts_with("/vendor/")

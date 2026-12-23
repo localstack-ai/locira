@@ -6,8 +6,6 @@
   var $ = H.$;
   var state = H.state;
   var SETTINGS_KEY = H.SETTINGS_KEY;
-  var TRAINER_FORM_KEY = H.TRAINER_FORM_KEY;
-  var RESEARCH_PROFILE_PRESETS = H.RESEARCH_PROFILE_PRESETS;
   function applyActiveLayers() { return H.applyActiveLayers && H.applyActiveLayers.apply(this, arguments); }
   function applyFilters() { return H.applyFilters && H.applyFilters.apply(this, arguments); }
   function buildFallbackBriefText() { return H.buildFallbackBriefText && H.buildFallbackBriefText.apply(this, arguments); }
@@ -763,20 +761,12 @@
         } else {
           if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
           if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
-          if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
         }
-      };
-    }
-    if ($("btnTrainerQuick")) {
-      $("btnTrainerQuick").onclick = function () {
-        setUiMode(true);
-        if (state.openControlPanel) state.openControlPanel("trainer");
       };
     }
     if ($("btnCloseOps")) $("btnCloseOps").onclick = function () {
       if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
       if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
-      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
       $("opsDrawer").classList.add("hidden");
     };
     if ($("tabOpsPokes")) $("tabOpsPokes").onclick = function () { setOpsTabActive("pokes"); };
@@ -784,7 +774,6 @@
     if ($("tabOpsSelf")) $("tabOpsSelf").onclick = function () { setOpsTabActive("self"); };
     if ($("tabOpsSim")) $("tabOpsSim").onclick = function () { setOpsTabActive("sim"); };
     if ($("tabOpsRsi")) $("tabOpsRsi").onclick = function () { setOpsTabActive("rsi"); };
-    if ($("tabOpsTrainer")) $("tabOpsTrainer").onclick = function () { setOpsTabActive("trainer"); };
     if ($("chkDemoMode")) {
       $("chkDemoMode").onchange = function () {
         FG.demoMode = !!$("chkDemoMode").checked;
@@ -1056,7 +1045,7 @@
       sleep: "Sleep Consolidation & Collision Audit",
       curiosity: "Proactive Curiosity & Active Workers",
       dreamlab: "Dream Proposals & Rollback",
-      trainer: "Brain Trainer (Direct In-Place)",
+      trainer: "Brain Trainer",
       retrace: "Retrace Recall Flights",
       backup: "Backup, Export & Global Defaults",
       settings: "Preferences & Sleep LLM",
@@ -1144,11 +1133,11 @@
           main.className = "dock-item-main";
           var nm = document.createElement("div");
           nm.className = "dock-item-name";
-          nm.textContent = (b.name || b.id) + (!b.trainer_slug && isDreamActive ? " ●" : "");
+          nm.textContent = (b.name || b.id) + (isDreamActive ? " ●" : "");
           var sub = document.createElement("div");
           sub.className = "dock-item-sub";
           var baseStats = b.stats ? (b.stats.items + "m · " + b.stats.links + "e") : b.id;
-          sub.textContent = baseStats + (b.trainer_slug ? "" : (isDreamActive ? " · Active" : " · Inactive"));
+          sub.textContent = baseStats + (isDreamActive ? " · Active" : " · Inactive");
           main.appendChild(nm);
           main.appendChild(sub);
           row.appendChild(main);
@@ -1156,15 +1145,13 @@
           var acts = document.createElement("div");
           acts.className = "dock-item-acts";
 
-          if (!b.trainer_slug) {
-            var bAct = document.createElement("button");
-            bAct.type = "button";
-            bAct.className = "dock-icon-btn" + (isDreamActive ? " btn-toggle-on" : "");
-            bAct.textContent = isDreamActive ? "ON" : "OFF";
-            bAct.setAttribute("data-tip", isDreamActive ? "Active Brain (Dreaming ON)|Click to deactivate so Dreaming & Auto-Sleep skip this brain." : "Inactive Brain (Skipped by Dreaming)|Click to activate so Dreaming & Auto-Sleep include this brain.");
-            bAct.onclick = function () { toggleBrainActiveAction(b, qBrainSt); };
-            acts.appendChild(bAct);
-          }
+          var bAct = document.createElement("button");
+          bAct.type = "button";
+          bAct.className = "dock-icon-btn" + (isDreamActive ? " btn-toggle-on" : "");
+          bAct.textContent = isDreamActive ? "ON" : "OFF";
+          bAct.setAttribute("data-tip", isDreamActive ? "Active Brain (Dreaming ON)|Click to deactivate so Dreaming & Auto-Sleep skip this brain." : "Inactive Brain (Skipped by Dreaming)|Click to activate so Dreaming & Auto-Sleep include this brain.");
+          bAct.onclick = function () { toggleBrainActiveAction(b, qBrainSt); };
+          acts.appendChild(bAct);
 
           var bUse = document.createElement("button");
           bUse.type = "button";
@@ -1186,28 +1173,15 @@
           };
           acts.appendChild(bRen);
 
-          if (!b.trainer_slug) {
-            var bNoise = document.createElement("button");
-            bNoise.type = "button";
-            bNoise.className = "dock-icon-btn";
-            bNoise.textContent = "Clean";
-            bNoise.setAttribute("data-tip", "Scan & Clean System Noise|Checks this brain for leaked OS/GPU/harness issues and lets you remove them.");
-            bNoise.onclick = function () { runNoiseCleanAction(b, qBrainSt); };
-            acts.appendChild(bNoise);
-          }
+          var bNoise = document.createElement("button");
+          bNoise.type = "button";
+          bNoise.className = "dock-icon-btn";
+          bNoise.textContent = "Clean";
+          bNoise.setAttribute("data-tip", "Scan & Clean System Noise|Checks this brain for leaked OS/GPU/harness issues and lets you remove them.");
+          bNoise.onclick = function () { runNoiseCleanAction(b, qBrainSt); };
+          acts.appendChild(bNoise);
 
-          var bRet = document.createElement("button");
-          bRet.type = "button";
-          bRet.className = "dock-icon-btn";
-          bRet.setAttribute("data-tip", "Retrain Directly (In-Place)|Attaches the Trainer directly to this brain.");
-          bRet.textContent = "Train";
-          bRet.onclick = function () {
-            state.pendingTrainerPullKey = "brain:" + b.id;
-            openDockPopover("trainer");
-          };
-          acts.appendChild(bRet);
-
-          if (b.id !== "core" && !b.trainer_slug) {
+          if (b.id !== "core") {
             var bDel = document.createElement("button");
             bDel.type = "button";
             bDel.className = "dock-icon-btn btn-danger";
@@ -1721,7 +1695,7 @@
         body.appendChild(curSt);
       } else if (tabKey === "dreamlab") {
         var activeDreamNames = (state.brains || [])
-          .filter(function (b) { return !b.trainer_slug && isBrainActiveEntry(b); })
+          .filter(function (b) { return isBrainActiveEntry(b); })
           .map(function (b) { return b.display_name || b.name || b.id; });
         var dlInfo = document.createElement("div");
         dlInfo.className = "dream-explainer";
@@ -2081,125 +2055,76 @@
         }
         setTimeout(function () { if (document.body.contains(qInp)) qInp.focus(); }, 20);
       } else if (tabKey === "trainer") {
-        var trInfo = mkEl("div", "set-status", "Checking autonomous trainers…");
+        var trInfo = mkEl("div", "set-status", "Checking Brain Trainer service…");
         body.appendChild(trInfo);
 
         var trList = document.createElement("div");
         trList.className = "dock-list";
         body.appendChild(trList);
 
-        body.appendChild(mkEl("div", "dock-section-lbl", "Attach Brain for Direct In-Place Retraining"));
-        var ipSel = document.createElement("select");
-        ipSel.style.cssText = "width:100%;padding:6px 8px;border-radius:9px;border:1px solid var(--border);background:rgba(15,23,42,0.85);color:var(--text);font:inherit;font-size:11.5px;";
-        (state.brains || []).forEach(function (b) {
-          var opt = document.createElement("option");
-          opt.value = "brain:" + b.id;
-          opt.textContent = "Brain: " + (b.name || b.id);
-          ipSel.appendChild(opt);
-        });
-        (state.projects || []).forEach(function (p) {
-          if (p.exists_on_disk === false) return;
-          var opt = document.createElement("option");
-          opt.value = "project:" + p.uid;
-          opt.textContent = "Project: " + (p.name || p.uid) + " (" + (p.items || 0) + ")";
-          ipSel.appendChild(opt);
-        });
-        if (state.pendingTrainerPullKey && Array.from(ipSel.options).some(function (o) { return o.value === state.pendingTrainerPullKey; })) {
-          ipSel.value = state.pendingTrainerPullKey;
-        }
-        body.appendChild(ipSel);
-
-        var ipFocus = document.createElement("input");
-        ipFocus.type = "text";
-        ipFocus.placeholder = "Optional additional focus / goal to expand…";
-        ipFocus.style.cssText = "width:100%;padding:6px 9px;border-radius:9px;border:1px solid var(--border);background:rgba(255,255,255,0.07);color:var(--text);font:inherit;font-size:11.5px;";
-        body.appendChild(ipFocus);
+        body.appendChild(mkEl("div", "dock-section-lbl", "Quick Start — Offline Domain Brain"));
+        var qTopic = document.createElement("input");
+        qTopic.type = "text";
+        qTopic.placeholder = "Topic (e.g., SQLite Concurrency, Ham Radio, Acid-Base)…";
+        qTopic.value = (state.trainer && state.trainer.pendingTopic) || "";
+        qTopic.style.cssText = "width:100%;padding:7px 9px;border-radius:9px;border:1px solid var(--border);background:rgba(255,255,255,0.07);color:var(--text);font:inherit;font-size:12px;";
+        body.appendChild(qTopic);
 
         var tBtns = document.createElement("div");
         tBtns.className = "dock-pill-grid";
-        var bAttach = mkEl("button", "btn btn-sm btn-accent", "Attach In-Place & Open Trainer");
-        bAttach.dataset.tip = "Attach an autonomous Brain Trainer directly to the selected brain or project.";
-        bAttach.onclick = function () {
-          var val = ipSel.value;
-          if (!val || !base) return;
-          var payload = { focus_question: ipFocus.value.trim() || undefined };
-          if (val.indexOf("brain:") === 0) payload.source_brain_id = val.slice(6);
-          else if (val.indexOf("project:") === 0) payload.source_project = val.slice(8);
-          bAttach.disabled = true;
-          trInfo.textContent = "Attaching trainer directly to target brain…";
-          FG.api.trainerImportBrain(base, payload).then(function (r) {
-            bAttach.disabled = false;
-            if (!r || !r.ok) {
-              trInfo.textContent = "Attach error: " + ((r && r.error) || "failed");
-              return;
-            }
-            state.pendingTrainerPullKey = val;
-            try {
-              var saved = JSON.parse(localStorage.getItem("locira-trainer-form-v1") || "{}");
-              saved.topic = r.slug;
-              localStorage.setItem("locira-trainer-form-v1", JSON.stringify(saved));
-            } catch (_) {}
-            trInfo.textContent = "Attached in-place -> '" + r.slug + "' (" + (r.total_items || 0) + " items) ✓";
-            setUiMode(true);
-            openControlPanel("trainer");
-          });
-        };
-        var bOpenTr = mkEl("button", "btn btn-sm", "Open Full Trainer Logs \u2192");
-        bOpenTr.dataset.tip = "Open the full Trainer control panel with live cycle logs and configuration.";
+        var bOpenTr = mkEl("button", "btn btn-sm btn-accent", "✦ Open Brain Trainer →");
+        bOpenTr.dataset.tip = "Open the Simple 3-Step / Advanced Brain Trainer panel.";
         bOpenTr.onclick = function () {
-          setUiMode(true);
+          if (state.trainer) state.trainer.pendingTopic = qTopic.value.trim();
           openControlPanel("trainer");
         };
-        tBtns.appendChild(bAttach);
+        var aFullTr = document.createElement("a");
+        aFullTr.className = "btn btn-sm";
+        aFullTr.href = "/trainer/";
+        aFullTr.target = "_blank";
+        aFullTr.rel = "noopener";
+        aFullTr.textContent = "Full Screen ↗";
+        aFullTr.style.textDecoration = "none";
+        aFullTr.dataset.tip = "Open the full-page Brain Trainer Studio in a new tab.";
         tBtns.appendChild(bOpenTr);
+        tBtns.appendChild(aFullTr);
         body.appendChild(tBtns);
 
         if (base && FG.api.trainerStatus) {
           FG.api.trainerStatus(base).then(function (r) {
             if (!document.body.contains(trInfo)) return;
-            var list = (r && Array.isArray(r.trainers)) ? r.trainers : [];
-            var active = list.filter(function (t) { return t.running; });
-            if (!list.length) {
-              trInfo.textContent = "No trainer attached yet. Pick any brain above to retrain it directly in-place.";
-            } else if (active.length) {
-              trInfo.textContent = "Live: " + active.map(function (t) { return t.slug + " (cycle " + (t.cycle || 0) + ")"; }).join(", ");
-            } else {
-              trInfo.textContent = list.length + " trainer(s) configured (ready for in-place start).";
+            if (!r || !r.online) {
+              trInfo.textContent = "Trainer offline — open Brain Trainer or run ./trainer/run.sh";
+              return;
             }
+            var active = Array.isArray(r.active_jobs) ? r.active_jobs : [];
+            var libN = r.library_count || 0;
+            var llmN = Array.isArray(r.llm_servers) ? r.llm_servers.length : 0;
+            trInfo.textContent = active.length
+              ? ("Training " + active.length + " job(s) · " + libN + " pack(s) ready")
+              : ("Online · " + libN + " pack(s) in library · " + llmN + " LLM server(s)");
             trList.innerHTML = "";
-            list.slice(0, 6).forEach(function (t) {
+            active.slice(0, 4).forEach(function (j) {
               var row = document.createElement("div");
-              row.className = "dock-item-row" + (t.running ? " active" : "");
+              row.className = "dock-item-row active";
               var m = document.createElement("div");
               m.className = "dock-item-main";
-              m.appendChild(mkEl("div", "dock-item-name", (t.running ? "● " : "") + t.slug + (t.in_place ? " [IN-PLACE]" : "")));
-              var st = t.last_stats || {};
-              m.appendChild(mkEl("div", "dock-item-sub", "Cycle " + (t.cycle || 0) + " · " + (st.items || 0) + " items"));
+              m.appendChild(mkEl("div", "dock-item-name", "● " + (j.topic || j.brain_id)));
+              m.appendChild(mkEl("div", "dock-item-sub", (j.stage || "") + " · " + (j.pct || 0) + "%"));
               row.appendChild(m);
               var acts = document.createElement("div");
               acts.className = "dock-item-acts";
-              if (t.running) {
-                var bStop = mkEl("button", "dock-icon-btn", "Stop");
-                bStop.dataset.tip = "Stop this autonomous trainer loop.";
-                bStop.onclick = function () {
-                  FG.api.trainerStop(base, t.slug).then(function () { renderDockPopover("trainer"); });
-                };
-                acts.appendChild(bStop);
-              } else {
-                var bStart = mkEl("button", "dock-icon-btn btn-accent", "Start");
-                bStart.dataset.tip = "Start this autonomous trainer loop to research and enrich memories.";
-                bStart.onclick = function () {
-                  bStart.disabled = true;
-                  FG.api.trainerStart(base, { topic: t.slug }).then(function () { renderDockPopover("trainer"); });
-                };
-                acts.appendChild(bStart);
-              }
+              var bStop = mkEl("button", "dock-icon-btn", "Stop");
+              bStop.onclick = function () {
+                FG.api.trainerStopJob(base, j.id).then(function () { renderDockPopover("trainer"); });
+              };
+              acts.appendChild(bStop);
               row.appendChild(acts);
               trList.appendChild(row);
             });
           });
         } else {
-          trInfo.textContent = "Live server required for Brain Trainer status.";
+          trInfo.textContent = "Live server required for Brain Trainer.";
         }
       } else if (tabKey === "settings") {
         var modeRow = document.createElement("div");

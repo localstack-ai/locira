@@ -1,46 +1,64 @@
 # Brain Trainer Guide
 
-Train standalone, portable **sub-brain packs (`.ctxpack`)** without touching your live Main Brain (`~/.locira`), or retrain any existing brain in place.
+Build **100% offline, self-contained `.ctxpack` domain brains** from any topic, local notes, or training-time web research — without touching your live personal brains (`~/.locira/`).
 
-## Quick Start (UI)
+## Quick Start
 
-1. Open `http://127.0.0.1:8777` → bottom dock **`Trainer`** (or **`Brains` → `Retrain`** to train an existing brain in place).
-2. Pick a topic, preset (`food`, `world`), or **`Ask a Research Question`** (auto-builds a curriculum from web search).
-3. Pick a **Research Style** (`exact`, `balanced`, `creative`, `frontier`, or `auto`) and **Model**.
-4. Keep **`Auto-Plug`** unchecked to stay isolated, then click **`▶ Start Trainer`**.
-5. Click **`👁 View Live in 3D`** to watch, or **`⚡ Add Pack to Main Brain`** (`Sub-Brain Plugin` or `Merge`) when ready.
+### Inside Locira (Recommended)
+1. Open `http://127.0.0.1:8777` and click **`Trainer`** in the bottom dock (or the **`Trainer`** tab in the right-side Control Panel — available in both Simple and Advanced UI modes).
+2. For a roomy full-screen view, click **`↗ Full View`** or visit **`http://127.0.0.1:8777/trainer/`**.
+3. Locira automatically starts the trainer sidecar (`trainer/server.py` on `:8795`) on demand, or reuses it if it is already running.
 
-## Quick Start (CLI)
+### Standalone CLI
+```bash
+./trainer/run.sh
+```
+Open `http://127.0.0.1:8795/`.
+
+---
+
+## Simple 3-Step Mode (Default)
+
+1. **Enter a topic** (or pick a quick chip: `Coding`, `Math`, `Medicine`, `Physics`, `Ham Radio`).
+2. **Confirm your LLM endpoint & model** (auto-discovered from running local servers).
+3. **Pick a Training Style** (and optionally paste or drag-and-drop `.md`/`.txt` notes), then click **`✦ Train Brain`**:
+   - **Fast** (~40 memories, ~2–4 min): Quick `M9` compact fact cards with Sleep off.
+   - **Offline Mastery (Recommended — `M9`):** Compact standalone `pfc`/`neocortex` cards (`<= 1,020` chars for fast `<180 ms` ONNX reranking), strict anti-pointer rewriting, zero bulk `amygdala` spam, and Sleep off to preserve fresh `trust=1.0`.
+   - **Deep Research** (~180 memories, multi-cycle): Multi-query web research using `M7_curiosity_dream` with Hook → DeepRef graph links and Sleep consolidation.
+
+## Advanced Power-User Mode
+
+Toggle **`Advanced`** inside Brain Trainer to unlock:
+
+- **Sandbox Engine:**
+  - `Local Isolated Sandbox (Instant)` — zero setup; runs inside `trainer/runs/`.
+  - `Docker + Pi Coding Agent` — runs `@mariozechner/pi-coding-agent` inside a resource-capped container with `pi-websearch-ext.mjs` and the `locira-brain-builder` skill. Build with:
+    ```bash
+    docker build -t locira-brain-trainer:latest trainer/sandbox/
+    ```
+    *(Or click **Build Docker Image** in Advanced Mode. An existing `callosa-brain-trainer:latest` image is also reused automatically if present.)*
+- **Training-Time Websearch:** Toggle off to train strictly from local notes/model knowledge. Supports `Auto Free (Wikipedia / EuropePMC / arXiv / DDG)` (no key needed), `SearXNG`, `Brave Search`, `Tavily`, and `Exa`.
+- **Memory Architecture:** Select any method `M1`–`M10` (`M9_scaled_error_driven_facts` recommended default; `M10_web_researched_mastery` for web-researched offline mastery), target memories, temperature, custom brain ID, **Strict Anti-Pointer Rewriting**, **Link Hook → DeepRef Graph**, and **Run Locira Sleep Consolidation**.
+
+### No Hollow Pointers — Preserve Operational Links
+- Hollow stubs like *"check the docs"*, *"refer to the manual"*, or *"see the chart"* are automatically rewritten into complete offline facts with embedded formulas, numbers, and tables.
+- Actionable operational endpoints (local LAN IPs/ports, API endpoints, dashboards, web tools, curated lists) are preserved intact with tokens/passwords scrubbed.
+
+## Pipeline Stages & Brains Library
+
+Every run streams live progress via Server-Sent Events across 6 stages:
+1. **Sandbox** → 2. **Research** → 3. **Distill** → 4. **Link & Sleep** → 5. **Audit** → 6. **Export**
+
+Finished bundles are stored under `trainer/packs/<slug>/` (`<slug>.ctxpack`, `genesis.json`, `memories.jsonl`, `brain_db/`). Existing legacy `.ctxpack` + `.meta.json` packs also appear in the **Brains Library**.
+
+Install any pack into live Locira with one click as either:
+- **Sub-Brain Plugin** (default — tag-routed isolated layer visible right in the 3D Living Brain)
+- **Merge** (imports directly into the currently active brain/project)
+
+## Portable Builder Skill
+
+Other coding agents can follow the same rules via [`.agents/skills/locira-brain-builder/SKILL.md`](../.agents/skills/locira-brain-builder/SKILL.md) and audit any brain with:
 
 ```bash
-./trainer/train.sh food --daemon
-./trainer/status.sh food
-./trainer/plug.sh food              # add as sub-brain plugin (or append: merge)
-./trainer/stop.sh food              # safe pause; restarts resume where you left off
-
-# Freeform research question
-./trainer/train.sh --question "Formal verification for distributed consensus" --research-profile exact --daemon
-# Nightly schedule only
-./trainer/train.sh food --schedule 22:00-07:00 --daemon
+python3 .agents/skills/locira-brain-builder/scripts/audit_brain.py --db <path/to/brain.db>
 ```
-
-## Research Styles & Depth
-
-| Style | Temp | Sleep Temp | Default Depth | Best For |
-| :--- | :---: | :---: | :--- | :--- |
-| `exact` | `0.15` | `0.10` | `practical` | Math, proofs, code specs |
-| `balanced` | `0.35` | `0.15` | `practical` | Applied skills, engineering |
-| `creative` | `0.70` | `0.25` | `deep` | Cross-domain synthesis |
-| `frontier` | `0.90` | `0.35` | `unlimited` | Theory & open research |
-
-- **Curiosity depth:** `practical` (stays broad, `1`-hop cap), `deep` (focused follow-ups), `unlimited` (recursive deep dives).
-- **Retrain in place:** pass `--target-locira-home <dir>`.
-- **Common flags:** `--question`, `--research-profile`, `--model`, `--endpoint`, `--study-minutes 10`, `--max-turns 40`, `--max-cycles 0`, `--schedule HH:MM-HH:MM`, `--plan-only`, `--daemon`.
-
-## Key Files & Reset
-
-- `trainer/brains/<topic>/` — isolated workspace & `state.json` (survives stop/restart)
-- `trainer/packs/<topic>.ctxpack` — portable pack archive
-- `trainer/arxiv_reader.py` — verifies arXiv papers & equations directly
-- **Clean reset:** `./trainer/stop.sh <topic> && rm -rf trainer/brains/<topic> trainer/packs/<topic>.*` (restart `locira-ui` if it was viewing that brain).
-- **Defaults:** save preferred settings in the UI (`★ Save Default` → `~/.locira/defaults/trainer.json`).

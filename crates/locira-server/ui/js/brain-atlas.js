@@ -976,9 +976,34 @@
 
   FG.scene = {
     BrainAtlas: function (canvas, callbacks) {
-      var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: "low-power" });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(window.innerWidth, window.innerHeight);
+      var started = false;
+      var contextLost = false;
+      canvas.addEventListener("webglcontextlost", function (e) {
+        e.preventDefault();
+        contextLost = true;
+        renderer.setAnimationLoop(null);
+        console.warn("Brain Atlas WebGL context lost; paused rendering.");
+      });
+      canvas.addEventListener("webglcontextrestored", function () {
+        contextLost = false;
+        console.info("Brain Atlas WebGL context restored.");
+        if (started && !document.hidden) renderer.setAnimationLoop(renderLoop);
+      });
+      document.addEventListener("visibilitychange", function () {
+        if (!started) return;
+        if (document.hidden || contextLost) {
+          renderer.setAnimationLoop(null);
+        } else {
+          markActive();
+          renderer.setAnimationLoop(renderLoop);
+        }
+      });
+      window.addEventListener("pagehide", function () {
+        renderer.setAnimationLoop(null);
+      });
 
       var scene = new THREE.Scene();
       scene.background = new THREE.Color(0x030611);
@@ -1619,6 +1644,7 @@
       }
 
       function renderLoop() {
+        if (document.hidden || contextLost) return;
         var nowMs = performance.now();
         var dt = clock.getDelta();
         var elapsed = clock.elapsedTime;
@@ -2382,7 +2408,10 @@
             searchFocusActive: searchFocusActive,
           };
         },
-        start: function () { renderer.setAnimationLoop(renderLoop); },
+        start: function () {
+          started = true;
+          if (!document.hidden && !contextLost) renderer.setAnimationLoop(renderLoop);
+        },
       };
     },
   };

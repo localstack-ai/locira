@@ -5,8 +5,6 @@
   var $ = H.$;
   var state = H.state;
   var SETTINGS_KEY = H.SETTINGS_KEY;
-  var TRAINER_FORM_KEY = H.TRAINER_FORM_KEY;
-  var RESEARCH_PROFILE_PRESETS = H.RESEARCH_PROFILE_PRESETS;
   function applyActiveLayers() { return H.applyActiveLayers && H.applyActiveLayers.apply(this, arguments); }
   function invokeCuriosityCycle() { return H.invokeCuriosityCycle && H.invokeCuriosityCycle.apply(this, arguments); }
   function loadBrain() { return H.loadBrain && H.loadBrain.apply(this, arguments); }
@@ -16,7 +14,6 @@
   function refreshBrainsList() { return H.refreshBrainsList && H.refreshBrainsList.apply(this, arguments); }
   function refreshProjectsList() { return H.refreshProjectsList && H.refreshProjectsList.apply(this, arguments); }
   function setFiringStatus() { return H.setFiringStatus && H.setFiringStatus.apply(this, arguments); }
-  function slugifyQuestionJs() { return H.slugifyQuestionJs && H.slugifyQuestionJs.apply(this, arguments); }
   function startSleepLogPolling() { return H.startSleepLogPolling && H.startSleepLogPolling.apply(this, arguments); }
   function stopSleepLogPolling() { return H.stopSleepLogPolling && H.stopSleepLogPolling.apply(this, arguments); }
   function switchBrain() { return H.switchBrain && H.switchBrain.apply(this, arguments); }
@@ -24,7 +21,6 @@
     function setOpsTabActive(tab) {
       if (state.opsPollTimer) { clearTimeout(state.opsPollTimer); state.opsPollTimer = null; }
       if (state.pokeLogTimer) { clearTimeout(state.pokeLogTimer); state.pokeLogTimer = null; }
-      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
       state.opsTab = tab;
       [
         ["tabOpsPokes", "pokes"],
@@ -32,7 +28,6 @@
         ["tabOpsSelf", "self"],
         ["tabOpsSim", "sim"],
         ["tabOpsRsi", "rsi"],
-        ["tabOpsTrainer", "trainer"],
       ].forEach(function (pair) {
         var el = $(pair[0]);
         if (el) el.classList.toggle("btn-accent", pair[1] === tab);
@@ -586,1211 +581,502 @@
       }
     }
 
-    function saveTrainerForm() {
-      try { localStorage.setItem(TRAINER_FORM_KEY, JSON.stringify(state.trainerForm)); } catch (_) {}
-    }
-
-    function activeTrainerTopic() {
-      var tf = state.trainerForm;
-      if (tf.topic === "__custom__") {
-        return (tf.customTopic || "").trim() || "food";
-      }
-      if (tf.topic === "__question__") {
-        return slugifyQuestionJs(tf.question) || "question-research";
-      }
-      return (tf.topic || "").trim() || "food";
-    }
-
     function renderTrainerTab(base, body, st) {
-      if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
+      if (!state.trainer) {
+        state.trainer = { preset: "offline_mastery", advMode: false, jobId: null, sse: null, lastStatus: null, pendingTopic: "" };
+      }
+      var tr = state.trainer;
+      if (tr.sse) { try { tr.sse.close(); } catch (_) {} tr.sse = null; }
       body.innerHTML = "";
-      if (st) st.textContent = "Loading Brain Trainer status…";
-      var manualTopicPick = false;
 
-      var modeBar = document.createElement("div");
-      modeBar.style.cssText = "display:flex;gap:6px;margin-bottom:8px;";
-      var bModeNew = mkEl("button", "btn btn-sm btn-accent", "✨ New Brain");
-      bModeNew.id = "trModeNewBtn";
-      var bModeExisting = mkEl("button", "btn btn-sm", "🧠 Existing");
-      bModeExisting.id = "trModeExistingBtn";
-      modeBar.appendChild(bModeNew);
-      modeBar.appendChild(bModeExisting);
-      body.appendChild(modeBar);
-
-      var statusCard = mkEl("div", "ops-card");
-      var badgeRow = document.createElement("div");
-      badgeRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;";
-      var leftBadge = document.createElement("div");
-      leftBadge.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:600;color:#f8fafc;";
-      var statusDot = document.createElement("span");
-      statusDot.id = "trStatusDot";
-      statusDot.className = "poke-live-dot hidden";
-      var statusLbl = document.createElement("span");
-      statusLbl.id = "trStatusLabel";
-      statusLbl.textContent = "Checking…";
-      leftBadge.appendChild(statusDot);
-      leftBadge.appendChild(statusLbl);
-      badgeRow.appendChild(leftBadge);
-      statusCard.appendChild(badgeRow);
-      var metaLine = mkEl("div", "ops-card-meta", "Loading stats…");
-      metaLine.id = "trStatsMeta";
-      statusCard.appendChild(metaLine);
-
-      var btnRow = document.createElement("div");
-      btnRow.className = "ops-card-actions";
-      btnRow.style.marginTop = "6px";
-      var bStart = mkEl("button", "btn btn-sm btn-accent", "▶ Start");
-      bStart.id = "btnTrStart";
-      bStart.setAttribute("data-tip", "Start Trainer|Launches or resumes the background Brain Trainer for the selected question or topic.");
-      var bStop = mkEl("button", "btn btn-sm", "■ Stop");
-      bStop.id = "btnTrStop";
-      bStop.setAttribute("data-tip", "Stop Trainer|Cleanly stops the active trainer after saving progress; restarting resumes where it left off.");
-      var bViewLive = mkEl("button", "btn btn-sm btn-accent", "👁 3D");
-      bViewLive.id = "btnTrViewLive";
-      bViewLive.setAttribute("data-tip", "View Standalone Brain Live in 3D|Switches the 3D Living Brain directly to this isolated trainer workspace.");
-      var bPlug = mkEl("button", "btn btn-sm", "⚡ Add Pack");
-      bPlug.id = "btnTrPlug";
-      bPlug.setAttribute("data-tip", "Add Trained Pack|Installs the latest standalone .ctxpack into your active Main Brain.");
-      var bRefresh = mkEl("button", "btn btn-sm", "↻");
-      bRefresh.id = "btnTrRefresh";
-      btnRow.appendChild(bStart);
-      btnRow.appendChild(bStop);
-      btnRow.appendChild(bViewLive);
-      btnRow.appendChild(bPlug);
-      btnRow.appendChild(bRefresh);
-      statusCard.appendChild(btnRow);
-      var quickModelBar = document.createElement("div");
-      quickModelBar.style.cssText = "display:flex;flex-direction:column;gap:5px;margin-top:6px;";
-      var qmSummary = mkEl("span", "ops-card-meta", "Model: loading…");
-      qmSummary.id = "trActiveModelSummary";
-      qmSummary.style.cssText = "display:block;width:100%;overflow-wrap:anywhere;line-height:1.3;";
-      var qmBtnRow = document.createElement("div");
-      qmBtnRow.className = "model-probe-bar";
-      qmBtnRow.style.margin = "0";
-      var btnQuickDet = mkEl("button", "btn btn-sm", "⚡ Detect Local");
-      btnQuickDet.id = "btnTrQuickDetect";
-      var btnQuickTest = mkEl("button", "btn btn-sm", "Test Model");
-      btnQuickTest.id = "btnTrQuickTest";
-      var btnQuickDef = mkEl("button", "btn btn-sm", "★ Save Default");
-      btnQuickDef.id = "btnTrQuickSaveDefault";
-      btnQuickDef.setAttribute("data-tip", "Save Trainer Config as Default|Saves the current Trainer endpoint, model, and sampling config to ~/.locira/defaults/trainer.json.");
-      qmBtnRow.appendChild(btnQuickDet);
-      qmBtnRow.appendChild(btnQuickTest);
-      qmBtnRow.appendChild(btnQuickDef);
-      quickModelBar.appendChild(qmSummary);
-      quickModelBar.appendChild(qmBtnRow);
-      statusCard.appendChild(quickModelBar);
-      body.appendChild(statusCard);
-
-      var simpleNewPane = mkEl("div", "ops-card");
-      simpleNewPane.id = "trSimpleNewPane";
-      simpleNewPane.innerHTML =
-        "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;'>" +
-          "<span style='font-weight:600;font-size:12px;'>1. Brain Name <span style='font-weight:400;opacity:0.7;'>(optional)</span></span>" +
-          "<span id='trSimpleSlugHint' style='font-size:10.5px;color:#94a3b8;'></span>" +
-        "</div>" +
-        "<input id='trSimpleName' type='text' placeholder='e.g. Rocket Propulsion (auto-named if blank)' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;margin-bottom:8px;' />" +
-        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>2. What should this brain learn?</div>" +
-        "<textarea id='trSimpleGoal' rows='2' placeholder='Topic or research question — e.g. How does regenerative cooling work in methalox nozzles?' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;margin-bottom:8px;'></textarea>" +
-        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>3. Style</div>" +
-        "<div id='trSimpleStyleBar' style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:8px;'>" +
-          "<button type='button' class='btn btn-sm' data-style='exact'>Exact<br><span style='font-size:9.5px;opacity:0.75;'>Math/Code</span></button>" +
-          "<button type='button' class='btn btn-sm btn-accent' data-style='balanced'>Balanced<br><span style='font-size:9.5px;opacity:0.75;'>Practical</span></button>" +
-          "<button type='button' class='btn btn-sm' data-style='creative'>Creative<br><span style='font-size:9.5px;opacity:0.75;'>Synthesis</span></button>" +
-          "<button type='button' class='btn btn-sm' data-style='frontier'>Frontier<br><span style='font-size:9.5px;opacity:0.75;'>Theory</span></button>" +
-        "</div>" +
-        "<div style='font-weight:600;font-size:12px;margin-bottom:4px;'>4. Starter Seeds <span style='font-weight:400;opacity:0.7;'>(optional, 1 per line)</span></div>" +
-        "<textarea id='trSimpleSeeds' rows='2' placeholder='Optional starter questions (one per line) — leave blank to auto-seed' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;margin-bottom:8px;'></textarea>" +
-        "<div class='ops-card-actions'>" +
-          "<button id='btnTrSimpleStart' type='button' class='btn btn-sm btn-accent'>▶ Start Training</button>" +
-          "<button id='btnTrSimplePlanOnly' type='button' class='btn btn-sm'>🌱 Seed &amp; Plan Only</button>" +
-        "</div>";
-      body.appendChild(simpleNewPane);
-
-      var simpleExistingPane = document.createElement("div");
-      simpleExistingPane.id = "trSimpleExistingPane";
-      simpleExistingPane.className = "hidden";
-
-      var chipsCard = mkEl("div", "ops-card");
-      chipsCard.innerHTML =
-        "<div class='ops-card-title' style='margin-bottom:6px;'>Trainers &amp; Workspaces</div>" +
-        "<div id='trChipsWrap' style='display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;'></div>" +
-        "<div style='display:flex;gap:6px;align-items:center;'>" +
-          "<input id='trQuickSeedInput' type='text' placeholder='Drop a new curiosity seed into selected trainer…' style='flex:1;min-width:0;' />" +
-          "<button id='btnTrQuickSeed' type='button' class='btn btn-sm'>🌱 +Seed</button>" +
-        "</div>";
-      simpleExistingPane.appendChild(chipsCard);
-
-      var pullCard = mkEl("div", "ops-card");
-      pullCard.innerHTML =
-        "<div class='ops-card-title' style='margin-bottom:4px;'>Retrain Existing Brain In-Place</div>" +
-        "<div class='ops-card-meta' style='margin-bottom:6px;'>Attach the Trainer directly to a real profile brain or sub-brain without cloning.</div>" +
-        "<div class='set-row'>" +
-          "<span>Target Brain</span>" +
-          "<select id='trPullBrainSelect'><option value=''>Loading brains &amp; projects…</option></select>" +
-        "</div>" +
-        "<div class='set-row'>" +
-          "<span>Focus Goal (optional)</span>" +
-          "<input id='trPullFocusInput' type='text' placeholder='Optional direction or question to add' />" +
-        "</div>" +
-        "<div class='set-row'>" +
-          "<span>Slug (optional)</span>" +
-          "<input id='trPullTargetSlug' type='text' placeholder='Defaults to source name' />" +
-        "</div>" +
-        "<div class='ops-card-actions' style='margin-top:6px;'>" +
-          "<button id='btnTrPullBrain' type='button' class='btn btn-sm btn-accent'>Attach Brain In-Place</button>" +
-        "</div>" +
-        "<div id='trPullStatus' class='set-status' style='margin-top:4px;'></div>";
-      simpleExistingPane.appendChild(pullCard);
-      body.appendChild(simpleExistingPane);
-
-      var advDetails = document.createElement("details");
-      advDetails.id = "trAdvDetails";
-      advDetails.style.cssText = "margin-bottom:8px;";
-      var advSummary = document.createElement("summary");
-      advSummary.textContent = "⚙ Advanced Settings — Model, Sampling, Cadence, Schedule";
-      advSummary.style.cssText = "cursor:pointer;font-size:12px;font-weight:600;padding:8px 10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:10px;color:#cbd5e1;user-select:none;";
-      advDetails.appendChild(advSummary);
-
-      var formCard = mkEl("div", "ops-card");
-      formCard.style.marginTop = "6px";
-      formCard.innerHTML =
-        "<div class='ops-card-title' style='margin-bottom:6px;'>Trainer Configuration (Hermes + Local Model)</div>" +
-        "<div class='set-row' data-tip='Topic or Research Question|Choose ✨ Ask a Research Question to have the trainer survey the web, write its own curriculum, seed curiosity, and begin studying — or pick an existing preset / Custom Topic.'>" +
-          "<span>Topic / Mode</span>" +
-          "<select id='trTopicSelect'><option value='__question__'>✨ Ask a Research Question (Auto-Curriculum)…</option><option value='food'>food — Food (Expert Dietitian &amp; Chef)</option><option value='__custom__'>Custom Topic…</option></select>" +
-        "</div>" +
-        "<div id='trQuestionRow' class='hidden' style='padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>" +
-          "<div class='set-row' style='padding:0 0 4px 0;border-bottom:0;' data-tip='Autonomous Research Question|Type any question or open research goal. On start, the trainer surveys the web, writes its own structured curriculum JSON, anchors the question as a pinned goal, seeds opening curiosity gaps, and begins studying.|tip:Pick Research Style = Frontier for bold physics/theory, Creative for synthesis, Balanced for practical skills, or Exact for math/code.'>" +
-            "<span>Research Question / Goal</span>" +
-            "<span id='trQuestionSlugHint' style='font-size:10.5px;color:#94a3b8;'></span>" +
-          "</div>" +
-          "<textarea id='trQuestion' rows='3' placeholder='e.g. How might quantum entanglement and holographic duality explain spacetime emergence?' style='width:100%;box-sizing:border-box;background:rgba(255,255,255,0.08);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical;'></textarea>" +
-        "</div>" +
-        "<div id='trCustomTopicRow' class='set-row hidden' data-tip='Custom Topic Name|Enter any domain name (e.g. woodworking, sourdough, python-async). A structured curriculum is auto-generated on first run.'>" +
-          "<span>Custom Topic</span>" +
-          "<input id='trCustomTopic' type='text' placeholder='e.g. woodworking, longevity, rust' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Research Style Preset|Selects recommended Temperature, Top-P, Top-K, Sleep Temp, and Curiosity Depth for the domain. You can still tweak any number below afterward.|options:Exact (T=0.15) for math/code proofs; Balanced (T=0.35) for applied crafts; Creative (T=0.70) for synthesis; Frontier (T=0.90) for cutting-edge theory; Auto lets Phase-0 or topic JSON decide.'>" +
-          "<span>Research Style</span>" +
-          "<select id='trResearchProfile'>" +
-            "<option value='auto'>Auto (Match Question / Topic)</option>" +
-            "<option value='exact'>Exact — Math / Code / Proofs (T=0.15)</option>" +
-            "<option value='balanced'>Balanced — Applied Skills (T=0.35)</option>" +
-            "<option value='creative'>Creative — Synthesis (T=0.70)</option>" +
-            "<option value='frontier'>Frontier — Cutting-Edge Theory (T=0.90)</option>" +
-          "</select>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Study Temperature (0.0–2.0)|Controls randomness and exploration width while Hermes researches and reasons.|up:More creative leaps, diverse hypotheses, and novel analogies (0.70–0.95 recommended for frontier theory).|down:More deterministic, precise, step-by-step derivations (0.10–0.25 recommended for math, code, and exact specs).|tip:Leave blank for Auto (inherits Research Style / topic preset).'>" +
-          "<span>Study Temperature</span>" +
-          "<input id='trTemp' type='number' min='0' max='2' step='0.05' placeholder='Auto' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Top-P / Nucleus Sampling (0.05–1.0)|Restricts token choices to the smallest vocabulary set whose cumulative probability reaches Top-P.|up:Allows wider, less common phrasing and creative conceptual leaps (0.95 for Creative/Frontier).|down:Tightens wording to high-confidence tokens only (0.80–0.90 for Exact/Balanced).|tip:Works alongside Temperature; leave blank for Auto.'>" +
-          "<span>Top-P (Nucleus Sampling)</span>" +
-          "<input id='trTopP' type='number' min='0.05' max='1' step='0.05' placeholder='Auto' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Top-K Cap (0–500)|Caps how many highest-probability next tokens the sampler may consider at each step (0 omits the cap so the server default applies).|up:Broadens vocabulary and exploratory associative branches (60–80 for Creative/Frontier).|down:Keeps word choice focused and low-variance (20–40 for Exact/Balanced).|tip:Sent in Hermes extra_body alongside Temperature and Top-P.'>" +
-          "<span>Top-K Token Cap</span>" +
-          "<input id='trTopK' type='number' min='0' max='500' step='5' placeholder='Auto' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Sleep Temperature (0.0–1.5)|Sampling temperature used during Locira Sleep consolidation when extracting atomic facts, distilling playbooks, and merging duplicates.|up:Slightly looser abstract synthesis and cross-domain linking during Sleep dreaming (0.25–0.35).|down:Crisp, strictly faithful compression with near-zero hallucinated drift (0.10–0.15).|tip:Keep Sleep Temp lower than Study Temp so creative exploration gets distilled accurately.'>" +
-          "<span>Sleep Consolidation Temp</span>" +
-          "<input id='trSleepTemp' type='number' min='0' max='1.5' step='0.05' placeholder='Auto' />" +
-        "</div>" +
-        "<div class='model-probe-bar'>" +
-          "<button id='btnTrDetectModels' type='button' class='btn btn-sm btn-accent' data-tip='Auto-Detect Local Model Servers|Scans common local ports and identifies API types and served models.'>⚡ Detect Local</button>" +
-          "<select id='trDetectedSelect'><option value=''>Click ⚡ Detect Local to scan…</option></select>" +
-          "<span id='trApiTypeBadge' class='model-api-badge hidden'></span>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Server Endpoint|OpenAI-compatible or Ollama API endpoint for Hermes and Sleep consolidation (e.g. http://127.0.0.1:8000/v1).'>" +
-          "<span>API Endpoint</span>" +
-          "<div class='set-wide-row'>" +
-            "<input id='trEndpoint' type='text' placeholder='http://127.0.0.1:8000/v1' />" +
-            "<button id='btnTrFetchModels' type='button' class='btn btn-sm'>Probe</button>" +
-          "</div>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Model Selector|Choose a detected/probed model or type any model ID served by your endpoint.'>" +
-          "<span>Model</span>" +
-          "<div class='set-wide-row'>" +
-            "<input id='trModel' type='text' list='trModelList' placeholder='Qwen4-35B-A3B-Unbound' />" +
-            "<datalist id='trModelList'></datalist>" +
-            "<button id='btnTrTestModel' type='button' class='btn btn-sm'>Test Model</button>" +
-          "</div>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Available Endpoint Models|Quick dropdown populated from Detect Local or Probe.'>" +
-          "<span>Served Models</span>" +
-          "<select id='trModelSelect'><option value=''>Click Detect or Probe to load models…</option></select>" +
-        "</div>" +
-        "<div id='trModelTestStatus' class='model-status-line'></div>" +
-        "<div class='set-row' data-tip='Hermes Reasoning Effort|Controls thinking depth per study turn (max/xhigh recommended for deep research).'>" +
-          "<span>Reasoning Effort</span>" +
-          "<select id='trReasoning'>" +
-            "<option value='max'>max (Deepest)</option>" +
-            "<option value='xhigh'>xhigh</option>" +
-            "<option value='high'>high</option>" +
-            "<option value='medium'>medium</option>" +
-            "<option value='low'>low</option>" +
-            "<option value='minimal'>minimal</option>" +
-            "<option value='none'>none</option>" +
-          "</select>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Curiosity Depth Cap|Auto follows Research Style / topic preset; Practical keeps applied skills at 1-hop breadth-first; Deep allows 1 mechanistic follow-up; Unlimited dives freely into fundamental theory.'>" +
-          "<span>Curiosity Depth</span>" +
-          "<select id='trCuriosityDepth'>" +
-            "<option value='auto'>Auto (Match Style / Topic)</option>" +
-            "<option value='practical'>Practical (1-hop, breadth-first)</option>" +
-            "<option value='deep'>Deep (Focused follow-ups)</option>" +
-            "<option value='unlimited'>Unlimited (Deep Physics / Theory)</option>" +
-          "</select>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Study Minutes Per Cycle|How long Hermes searches the web and deeply thinks before running a full Locira Sleep cycle.'>" +
-          "<span>Study Minutes / Cycle</span>" +
-          "<input id='trStudyMin' type='number' min='0.5' max='240' step='0.5' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Max Turns Per Cycle|Maximum Hermes tool/reasoning turns allowed in one study session.'>" +
-          "<span>Max Turns / Cycle</span>" +
-          "<input id='trMaxTurns' type='number' min='1' max='200' step='1' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Cooldown Between Cycles (Seconds)|Short pause after Sleep + Sync before starting the next study cycle.'>" +
-          "<span>Cooldown (Seconds)</span>" +
-          "<input id='trCooldown' type='number' min='0' max='3600' step='5' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Max Cycles (0 = Continuous)|Set to 0 to keep training every cycle until you press Stop, or enter a fixed cycle count.'>" +
-          "<span>Max Cycles (0 = Forever)</span>" +
-          "<input id='trMaxCycles' type='number' min='0' max='10000' step='1' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Nightly Schedule Window|Optional local HH:MM-HH:MM window (e.g. 22:00-07:00). Leave blank to train anytime until stopped.'>" +
-          "<span>Nightly Schedule</span>" +
-          "<input id='trSchedule' type='text' placeholder='Blank = always, or 22:00-07:00' />" +
-        "</div>" +
-        "<div class='set-row' data-tip='Main Brain Integration|Sub-Brain Plugin installs into an isolated tag-routed sub-brain; Merge writes directly into your active Main Brain.'>" +
-          "<span>Main Brain Plug Mode</span>" +
-          "<select id='trPlugMode'>" +
-            "<option value='sub-brain'>Sub-Brain Plugin (Tag-Routed)</option>" +
-            "<option value='merge'>Merge Directly</option>" +
-          "</select>" +
-        "</div>" +
-        "<div class='set-row' data-tip='Auto-Plug After Each Sleep|Off (default) trains completely separately in trainer/packs/ until you click Add Pack to Main Brain.'>" +
-          "<span>Auto-Plug Every Cycle (Off = Standalone)</span>" +
-          "<input id='trAutoPlug' type='checkbox' />" +
-        "</div>" +
-        "<div class='set-btn-row' style='margin-top:8px;flex-wrap:wrap;'>" +
-          "<button id='btnTrSaveDefaults' type='button' class='btn btn-sm btn-accent' data-tip='Save Trainer Defaults|Persists this endpoint, model, style, sampling, cadence, and schedule as server-side defaults (~/.locira/defaults/trainer.json).'>★ Save Trainer Config as Default</button>" +
-          "<button id='btnTrLoadDefaults' type='button' class='btn btn-sm' data-tip='Load Saved Defaults|Reloads your saved server-side Trainer defaults into this form.'>↺ Load Saved Default</button>" +
-          "<button id='btnTrResetDefaults' type='button' class='btn btn-sm' data-tip='Reset Trainer Defaults|Deletes saved Trainer defaults and restores built-in values.'>↺ Reset Trainer Defaults</button>" +
-        "</div>" +
-        "<div id='trDefaultsStatus' class='set-status' style='margin-top:4px;'></div>";
-      advDetails.appendChild(formCard);
-      body.appendChild(advDetails);
-
-      var logDetails = document.createElement("details");
-      logDetails.id = "trLogDetails";
-      logDetails.style.cssText = "margin-bottom:8px;";
-      var logSummary = document.createElement("summary");
-      logSummary.textContent = "📜 Live Trainer Log";
-      logSummary.style.cssText = "cursor:pointer;font-size:12px;font-weight:600;padding:8px 10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:10px;color:#cbd5e1;user-select:none;";
-      logDetails.appendChild(logSummary);
-      var termWrap = document.createElement("div");
-      termWrap.className = "poke-term-wrap";
-      termWrap.style.marginTop = "6px";
-      termWrap.innerHTML =
-        "<div class='poke-term-head'>" +
-          "<span><span id='trTermDot' class='poke-live-dot hidden'></span>Trainer Monitor (<span id='trTermTopic'>food</span>)</span>" +
-          "<span class='poke-term-btns'>" +
-            "<label style='display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#94a3b8;cursor:pointer;'><input id='trAutoScroll' type='checkbox' checked />Auto-scroll</label>" +
-            "<button id='btnTrExpandLog' type='button' class='btn btn-sm'>⤢ Expand</button>" +
-            "<button id='btnTrPopoutLog' type='button' class='btn btn-sm'>↗ Pop Out</button>" +
-            "<button id='btnTrCopyLog' type='button' class='btn btn-sm'>Copy</button>" +
-          "</span>" +
-        "</div>" +
-        "<pre id='trLogBox' class='poke-term' style='min-height:170px;max-height:260px;'>Loading trainer log…</pre>";
-      logDetails.appendChild(termWrap);
-      body.appendChild(logDetails);
-
-      var trainerTabMode = "new";
-      function setTrainerTabMode(mode) {
-        trainerTabMode = mode === "existing" ? "existing" : "new";
-        if ($("trModeNewBtn")) $("trModeNewBtn").classList.toggle("btn-accent", trainerTabMode === "new");
-        if ($("trModeExistingBtn")) $("trModeExistingBtn").classList.toggle("btn-accent", trainerTabMode === "existing");
-        if ($("trSimpleNewPane")) $("trSimpleNewPane").classList.toggle("hidden", trainerTabMode !== "new");
-        if ($("trSimpleExistingPane")) $("trSimpleExistingPane").classList.toggle("hidden", trainerTabMode !== "existing");
-      }
-      if ($("trModeNewBtn")) $("trModeNewBtn").onclick = function () { setTrainerTabMode("new"); };
-      if ($("trModeExistingBtn")) $("trModeExistingBtn").onclick = function () { setTrainerTabMode("existing"); };
-
-      var tf = state.trainerForm;
-      function updateQuestionSlugHint() {
-        var hint = $("trQuestionSlugHint");
-        if (!hint) return;
-        var derived = slugifyQuestionJs(tf.question);
-        hint.textContent = derived ? ("slug: " + derived) : "type question to generate curriculum";
-      }
-      function syncFormToDom() {
-        if ($("trTopicSelect")) {
-          var sel = $("trTopicSelect");
-          var hasOpt = Array.from(sel.options).some(function (o) { return o.value === tf.topic; });
-          if (!hasOpt && tf.topic && tf.topic !== "__custom__" && tf.topic !== "__question__") {
-            var o = document.createElement("option");
-            o.value = tf.topic; o.textContent = tf.topic;
-            sel.insertBefore(o, sel.lastElementChild);
-          }
-          sel.value = tf.topic || "food";
-        }
-        if ($("trQuestionRow")) $("trQuestionRow").classList.toggle("hidden", tf.topic !== "__question__");
-        if ($("trQuestion")) $("trQuestion").value = tf.question || "";
-        updateQuestionSlugHint();
-        if ($("trCustomTopicRow")) $("trCustomTopicRow").classList.toggle("hidden", tf.topic !== "__custom__");
-        if ($("trCustomTopic")) $("trCustomTopic").value = tf.customTopic || "";
-        if ($("trResearchProfile")) $("trResearchProfile").value = tf.researchProfile || "auto";
-        if ($("trTemp")) $("trTemp").value = (tf.temperature !== undefined && tf.temperature !== null) ? String(tf.temperature) : "";
-        if ($("trTopP")) $("trTopP").value = (tf.topP !== undefined && tf.topP !== null) ? String(tf.topP) : "";
-        if ($("trTopK")) $("trTopK").value = (tf.topK !== undefined && tf.topK !== null) ? String(tf.topK) : "";
-        if ($("trSleepTemp")) $("trSleepTemp").value = (tf.sleepTemperature !== undefined && tf.sleepTemperature !== null) ? String(tf.sleepTemperature) : "";
-        if ($("trEndpoint")) $("trEndpoint").value = tf.endpoint || "http://127.0.0.1:8000/v1";
-        if ($("trModel")) $("trModel").value = tf.model || "Qwen4-35B-A3B-Unbound";
-        if ($("trReasoning")) $("trReasoning").value = tf.reasoning || "max";
-        if ($("trCuriosityDepth")) $("trCuriosityDepth").value = tf.curiosityDepth || "auto";
-        if ($("trStudyMin")) $("trStudyMin").value = String(tf.studyMinutes != null ? tf.studyMinutes : 10);
-        if ($("trMaxTurns")) $("trMaxTurns").value = String(tf.maxTurns != null ? tf.maxTurns : 40);
-        if ($("trCooldown")) $("trCooldown").value = String(tf.cooldownSecs != null ? tf.cooldownSecs : 15);
-        if ($("trMaxCycles")) $("trMaxCycles").value = String(tf.maxCycles != null ? tf.maxCycles : 0);
-        if ($("trSchedule")) $("trSchedule").value = tf.schedule || "";
-        if ($("trPlugMode")) $("trPlugMode").value = tf.plugMode || "sub-brain";
-        if ($("trAutoPlug")) $("trAutoPlug").checked = !!tf.autoPlug;
-        if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
-      }
-      function readDomToForm() {
-        if ($("trTopicSelect")) tf.topic = $("trTopicSelect").value;
-        if ($("trQuestion")) tf.question = $("trQuestion").value;
-        updateQuestionSlugHint();
-        if ($("trCustomTopic")) tf.customTopic = $("trCustomTopic").value;
-        if ($("trResearchProfile")) tf.researchProfile = $("trResearchProfile").value || "auto";
-        if ($("trTemp")) tf.temperature = $("trTemp").value.trim();
-        if ($("trTopP")) tf.topP = $("trTopP").value.trim();
-        if ($("trTopK")) tf.topK = $("trTopK").value.trim();
-        if ($("trSleepTemp")) tf.sleepTemperature = $("trSleepTemp").value.trim();
-        if ($("trEndpoint")) tf.endpoint = $("trEndpoint").value.trim();
-        if ($("trModel")) tf.model = $("trModel").value.trim();
-        if ($("trReasoning")) tf.reasoning = $("trReasoning").value;
-        if ($("trCuriosityDepth")) tf.curiosityDepth = $("trCuriosityDepth").value || "auto";
-        if ($("trStudyMin")) tf.studyMinutes = parseFloat($("trStudyMin").value) || 10;
-        if ($("trMaxTurns")) tf.maxTurns = parseInt($("trMaxTurns").value, 10) || 40;
-        if ($("trCooldown")) {
-          var cd = parseInt($("trCooldown").value, 10);
-          tf.cooldownSecs = isFinite(cd) ? cd : 15;
-        }
-        if ($("trMaxCycles")) {
-          var mc = parseInt($("trMaxCycles").value, 10);
-          tf.maxCycles = isFinite(mc) ? mc : 0;
-        }
-        if ($("trSchedule")) tf.schedule = $("trSchedule").value.trim();
-        if ($("trPlugMode")) tf.plugMode = $("trPlugMode").value;
-        if ($("trAutoPlug")) tf.autoPlug = !!$("trAutoPlug").checked;
-        if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
-        saveTrainerForm();
-      }
-      syncFormToDom();
-
-      function populateModelSelect(models) {
-        state.trainerModels = models || [];
-        var dl = $("trModelList");
-        var sel = $("trModelSelect");
-        if (dl) {
-          dl.innerHTML = "";
-          state.trainerModels.forEach(function (m) {
-            var opt = document.createElement("option");
-            opt.value = m;
-            dl.appendChild(opt);
-          });
-        }
-        if (sel) {
-          sel.innerHTML = "";
-          if (!state.trainerModels.length) {
-            var emptyOpt = document.createElement("option");
-            emptyOpt.value = ""; emptyOpt.textContent = "No models returned — type model ID above";
-            sel.appendChild(emptyOpt);
-          } else {
-            state.trainerModels.forEach(function (m) {
-              var opt = document.createElement("option");
-              opt.value = m; opt.textContent = m;
-              sel.appendChild(opt);
-            });
-            if (tf.model && state.trainerModels.indexOf(tf.model) !== -1) {
-              sel.value = tf.model;
-            }
-          }
-        }
-      }
-
-      var trPicker = null;
-      function fetchTrainerModels(quiet) {
-        readDomToForm();
-        var mp = H.modelPicker;
-        if (!quiet && st) st.textContent = "Probing " + tf.endpoint + "…";
-        if (trPicker && !quiet) trPicker.setStatus("Probing endpoint API type & served models…", "info");
-        var probePromise = (mp && mp.probe)
-          ? mp.probe(base, tf.endpoint, "auto")
-          : FG.api.trainerFetchModels(base, tf.endpoint);
-        probePromise.then(function (r) {
-          var modelIds = [];
-          if (r && Array.isArray(r.models)) {
-            modelIds = r.models.map(function (m) { return typeof m === "string" ? m : (m && m.id); }).filter(Boolean);
-          }
-          if (r && r.ok) {
-            if (mp && mp.upsertEndpoint && r.api_type) mp.upsertEndpoint(r);
-            if (trPicker && trPicker.updateBadge && r.api_type) trPicker.updateBadge(r);
-            if (r.api_base && $("trEndpoint") && r.api_base !== tf.endpoint) {
-              tf.endpoint = r.api_base;
-              $("trEndpoint").value = r.api_base;
-              saveTrainerForm();
-            }
-            populateModelSelect(modelIds);
-            if (modelIds.length && (!tf.model || !modelIds.includes(tf.model))) {
-              if (!tf.model) {
-                tf.model = modelIds[0];
-                if ($("trModel")) $("trModel").value = modelIds[0];
-                saveTrainerForm();
-              }
-            }
-            if (trPicker) {
-              trPicker.refreshSummary();
-              if (!quiet) {
-                trPicker.setStatus(
-                  "Detected " + (r.label || r.server_kind || "endpoint") + " [" + (r.api_type || "openai_compatible") + "] · " + modelIds.length + " model(s).",
-                  "ok"
-                );
-              }
-            }
-            if (!quiet && st) st.textContent = "Probed " + modelIds.length + " model(s) [" + (r.api_type || "ok") + "].";
-          } else {
-            if (trPicker && trPicker.updateBadge && r && r.api_type) trPicker.updateBadge(r);
-            if (trPicker && !quiet) trPicker.setStatus("Probe failed: " + ((r && r.error) || "unreachable"), "err");
-            if (!quiet && st) st.textContent = "Model probe error: " + ((r && r.error) || "unreachable");
-          }
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
       }
 
-      if ($("trQuestion")) {
-        $("trQuestion").oninput = function () {
-          tf.question = $("trQuestion").value;
-          updateQuestionSlugHint();
-          if ($("trTermTopic")) $("trTermTopic").textContent = activeTrainerTopic();
-        };
-      }
-      if ($("trResearchProfile")) {
-        $("trResearchProfile").onchange = function () {
-          var prof = $("trResearchProfile").value || "auto";
-          tf.researchProfile = prof;
-          var preset = RESEARCH_PROFILE_PRESETS[prof];
-          if (preset) {
-            tf.temperature = preset.temperature;
-            tf.topP = preset.topP;
-            tf.topK = preset.topK;
-            tf.sleepTemperature = preset.sleepTemperature;
-            tf.curiosityDepth = preset.curiosityDepth;
-          } else {
-            tf.temperature = "";
-            tf.topP = "";
-            tf.topK = "";
-            tf.sleepTemperature = "";
-            tf.curiosityDepth = "auto";
-          }
-          syncFormToDom();
-          saveTrainerForm();
-        };
+      var wrap = mkEl("div", "tr-panel");
+      wrap.innerHTML =
+        "<div class='tr-head'>" +
+          "<span class='tr-badge'>100% Offline &middot; Zero Hollow Pointers</span>" +
+          "<div class='tr-head-actions'>" +
+            "<label class='tr-adv-toggle' data-tip='Advanced Mode|Show Docker + Pi Agent sandbox, websearch providers, M1-M10 methods, and raw console logs.'><input id='trHudAdvChk' type='checkbox' /><span>Advanced</span></label>" +
+            "<button id='trHudRefreshBtn' type='button' class='btn btn-sm'>↻</button>" +
+            "<a href='/trainer/' target='_blank' rel='noopener' class='btn btn-sm' style='text-decoration:none;'>↗ Full View</a>" +
+          "</div>" +
+        "</div>" +
+        "<div id='trHudOfflineCard' class='ops-card hidden'>" +
+          "<div class='ops-card-title'>Brain Trainer service offline</div>" +
+          "<div class='ops-card-meta' id='trHudOfflineMsg'>Start <code>./trainer/run.sh</code> or click Retry to auto-launch.</div>" +
+          "<div class='ops-card-actions' style='margin-top:6px;'><button id='trHudRetryBtn' type='button' class='btn btn-sm btn-accent'>Retry</button></div>" +
+        "</div>" +
+        "<div class='ops-card'>" +
+          "<div class='tr-field'>" +
+            "<label for='trHudTopic'>1. What should this brain learn?</label>" +
+            "<input id='trHudTopic' type='text' placeholder='e.g., Ham Radio RF & Part 97, SQLite Concurrency, Organic Chemistry…' />" +
+            "<div class='tr-chips'>" +
+              "<button type='button' class='tr-chip' data-tr-topic='Python Asyncio & SQLite Concurrency'>Coding</button>" +
+              "<button type='button' class='tr-chip' data-tr-topic='Number Theory & Modular Arithmetic'>Math</button>" +
+              "<button type='button' class='tr-chip' data-tr-topic='Clinical Acid-Base & Pharmacology'>Medicine</button>" +
+              "<button type='button' class='tr-chip' data-tr-topic='Classical Mechanics & Electromagnetism'>Physics</button>" +
+              "<button type='button' class='tr-chip' data-tr-topic='Amateur Radio RF, Antennas & FCC Part 97'>Ham Radio</button>" +
+            "</div>" +
+          "</div>" +
+          "<div class='tr-row2'>" +
+            "<div class='tr-field'><label for='trHudLlmUrl'>2. LLM Endpoint</label><input id='trHudLlmUrl' type='text' placeholder='http://127.0.0.1:8000/v1' /></div>" +
+            "<div class='tr-field'><label for='trHudModel'>Model</label><select id='trHudModel'><option value=''>Scanning…</option></select></div>" +
+          "</div>" +
+          "<div class='tr-field'>" +
+            "<label>3. Training Style</label>" +
+            "<div class='tr-seg-group' id='trHudPresetSeg'>" +
+              "<button type='button' class='tr-seg-btn' data-preset='fast'><strong>Fast</strong><span>~40 · 2–4 min</span></button>" +
+              "<button type='button' class='tr-seg-btn active' data-preset='offline_mastery'><strong>Offline Mastery</strong><span>M9 Recommended</span></button>" +
+              "<button type='button' class='tr-seg-btn' data-preset='deep_research'><strong>Deep Research</strong><span>~180 · Sleep</span></button>" +
+            "</div>" +
+          "</div>" +
+          "<div class='tr-field'>" +
+            "<label for='trHudNotes'>Optional Local Notes (paste or drop .md/.txt)</label>" +
+            "<textarea id='trHudNotes' rows='2' placeholder='Optional private notes, cheat sheets, or drag a .txt/.md file here…'></textarea>" +
+          "</div>" +
+          "<div id='trHudAdvBox' class='tr-adv-box hidden'>" +
+            "<div class='tr-adv-section'>" +
+              "<h4>Sandbox &amp; Agent</h4>" +
+              "<label class='tr-sm'>Engine<select id='trHudEngine'><option value='local_isolated'>Local Isolated Sandbox (Instant)</option><option value='docker_pi'>Docker + Pi Coding Agent</option></select></label>" +
+              "<div class='tr-row2'>" +
+                "<label class='tr-sm'>RAM<input id='trHudDockerMem' type='text' value='2g' /></label>" +
+                "<label class='tr-sm'>CPUs<input id='trHudDockerCpu' type='text' value='2' /></label>" +
+              "</div>" +
+              "<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>" +
+                "<button id='trHudBuildDockerBtn' type='button' class='btn btn-sm'>Build Docker Image</button>" +
+                "<span id='trHudDockerStatus' class='tr-hint'></span>" +
+              "</div>" +
+            "</div>" +
+            "<div class='tr-adv-section'>" +
+              "<h4>Training-Time Websearch</h4>" +
+              "<label class='tr-switch-row'><span>Allow Websearch during training</span><input id='trHudWebChk' type='checkbox' checked /></label>" +
+              "<label class='tr-sm'>Provider<select id='trHudWsProv'>" +
+                "<option value='duckduckgo'>Auto Free (Wikipedia / EuropePMC / arXiv / DDG)</option>" +
+                "<option value='searxng'>SearXNG (Self-Hosted)</option>" +
+                "<option value='brave'>Brave Search (API Key)</option>" +
+                "<option value='tavily'>Tavily (API Key)</option>" +
+                "<option value='exa'>Exa (API Key)</option>" +
+              "</select></label>" +
+              "<label class='tr-sm'>API Key / SearXNG URL<input id='trHudWsKey' type='password' placeholder='Optional for Auto Free' /></label>" +
+              "<div class='tr-row2'>" +
+                "<label class='tr-sm'>Max Queries<input id='trHudMaxQ' type='number' min='1' max='20' value='10' /></label>" +
+                "<label class='tr-sm'>Pages / Query<input id='trHudMaxP' type='number' min='1' max='5' value='3' /></label>" +
+              "</div>" +
+            "</div>" +
+            "<div class='tr-adv-section'>" +
+              "<h4>Cognitive Memory Architecture</h4>" +
+              "<label class='tr-sm'>Method<select id='trHudMethod'>" +
+                "<option value='M9_scaled_error_driven_facts' selected>M9: Scaled Error-Driven Facts (Recommended)</option>" +
+                "<option value='M10_web_researched_mastery'>M10: Internet-Trained → Offline Facts</option>" +
+                "<option value='M8_comprehensive_offline_mastery'>M8: Comprehensive Offline Mastery</option>" +
+                "<option value='M4_error_driven'>M4: Error-Driven Blind Spots</option>" +
+                "<option value='M2_atomic_facts'>M2: Atomic Fact &amp; Formula Cards</option>" +
+                "<option value='M7_curiosity_dream'>M7: Curiosity / Dream Self-Study</option>" +
+                "<option value='M6_callosa_native_hybrid'>M6: Hook + DeepRef Hybrid</option>" +
+                "<option value='M5_graph_sleep'>M5: Two-Tier Graph + Sleep</option>" +
+                "<option value='M3_trap_playbook'>M3: Trap / Playbook (TRIGGER/FIX)</option>" +
+                "<option value='M1_raw_chunks'>M1: Raw Chunks (Baseline)</option>" +
+              "</select></label>" +
+              "<div class='tr-row2'>" +
+                "<label class='tr-sm'>Target Mems<input id='trHudTargetMems' type='number' min='6' max='500' value='120' /></label>" +
+                "<label class='tr-sm'>Temperature<input id='trHudTemp' type='number' min='0' max='1' step='0.05' value='0.2' /></label>" +
+              "</div>" +
+              "<label class='tr-sm'>Custom Brain ID (optional)<input id='trHudBrainId' type='text' placeholder='auto-from-topic' /></label>" +
+              "<label class='tr-switch-row'><span>Strict Anti-Pointer Rewriting</span><input id='trHudStrictPtr' type='checkbox' checked /></label>" +
+              "<label class='tr-switch-row'><span>Link Hook → DeepRef Graph</span><input id='trHudLinks' type='checkbox' checked /></label>" +
+              "<label class='tr-switch-row'><span>Run Locira Sleep Consolidation</span><input id='trHudSleep' type='checkbox' /></label>" +
+            "</div>" +
+          "</div>" +
+          "<div class='tr-cta'>" +
+            "<button id='trHudStartBtn' type='button' class='btn btn-sm btn-accent'>✦ Train Brain</button>" +
+            "<button id='trHudStopBtn' type='button' class='btn btn-sm hidden'>■ Stop</button>" +
+            "<span id='trHudHint' class='tr-hint'>Saves to <code>trainer/packs/</code> · Live brains stay untouched.</span>" +
+          "</div>" +
+        "</div>" +
+        "<div id='trHudProgCard' class='ops-card hidden'>" +
+          "<div class='tr-head'>" +
+            "<div><div class='ops-card-title' id='trHudProgTitle'>Training…</div><div class='ops-card-meta' id='trHudProgLabel'>Initializing sandbox</div></div>" +
+            "<span class='tr-pct' id='trHudProgPct'>0%</span>" +
+          "</div>" +
+          "<div class='tr-bar'><div class='tr-bar-fill' id='trHudProgFill' style='width:0%'></div></div>" +
+          "<div class='tr-stepper' id='trHudStepper'>" +
+            "<div class='tr-step' data-stage='sandbox'><b>1</b>Sandbox</div>" +
+            "<div class='tr-step' data-stage='research'><b>2</b>Research</div>" +
+            "<div class='tr-step' data-stage='distill'><b>3</b>Distill</div>" +
+            "<div class='tr-step' data-stage='link_sleep'><b>4</b>Link/Sleep</div>" +
+            "<div class='tr-step' data-stage='audit'><b>5</b>Audit</div>" +
+            "<div class='tr-step' data-stage='export'><b>6</b>Export</div>" +
+          "</div>" +
+          "<div id='trHudResultBar' class='tr-result-bar hidden'>" +
+            "<div id='trHudResultStats' style='font-size:11.5px;font-weight:600;'></div>" +
+            "<div class='tr-lib-actions'>" +
+              "<select id='trHudDoneMode' style='width:auto;padding:4px 7px;font-size:11px;'><option value='sub-brain'>Sub-Brain</option><option value='merge'>Merge</option></select>" +
+              "<a id='trHudDownloadBtn' class='btn btn-sm' href='#' style='text-decoration:none;'>↓ .ctxpack</a>" +
+              "<button id='trHudInstallDoneBtn' type='button' class='btn btn-sm btn-accent'>Install to Locira</button>" +
+            "</div>" +
+          "</div>" +
+          "<div id='trHudMemStream' class='tr-mem-stream'></div>" +
+          "<pre id='trHudConsole' class='tr-console hidden'></pre>" +
+        "</div>" +
+        "<div class='ops-card'>" +
+          "<div class='tr-head' style='margin-bottom:6px;'>" +
+            "<div><div class='ops-card-title'>Brains Library (<code>trainer/packs/</code>)</div><div class='ops-card-meta'>Download or install any pack live into 3D Brain.</div></div>" +
+            "<div style='display:flex;gap:6px;align-items:center;'>" +
+              "<select id='trHudLibMode' style='width:auto;padding:4px 7px;font-size:11px;'><option value='sub-brain'>Sub-Brain</option><option value='merge'>Merge</option></select>" +
+              "<button id='trHudLibRefreshBtn' type='button' class='btn btn-sm'>↻</button>" +
+            "</div>" +
+          "</div>" +
+          "<div id='trHudLibGrid' class='tr-lib-grid'><div class='ops-card-meta'>Loading library…</div></div>" +
+        "</div>";
+      body.appendChild(wrap);
+
+      if (tr.pendingTopic && $("trHudTopic")) {
+        $("trHudTopic").value = tr.pendingTopic;
+        tr.pendingTopic = "";
       }
 
-      [
-        "trTopicSelect", "trQuestion", "trCustomTopic", "trTemp", "trTopP", "trTopK", "trSleepTemp",
-        "trEndpoint", "trModel", "trReasoning", "trCuriosityDepth", "trStudyMin",
-        "trMaxTurns", "trCooldown", "trMaxCycles", "trSchedule", "trPlugMode", "trAutoPlug"
-      ].forEach(function (id) {
-        var el = $(id);
-        if (!el) return;
-        el.onchange = function () {
-          if (id === "trTopicSelect" || id === "trCustomTopic" || id === "trQuestion") {
-            manualTopicPick = true;
-          }
-          readDomToForm();
-          if (id === "trTopicSelect" || id === "trCustomTopic" || id === "trQuestion") {
-            if ($("trQuestionRow")) $("trQuestionRow").classList.toggle("hidden", tf.topic !== "__question__");
-            if ($("trCustomTopicRow")) $("trCustomTopicRow").classList.toggle("hidden", tf.topic !== "__custom__");
-            pollTrainerOnce();
+      var PRESET_DEFAULTS = {
+        fast: { method: "M9_scaled_error_driven_facts", target: 40, q: 4, p: 2, links: true, sleep: false },
+        offline_mastery: { method: "M9_scaled_error_driven_facts", target: 120, q: 10, p: 3, links: true, sleep: false },
+        deep_research: { method: "M7_curiosity_dream", target: 180, q: 14, p: 3, links: true, sleep: true },
+      };
+      var STAGES = ["sandbox", "research", "distill", "link_sleep", "audit", "export"];
+      var lastPackRel = "";
+
+      function setAdv(on) {
+        tr.advMode = !!on;
+        try { localStorage.setItem("locira-trainer-adv", tr.advMode ? "1" : "0"); } catch (_) {}
+        if ($("trHudAdvChk")) $("trHudAdvChk").checked = tr.advMode;
+        if ($("trHudAdvBox")) $("trHudAdvBox").classList.toggle("hidden", !tr.advMode);
+        if ($("trHudConsole")) $("trHudConsole").classList.toggle("hidden", !tr.advMode);
+      }
+      setAdv(tr.advMode);
+      if ($("trHudAdvChk")) $("trHudAdvChk").onchange = function (e) { setAdv(e.target.checked); };
+
+      wrap.querySelectorAll(".tr-chip").forEach(function (c) {
+        c.onclick = function () { if ($("trHudTopic")) $("trHudTopic").value = c.getAttribute("data-tr-topic") || ""; };
+      });
+      wrap.querySelectorAll("#trHudPresetSeg .tr-seg-btn").forEach(function (btn) {
+        btn.classList.toggle("active", btn.getAttribute("data-preset") === tr.preset);
+        btn.onclick = function () {
+          tr.preset = btn.getAttribute("data-preset") || "offline_mastery";
+          wrap.querySelectorAll("#trHudPresetSeg .tr-seg-btn").forEach(function (x) { x.classList.toggle("active", x === btn); });
+          var d = PRESET_DEFAULTS[tr.preset];
+          if (d) {
+            if ($("trHudMethod")) $("trHudMethod").value = d.method;
+            if ($("trHudTargetMems")) $("trHudTargetMems").value = d.target;
+            if ($("trHudMaxQ")) $("trHudMaxQ").value = d.q;
+            if ($("trHudMaxP")) $("trHudMaxP").value = d.p;
+            if ($("trHudLinks")) $("trHudLinks").checked = d.links;
+            if ($("trHudSleep")) $("trHudSleep").checked = d.sleep;
           }
         };
       });
-      if ($("trModelSelect")) {
-        $("trModelSelect").onchange = function () {
-          var v = $("trModelSelect").value;
-          if (v && $("trModel")) {
-            $("trModel").value = v;
-            readDomToForm();
-          }
-        };
-      }
-      if ($("btnTrFetchModels")) $("btnTrFetchModels").onclick = function () { fetchTrainerModels(false); };
 
-      if ($("btnTrExpandLog")) {
-        $("btnTrExpandLog").onclick = function () {
-          openLogModal({ type: "trainer", topic: activeTrainerTopic(), title: "Brain Trainer Log · " + activeTrainerTopic() });
-        };
-      }
-      if ($("btnTrPopoutLog")) {
-        $("btnTrPopoutLog").onclick = function () {
-          openLogPopout({ type: "trainer", topic: activeTrainerTopic(), title: "Brain Trainer Log · " + activeTrainerTopic() });
-        };
-      }
-      if ($("btnTrCopyLog")) {
-        $("btnTrCopyLog").onclick = function () {
-          var box = $("trLogBox");
-          if (box && navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(box.textContent || "");
-            if (st) st.textContent = "Copied trainer log to clipboard.";
-          }
-        };
-      }
-
-      function parseOptNum(raw) {
-        var s = String(raw == null ? "" : raw).trim();
-        if (!s) return null;
-        var n = parseFloat(s);
-        return isFinite(n) ? n : null;
-      }
-      function parseOptInt(raw) {
-        var s = String(raw == null ? "" : raw).trim();
-        if (!s) return null;
-        var n = parseInt(s, 10);
-        return isFinite(n) ? n : null;
-      }
-      function buildTrainerDefaultsPayload() {
-        readDomToForm();
-        return {
-          endpoint: tf.endpoint || "http://127.0.0.1:8000/v1",
-          model: tf.model || "",
-          reasoning: tf.reasoning || "max",
-          research_profile: tf.researchProfile || "auto",
-          curiosity_depth: tf.curiosityDepth || "auto",
-          temperature: parseOptNum(tf.temperature),
-          top_p: parseOptNum(tf.topP),
-          top_k: parseOptInt(tf.topK),
-          sleep_temperature: parseOptNum(tf.sleepTemperature),
-          study_minutes: tf.studyMinutes != null ? tf.studyMinutes : 10,
-          max_turns: tf.maxTurns != null ? tf.maxTurns : 40,
-          cooldown_secs: tf.cooldownSecs != null ? tf.cooldownSecs : 15,
-          max_cycles: tf.maxCycles != null ? tf.maxCycles : 0,
-          schedule: tf.schedule || "",
-          plug_mode: tf.plugMode || "sub-brain",
-          auto_plug: !!tf.autoPlug,
-        };
-      }
-      function applyServerTrainerDefaults(defs) {
-        if (!defs || typeof defs !== "object") return;
-        if (defs.endpoint != null) tf.endpoint = String(defs.endpoint);
-        if (defs.model != null) tf.model = String(defs.model);
-        if (defs.reasoning != null) tf.reasoning = String(defs.reasoning);
-        if (defs.research_profile != null) tf.researchProfile = String(defs.research_profile);
-        if (defs.curiosity_depth != null) tf.curiosityDepth = String(defs.curiosity_depth);
-        if ("temperature" in defs) tf.temperature = defs.temperature == null ? "" : String(defs.temperature);
-        if ("top_p" in defs) tf.topP = defs.top_p == null ? "" : String(defs.top_p);
-        if ("top_k" in defs) tf.topK = defs.top_k == null ? "" : String(defs.top_k);
-        if ("sleep_temperature" in defs) tf.sleepTemperature = defs.sleep_temperature == null ? "" : String(defs.sleep_temperature);
-        if (defs.study_minutes != null) tf.studyMinutes = Number(defs.study_minutes);
-        if (defs.max_turns != null) tf.maxTurns = Number(defs.max_turns);
-        if (defs.cooldown_secs != null) tf.cooldownSecs = Number(defs.cooldown_secs);
-        if (defs.max_cycles != null) tf.maxCycles = Number(defs.max_cycles);
-        if (defs.schedule != null) tf.schedule = String(defs.schedule);
-        if (defs.plug_mode != null) tf.plugMode = String(defs.plug_mode);
-        if (defs.auto_plug != null) tf.autoPlug = !!defs.auto_plug;
-        syncFormToDom();
-        saveTrainerForm();
-        state.trainerFormHadLocal = true;
-        if (trPicker && trPicker.refreshSummary) trPicker.refreshSummary();
-      }
-      function handleSaveTrainerDefaults() {
-        var ds = $("trDefaultsStatus");
-        var payload = buildTrainerDefaultsPayload();
-        if (ds) ds.textContent = "Saving Trainer defaults…";
-        FG.api.trainerSaveDefaults(base, payload).then(function (r) {
-          if (!r || !r.ok) {
-            var errMsg = "Failed to save Trainer defaults: " + ((r && r.error) || "unknown error");
-            if (ds) ds.textContent = errMsg;
-            if (st) st.textContent = errMsg;
-            return;
-          }
-          state.trainerFormHadLocal = true;
-          var okMsg = "Saved Trainer defaults to ~/.locira/defaults/trainer.json ✓";
-          if (ds) ds.textContent = okMsg;
-          if (st) st.textContent = okMsg;
-        });
-      }
-      if ($("btnTrQuickSaveDefault")) $("btnTrQuickSaveDefault").onclick = handleSaveTrainerDefaults;
-      if ($("btnTrSaveDefaults")) $("btnTrSaveDefaults").onclick = handleSaveTrainerDefaults;
-      if ($("btnTrLoadDefaults")) {
-        $("btnTrLoadDefaults").onclick = function () {
-          var ds = $("trDefaultsStatus");
-          if (ds) ds.textContent = "Loading saved Trainer defaults…";
-          FG.api.trainerGetDefaults(base).then(function (r) {
-            if (!r || !r.ok || !r.defaults) {
-              if (ds) ds.textContent = "Failed to load Trainer defaults.";
-              return;
-            }
-            applyServerTrainerDefaults(r.defaults);
-            var msg = r.has_saved_defaults
-              ? "Loaded saved Trainer defaults from ~/.locira/defaults/trainer.json ✓"
-              : "No saved Trainer defaults yet — loaded built-in/Sleep defaults.";
-            if (ds) ds.textContent = msg;
-            if (st) st.textContent = msg;
-          });
-        };
-      }
-      if ($("btnTrResetDefaults")) {
-        $("btnTrResetDefaults").onclick = function () {
-          var ds = $("trDefaultsStatus");
-          if (!window.confirm("Delete saved Trainer defaults (~/.locira/defaults/trainer.json) and restore built-in defaults?")) return;
-          if (ds) ds.textContent = "Resetting Trainer defaults…";
-          FG.api.trainerResetDefaults(base).then(function (r) {
-            if (!r || !r.ok) {
-              if (ds) ds.textContent = "Failed to reset Trainer defaults.";
-              return;
-            }
-            try { localStorage.removeItem(TRAINER_FORM_KEY); } catch (_) {}
-            if (r.defaults) applyServerTrainerDefaults(r.defaults);
-            var msg = "Trainer defaults reset ✓";
-            if (ds) ds.textContent = msg;
-            if (st) st.textContent = msg;
-          });
-        };
-      }
-
-      function syncSimpleStylePills(prof) {
-        var bar = $("trSimpleStyleBar");
-        if (!bar) return;
-        Array.from(bar.querySelectorAll("[data-style]")).forEach(function (btn) {
-          btn.classList.toggle("btn-accent", btn.getAttribute("data-style") === prof);
-        });
-      }
-      function slugifySimpleNameJs(text) {
-        return String(text || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
-      }
-      function updateSimpleGoalSlugHint() {
-        var nameInp = $("trSimpleName");
-        var inp = $("trSimpleGoal");
-        var hint = $("trSimpleSlugHint");
-        if (!hint) return;
-        var name = nameInp ? nameInp.value.trim() : "";
-        var slug = name ? slugifySimpleNameJs(name) : slugifyQuestionJs(inp ? inp.value : "");
-        hint.textContent = slug ? ("slug: " + slug) : "";
-      }
-      if ($("trSimpleName")) {
-        $("trSimpleName").oninput = function () {
-          updateSimpleGoalSlugHint();
-        };
-      }
-      if ($("trSimpleGoal")) {
-        $("trSimpleGoal").oninput = function () {
-          updateSimpleGoalSlugHint();
-        };
-      }
-      if ($("trSimpleStyleBar")) {
-        syncSimpleStylePills(tf.researchProfile && tf.researchProfile !== "auto" ? tf.researchProfile : "balanced");
-        Array.from($("trSimpleStyleBar").querySelectorAll("[data-style]")).forEach(function (btn) {
-          btn.onclick = function () {
-            var style = btn.getAttribute("data-style") || "balanced";
-            if ($("trResearchProfile")) {
-              $("trResearchProfile").value = style;
-              $("trResearchProfile").onchange();
-            }
-            syncSimpleStylePills(style);
+      var notesEl = $("trHudNotes");
+      if (notesEl) {
+        notesEl.ondragover = function (e) { e.preventDefault(); };
+        notesEl.ondrop = function (e) {
+          e.preventDefault();
+          var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+          if (!f) return;
+          var reader = new FileReader();
+          reader.onload = function () {
+            notesEl.value += (notesEl.value ? "\n\n" : "") + reader.result;
+            if (st) st.textContent = "Loaded " + f.name + " into Local Notes.";
           };
-        });
-      }
-      function launchSimpleNewTrainer(planOnly) {
-        var name = ($("trSimpleName") && $("trSimpleName").value || "").trim();
-        var goal = ($("trSimpleGoal") && $("trSimpleGoal").value || "").trim();
-        if (name.length < 2 && goal.length < 3) {
-          if (st) st.textContent = "Enter a brain name or what this brain should learn first.";
-          if ($("trSimpleName")) $("trSimpleName").focus();
-          return;
-        }
-        var seeds = ($("trSimpleSeeds") && $("trSimpleSeeds").value || "")
-          .split(/\r?\n/)
-          .map(function (s) { return s.trim(); })
-          .filter(Boolean)
-          .slice(0, 12);
-        var isQuestion = !name && (goal.indexOf("?") !== -1 || goal.split(/\s+/).length >= 4);
-        var prof = (tf.researchProfile && tf.researchProfile !== "auto") ? tf.researchProfile : "balanced";
-        var derivedSlug = (name ? slugifySimpleNameJs(name) : slugifyQuestionJs(goal)) || "custom-brain";
-
-        manualTopicPick = true;
-        if (isQuestion) {
-          tf.topic = "__question__";
-          tf.question = goal;
-        } else {
-          tf.topic = "__custom__";
-          tf.customTopic = name || derivedSlug;
-          tf.question = goal || name;
-        }
-        tf.researchProfile = prof;
-        syncFormToDom();
-        saveTrainerForm();
-
-        if ($("btnTrSimpleStart")) $("btnTrSimpleStart").disabled = true;
-        if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").disabled = true;
-        if (st) st.textContent = (planOnly ? "Seeding & planning '" : "Starting '") + derivedSlug + "'…";
-
-        FG.api.trainerStart(base, {
-          topic: isQuestion ? "__question__" : (name || derivedSlug),
-          question: goal || name,
-          seeds: seeds,
-          plan_only: !!planOnly,
-          model: tf.model,
-          endpoint: tf.endpoint,
-          reasoning: tf.reasoning,
-          research_profile: prof,
-          curiosity_depth: tf.curiosityDepth || "auto",
-          temperature: parseOptNum(tf.temperature),
-          top_p: parseOptNum(tf.topP),
-          top_k: parseOptInt(tf.topK),
-          sleep_temperature: parseOptNum(tf.sleepTemperature),
-          study_minutes: tf.studyMinutes,
-          max_turns: tf.maxTurns,
-          cooldown_secs: tf.cooldownSecs,
-          max_cycles: tf.maxCycles,
-          schedule: tf.schedule,
-          plug_mode: tf.plugMode,
-          auto_plug: !!tf.autoPlug,
-        }).then(function (r) {
-          if ($("btnTrSimpleStart")) $("btnTrSimpleStart").disabled = false;
-          if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").disabled = false;
-          if (!r || !r.ok) {
-            if (st) st.textContent = "Start failed: " + ((r && r.error) || "unknown error");
-            return;
-          }
-          if (r.slug) {
-            tf.topic = r.slug;
-            syncFormToDom();
-            saveTrainerForm();
-          }
-          if ($("trLogDetails")) $("trLogDetails").open = true;
-          if (st) st.textContent = (r.output || ((planOnly ? "Planned & seeded '" : "Started '") + (r.slug || derivedSlug) + "'.")).split("\n")[0];
-          setTrainerTabMode("existing");
-          pollTrainerOnce();
-        });
-      }
-      if ($("btnTrSimpleStart")) $("btnTrSimpleStart").onclick = function () { launchSimpleNewTrainer(false); };
-      if ($("btnTrSimplePlanOnly")) $("btnTrSimplePlanOnly").onclick = function () { launchSimpleNewTrainer(true); };
-
-      if ($("btnTrQuickSeed")) {
-        $("btnTrQuickSeed").onclick = function () {
-          var q = ($("trQuickSeedInput") && $("trQuickSeedInput").value || "").trim();
-          var slug = activeTrainerTopic();
-          if (q.length < 3) {
-            if (st) st.textContent = "Enter a seed question first.";
-            if ($("trQuickSeedInput")) $("trQuickSeedInput").focus();
-            return;
-          }
-          var btn = $("btnTrQuickSeed");
-          btn.disabled = true;
-          if (st) st.textContent = "Planting seed into 'trainer:" + slug + "'…";
-          fetch(base + "/v1/curiosity/seed?brain=" + encodeURIComponent("trainer:" + slug), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ question: q, topic_path: slug + "/curiosity", depth: 0 }),
-          }).then(function (resp) { return resp.json(); }).then(function (r) {
-            btn.disabled = false;
-            if (r && r.error) {
-              if (st) st.textContent = "Seed failed: " + r.error;
-              return;
-            }
-            if ($("trQuickSeedInput")) $("trQuickSeedInput").value = "";
-            if (st) st.textContent = "Seed planted into '" + slug + "' (id #" + (r && r.id != null ? r.id : "?") + ").";
-            pollTrainerOnce();
-          }).catch(function (err) {
-            btn.disabled = false;
-            if (st) st.textContent = "Seed error: " + String(err);
-          });
+          reader.readAsText(f);
         };
       }
 
-      bStart.onclick = function () {
-        readDomToForm();
-        manualTopicPick = true;
-        var isQuestionMode = tf.topic === "__question__";
-        var qText = (tf.question || "").trim();
-        if (isQuestionMode && qText.length < 5) {
-          if (st) st.textContent = "Enter a research question (at least 5 characters) first.";
-          if ($("trQuestion")) $("trQuestion").focus();
-          return;
-        }
-        var topic = isQuestionMode ? "__question__" : activeTrainerTopic();
-        if (st) {
-          st.textContent = isQuestionMode
-            ? ("Launching question trainer ('" + activeTrainerTopic() + "')…")
-            : ("Starting '" + topic + "' brain trainer…");
-        }
-        bStart.disabled = true;
-        FG.api.trainerStart(base, {
-          topic: topic,
-          question: isQuestionMode ? qText : "",
-          model: tf.model,
-          endpoint: tf.endpoint,
-          reasoning: tf.reasoning,
-          research_profile: tf.researchProfile || "auto",
-          curiosity_depth: tf.curiosityDepth || "auto",
-          temperature: parseOptNum(tf.temperature),
-          top_p: parseOptNum(tf.topP),
-          top_k: parseOptInt(tf.topK),
-          sleep_temperature: parseOptNum(tf.sleepTemperature),
-          study_minutes: tf.studyMinutes,
-          max_turns: tf.maxTurns,
-          cooldown_secs: tf.cooldownSecs,
-          max_cycles: tf.maxCycles,
-          schedule: tf.schedule,
-          plug_mode: tf.plugMode,
-          auto_plug: !!tf.autoPlug,
-        }).then(function (r) {
-          if (!r || !r.ok) {
-            if (st) st.textContent = "Start failed: " + ((r && r.error) || "unknown error");
-            bStart.disabled = false;
-            return;
-          }
-          if (isQuestionMode && r.slug) {
-            tf.topic = r.slug;
-            syncFormToDom();
-            saveTrainerForm();
-          }
-          if (st) st.textContent = (r.output || ("Started '" + (r.slug || topic) + "' trainer.")).split("\n")[0];
-          pollTrainerOnce();
+      function updateStepper(stage, pct, label) {
+        if ($("trHudProgPct")) $("trHudProgPct").textContent = (pct || 0) + "%";
+        if ($("trHudProgFill")) $("trHudProgFill").style.width = (pct || 0) + "%";
+        if ($("trHudProgLabel")) $("trHudProgLabel").textContent = label || "";
+        var idx = STAGES.indexOf(stage);
+        wrap.querySelectorAll("#trHudStepper .tr-step").forEach(function (el) {
+          var si = STAGES.indexOf(el.getAttribute("data-stage"));
+          el.classList.toggle("done", si < idx || pct >= 100);
+          el.classList.toggle("active", si === idx && pct < 100);
         });
-      };
+      }
 
-      bStop.onclick = function () {
-        readDomToForm();
-        var topic = activeTrainerTopic();
-        if (st) st.textContent = "Stopping '" + topic + "' brain trainer…";
-        bStop.disabled = true;
-        FG.api.trainerStop(base, topic).then(function (r) {
-          if (!r || !r.ok) {
-            if (st) st.textContent = "Stop failed: " + ((r && r.error) || "unknown error");
-          } else if (st) {
-            st.textContent = r.output || ("Stopped '" + topic + "'.");
-          }
-          pollTrainerOnce();
-        });
-      };
+      function appendMem(m) {
+        var box = $("trHudMemStream");
+        if (!box) return;
+        var card = document.createElement("div");
+        card.className = "tr-mem-card";
+        card.innerHTML =
+          "<div class='tr-mem-card-head'><strong>" + escHtml(m.title || "Memory") + "</strong>" +
+          "<span class='tr-mem-reg'>" + escHtml(m.brain_region || "neocortex") + "</span></div>" +
+          "<div class='ops-card-meta'>" + escHtml((m.content || "").slice(0, 180)) + "</div>";
+        box.prepend(card);
+      }
 
-      bViewLive.onclick = function () {
-        readDomToForm();
-        var topic = activeTrainerTopic();
-        var targetBrain = "trainer:" + topic;
-        if (st) st.textContent = "Switching 3D Brain to live trainer '" + topic + "'…";
-        refreshBrainsList().then(function () {
-          var found = (state.brains || []).some(function (b) { return b.id === targetBrain; });
-          if (!found) {
-            if (st) st.textContent = "Trainer brain '" + topic + "' has no workspace items yet (wait for Cycle #1 init).";
-            return;
-          }
-          return switchBrain(targetBrain).then(function () {
-            if (st) st.textContent = "Now viewing standalone trainer '" + topic + "' live in 3D.";
-          });
-        });
-      };
-
-      bPlug.onclick = function () {
-        readDomToForm();
-        var topic = activeTrainerTopic();
-        if (st) st.textContent = "Adding '" + topic + "' pack to Main Brain (" + (tf.plugMode || "sub-brain") + ")…";
-        bPlug.disabled = true;
-        FG.api.trainerPlug(base, {
-          topic: topic,
-          mode: tf.plugMode || "sub-brain",
-          trust_pack: true,
-        }).then(function (r) {
-          bPlug.disabled = false;
-          if (!r || !r.ok) {
-            if (st) st.textContent = "Plug failed: " + ((r && r.error) || "unknown error");
+      function installPack(relPath, mode, triggerBtn) {
+        if (!relPath) return;
+        if (triggerBtn) triggerBtn.disabled = true;
+        if (st) st.textContent = "Installing pack (" + mode + ")…";
+        FG.api.trainerInstallBrain(base, { path: relPath, mode: mode, trust_pack: true }).then(function (res) {
+          if (triggerBtn) triggerBtn.disabled = false;
+          if (!res || !res.ok) {
+            if (st) st.textContent = "Install failed: " + ((res && (res.error || res.stderr)) || "unknown error");
             return;
           }
           if (st) {
-            st.textContent = "Plugged '" + (r.name || r.pack_id || topic) + "': +" +
-              (r.imported || 0) + " new/upgraded, " + (r.skipped || 0) + " skipped, " +
-              (r.reindexed || 0) + " embedded.";
+            st.textContent = "Installed '" + (res.name || res.pack_id || relPath) + "': +" +
+              (res.imported || 0) + " items (" + (res.reindexed || 0) + " embedded).";
           }
           refreshProjectsList().then(function () {
-            if (r.project_uid && r.mode === "sub-brain") {
+            if (res.project_uid && res.mode === "sub-brain") {
               var next = FG.api.getActiveLayers();
-              if (next.indexOf(r.project_uid) === -1) next.push(r.project_uid);
+              if (next.indexOf(res.project_uid) === -1) next.push(res.project_uid);
               applyActiveLayers(next);
             } else {
               loadBrain(state.filters.priv);
             }
           });
         });
-      };
+      }
 
-      bRefresh.onclick = function () { pollTrainerOnce(); };
-
-      function applyTrainerSnapshot(statusRes, logRes) {
-        if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
-        var sel = $("trTopicSelect");
-        var topicsList = (statusRes && Array.isArray(statusRes.topics)) ? statusRes.topics : [];
-        var trainers = (statusRes && Array.isArray(statusRes.trainers)) ? statusRes.trainers : [];
-
-        if (!state.trainerServerDefaultsApplied && statusRes && statusRes.defaults) {
-          state.trainerServerDefaultsApplied = true;
-          if (!state.trainerFormHadLocal) {
-            applyServerTrainerDefaults(statusRes.defaults);
+      function subscribeJob(jobId) {
+        if (tr.sse) { try { tr.sse.close(); } catch (_) {} tr.sse = null; }
+        tr.jobId = jobId;
+        var es = new EventSource(FG.api.trainerJobEventsUrl(base, jobId));
+        tr.sse = es;
+        es.onmessage = function (ev) {
+          if (!document.body.contains(wrap)) { es.close(); return; }
+          var msg;
+          try { msg = JSON.parse(ev.data); } catch (_) { return; }
+          var d = msg.data || {};
+          if (msg.type === "snapshot") {
+            if ($("trHudProgCard")) $("trHudProgCard").classList.remove("hidden");
+            if ($("trHudProgTitle")) $("trHudProgTitle").textContent = "Training: " + (d.topic || d.brain_id || "");
+            updateStepper(d.stage, d.pct, d.label);
+            if ($("trHudConsole") && Array.isArray(d.logs_tail)) $("trHudConsole").textContent = d.logs_tail.join("\n");
+            if ($("trHudStartBtn")) $("trHudStartBtn").disabled = d.status === "running";
+            if ($("trHudStopBtn")) $("trHudStopBtn").classList.toggle("hidden", d.status !== "running");
+          } else if (msg.type === "stage") {
+            updateStepper(d.stage, d.pct, d.label);
+          } else if (msg.type === "log") {
+            var con = $("trHudConsole");
+            if (con) { con.textContent += (con.textContent ? "\n" : "") + (d.msg || ""); con.scrollTop = con.scrollHeight; }
+          } else if (msg.type === "memory") {
+            appendMem(d);
+          } else if (msg.type === "done") {
+            if ($("trHudStopBtn")) $("trHudStopBtn").classList.add("hidden");
+            if ($("trHudStartBtn")) $("trHudStartBtn").disabled = false;
+            if ($("trHudProgTitle")) $("trHudProgTitle").textContent = "Ready: " + (d.brain_id || "brain") + ".ctxpack";
+            if ($("trHudResultBar")) $("trHudResultBar").classList.remove("hidden");
+            if ($("trHudResultStats")) {
+              $("trHudResultStats").textContent =
+                (d.items || 0) + " mems · " + (d.edges || 0) + " links · " +
+                (d.avg_words || 0) + " avg w · " + ((d.pointer_rate || 0) * 100).toFixed(1) + "% ptr · " + (d.elapsed_s || 0) + "s";
+            }
+            lastPackRel = d.rel_path || "";
+            if ($("trHudDownloadBtn")) $("trHudDownloadBtn").href = FG.api.trainerDownloadUrl(base, lastPackRel);
+            if (st) st.textContent = "Brain '" + (d.brain_id || "brain") + "' exported to trainer/packs/.";
+            loadLibrary();
+            es.close();
+          } else if (msg.type === "error" || msg.type === "cancelled") {
+            if ($("trHudStopBtn")) $("trHudStopBtn").classList.add("hidden");
+            if ($("trHudStartBtn")) $("trHudStartBtn").disabled = false;
+            if ($("trHudProgTitle")) $("trHudProgTitle").textContent = msg.type === "error" ? ("Failed: " + (d.error || "")) : "Cancelled";
+            if (st) st.textContent = msg.type === "error" ? ("Training failed: " + (d.error || "")) : "Training cancelled.";
+            es.close();
           }
-        }
+        };
+      }
 
-        // On initial open, if saved topic is idle and another trainer is actively running, focus the live one.
-        if (!manualTopicPick && tf.topic !== "__question__" && tf.topic !== "__custom__") {
-          var savedSlug = activeTrainerTopic().toLowerCase();
-          var savedInfo = trainers.find(function (t) { return (t.slug || "").toLowerCase() === savedSlug; });
-          var firstRunning = trainers.find(function (t) { return t.running; });
-          if (firstRunning && (!savedInfo || !savedInfo.running)) {
-            manualTopicPick = true;
-            tf.topic = firstRunning.slug;
-            syncFormToDom();
-            saveTrainerForm();
-            pollTrainerOnce();
-            return true;
-          }
-          manualTopicPick = true;
-        }
-
-        if (sel && statusRes && Array.isArray(statusRes.topics)) {
-          var prevVal = tf.topic || "food";
-          sel.innerHTML = "";
-          var qOpt = document.createElement("option");
-          qOpt.value = "__question__";
-          qOpt.textContent = "✨ Ask a Research Question (Auto-Curriculum)…";
-          sel.appendChild(qOpt);
-          topicsList.forEach(function (tp) {
-            var opt = document.createElement("option");
-            opt.value = tp.slug;
-            opt.textContent = tp.slug + " — " + (tp.name || tp.slug) + " (" + (tp.module_count || 0) + " modules)";
-            sel.appendChild(opt);
+      function populateModels(serversList) {
+        var sel = $("trHudModel");
+        var urlInp = $("trHudLlmUrl");
+        if (!sel) return;
+        var seen = {};
+        var options = [];
+        (serversList || []).forEach(function (srv) {
+          var ep = srv.base_url || srv.api_base || "";
+          (srv.models || []).forEach(function (m) {
+            var mid = typeof m === "string" ? m : (m && m.id);
+            if (!mid) return;
+            var key = ep + "::" + mid;
+            if (seen[key]) return;
+            seen[key] = true;
+            options.push({ id: mid, url: ep });
           });
-          var cust = document.createElement("option");
-          cust.value = "__custom__";
-          cust.textContent = "Custom Topic…";
-          sel.appendChild(cust);
-          if (Array.from(sel.options).some(function (o) { return o.value === prevVal; })) {
-            sel.value = prevVal;
-          }
-        }
-
-        var curSlug = activeTrainerTopic().toLowerCase();
-        var curInfo = trainers.find(function (t) { return (t.slug || "").toLowerCase() === curSlug; }) || null;
-        var curTopicMeta = topicsList.find(function (t) { return (t.slug || "").toLowerCase() === curSlug; }) || null;
-        var running = !!((logRes && logRes.running) || (curInfo && curInfo.running));
-        var pid = (logRes && logRes.pid) || (curInfo && curInfo.pid) || null;
-
-        if ($("trStatusDot")) $("trStatusDot").classList.toggle("hidden", !running);
-        if ($("trTermDot")) $("trTermDot").classList.toggle("hidden", !running);
-        if ($("trLogDetails") && running) $("trLogDetails").open = true;
-        if ($("trStatusLabel")) {
-          $("trStatusLabel").textContent = running
-            ? ("RUNNING · " + curSlug + (pid ? (" (PID " + pid + ")") : ""))
-            : ("STOPPED · " + curSlug);
-        }
-        bStart.disabled = running;
-        bStop.disabled = !running;
-
-        if ($("trChipsWrap")) {
-          var cw = $("trChipsWrap");
-          cw.innerHTML = "";
-          trainers.forEach(function (tr) {
-            var chip = mkEl("button", "btn btn-sm" + ((tr.slug === curSlug) ? " btn-accent" : ""), (tr.running ? "● " : "") + tr.slug + " (c" + (tr.cycle || 0) + ")");
-            chip.onclick = function () {
-              manualTopicPick = true;
-              tf.topic = tr.slug;
-              saveTrainerForm();
-              syncFormToDom();
-              pollTrainerOnce();
-            };
-            cw.appendChild(chip);
-          });
-        }
-
-        if ($("trStatsMeta")) {
-          if (statusRes && statusRes.available === false) {
-            $("trStatsMeta").textContent = "trainer/brain_trainer.py not found in workspace.";
-          } else if (curInfo) {
-            var lst = curInfo.last_stats || {};
-            var kb = curInfo.pack_bytes ? Math.max(1, Math.round(curInfo.pack_bytes / 1024)) + " KB" : "no pack yet";
-            var act = curInfo.active_settings || curTopicMeta || {};
-            var profTxt = act.research_profile ? (" · Style: " + act.research_profile) : "";
-            var sampTxt = (act.temperature != null)
-              ? (" (T=" + act.temperature + ", p=" + (act.top_p != null ? act.top_p : "-") + ", k=" + (act.top_k != null ? act.top_k : "-") + ", sleep=" + (act.sleep_temperature != null ? act.sleep_temperature : "-") + ")")
-              : "";
-            $("trStatsMeta").textContent =
-              "Cycles: " + (curInfo.cycle || 0) +
-              " · Modules: " + (curInfo.covered_modules || 0) +
-              " · Items: " + (lst.items || 0) +
-              " · Links: " + (lst.links || 0) +
-              " · Pack: " + kb + profTxt + sampTxt;
-          } else {
-            var presetTxt = (curTopicMeta && curTopicMeta.research_profile)
-              ? (" · Preset: " + curTopicMeta.research_profile + " (T=" + curTopicMeta.temperature + ")")
-              : "";
-            $("trStatsMeta").textContent = "Not trained yet — click '▶ Start' to initialize '" + curSlug + "'." + presetTxt;
-          }
-        }
-
-        if (st && statusRes && statusRes.ok) {
-          var activeCount = trainers.filter(function (t) { return t.running; }).length;
-          st.textContent = activeCount > 0
-            ? (activeCount + " trainer(s) active · Monitoring '" + curSlug + "'")
-            : ("Brain Trainer ready · '" + curSlug + "' idle");
-        }
-
-        var box = $("trLogBox");
-        if (box && logRes) {
-          var nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
-          var txt = logRes.log || (running ? "Trainer starting up… waiting for log output." : "No trainer log yet for '" + curSlug + "'.");
-          var changed = box.textContent !== txt;
-          if (changed) box.textContent = txt;
-          var autoChk = $("trAutoScroll");
-          if (autoChk && autoChk.checked && (changed || nearBottom)) {
-            box.scrollTop = box.scrollHeight;
-          }
-        }
-        return running;
-      }
-
-      function pollTrainerOnce() {
-        if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
-        if (state.trainerLogTimer) { clearTimeout(state.trainerLogTimer); state.trainerLogTimer = null; }
-        var topic = activeTrainerTopic();
-        Promise.all([
-          FG.api.trainerStatus(base),
-          FG.api.trainerLog(base, topic, 400),
-        ]).then(function (pair) {
-          var isRun = applyTrainerSnapshot(pair[0], pair[1]);
-          if (!$("opsDrawer") || $("opsDrawer").classList.contains("hidden") || state.opsTab !== "trainer") return;
-          state.trainerLogTimer = setTimeout(pollTrainerOnce, isRun ? 1500 : 4000);
         });
-      }
-
-      function refreshPullBrainOptions() {
-        var sel = $("trPullBrainSelect");
-        if (!sel || !base) return;
-        Promise.all([
-          FG.api.listBrains ? FG.api.listBrains(base) : Promise.resolve(null),
-          FG.api.listProjects ? FG.api.listProjects(base) : Promise.resolve(null),
-        ]).then(function (pair) {
-          var bRes = pair[0];
-          var pRes = pair[1];
-          var prevVal = state.pendingTrainerPullKey || sel.value || "";
-          sel.innerHTML = "";
-
-          var brains = (bRes && Array.isArray(bRes.brains)) ? bRes.brains : [];
-          if (brains.length) {
-            var ogB = document.createElement("optgroup");
-            ogB.label = "Profile Brains";
-            brains.forEach(function (b) {
-              var opt = document.createElement("option");
-              opt.value = "brain:" + b.id;
-              var st = b.stats || {};
-              opt.textContent = (b.name || b.id) + " (" + (st.items || 0) + " items)";
-              ogB.appendChild(opt);
-            });
-            sel.appendChild(ogB);
-          }
-
-          var projects = (pRes && Array.isArray(pRes.projects)) ? pRes.projects.filter(function (p) { return p.exists_on_disk; }) : [];
-          if (projects.length) {
-            var ogP = document.createElement("optgroup");
-            ogP.label = "Project Sub-Brains";
-            projects.forEach(function (p) {
-              var opt = document.createElement("option");
-              opt.value = "project:" + p.uid;
-              opt.textContent = (p.name || p.uid) + " [" + (p.brain_id || "core") + "] (" + (p.items || 0) + " items)";
-              ogP.appendChild(opt);
-            });
-            sel.appendChild(ogP);
-          }
-
-          if (!sel.options.length) {
-            var emptyOpt = document.createElement("option");
-            emptyOpt.value = "";
-            emptyOpt.textContent = "No brains or project sub-brains found";
-            sel.appendChild(emptyOpt);
-          } else if (prevVal && Array.from(sel.options).some(function (o) { return o.value === prevVal; })) {
-            sel.value = prevVal;
-          }
-          state.pendingTrainerPullKey = null;
+        var prev = sel.value;
+        sel.innerHTML = "";
+        if (!options.length) {
+          var empty = document.createElement("option");
+          empty.value = "local"; empty.textContent = "local (enter endpoint)";
+          sel.appendChild(empty);
+          return;
+        }
+        options.forEach(function (o) {
+          var opt = document.createElement("option");
+          opt.value = o.id;
+          opt.textContent = o.id;
+          opt.setAttribute("data-url", o.url);
+          sel.appendChild(opt);
         });
+        if (prev && options.some(function (o) { return o.id === prev; })) sel.value = prev;
+        if (urlInp && !urlInp.value && options[0].url) urlInp.value = options[0].url;
+        sel.onchange = function () {
+          var picked = sel.options[sel.selectedIndex];
+          var u = picked && picked.getAttribute("data-url");
+          if (u && urlInp) urlInp.value = u;
+        };
       }
 
-      if ($("btnTrPullBrain")) {
-        $("btnTrPullBrain").onclick = function () {
-          var sel = $("trPullBrainSelect");
-          var stEl = $("trPullStatus");
-          var val = sel ? sel.value : "";
-          if (!val) {
-            if (stEl) stEl.textContent = "Select a source brain or project first.";
+      function loadLibrary() {
+        var box = $("trHudLibGrid");
+        if (!box) return;
+        FG.api.trainerBrains(base).then(function (d) {
+          if (!document.body.contains(box)) return;
+          var list = (d && d.brains) || [];
+          if (!list.length) {
+            box.innerHTML = "<div class='ops-card-meta'>No .ctxpack brains yet. Train one above!</div>";
             return;
           }
-          var payload = {
-            target_slug: ($("trPullTargetSlug") && $("trPullTargetSlug").value.trim()) || undefined,
-            focus_question: ($("trPullFocusInput") && $("trPullFocusInput").value.trim()) || undefined,
-          };
-          if (val.indexOf("brain:") === 0) payload.source_brain_id = val.slice(6);
-          else if (val.indexOf("project:") === 0) payload.source_project = val.slice(8);
+          box.innerHTML = list.map(function (b) {
+            var meta = (b.items || 0) + " mems · " + (b.edges || 0) + " links" +
+              (b.avg_words ? (" · " + b.avg_words + " avg w") : "") +
+              (b.pointer_rate ? (" · " + (b.pointer_rate * 100).toFixed(1) + "% ptr") : "") +
+              " · " + (b.size_kb || 0) + " KB";
+            return (
+              "<div class='tr-lib-card'>" +
+                "<div class='tr-lib-head'><strong style='font-size:12px;word-break:break-word;'>" + escHtml(b.name || b.brain_id) + "</strong>" +
+                "<span class='tr-mem-reg'>" + escHtml(b.method === "legacy-pack" ? "archive" : (b.group || "pack")) + "</span></div>" +
+                "<div class='ops-card-meta'>" + escHtml(meta) + "</div>" +
+                "<div class='tr-lib-actions'>" +
+                  "<a class='btn btn-sm' style='text-decoration:none;' href='" + escHtml(FG.api.trainerDownloadUrl(base, b.rel_path)) + "'>↓ .ctxpack</a>" +
+                  "<button type='button' class='btn btn-sm btn-accent tr-hud-inst-btn' data-path='" + escHtml(b.rel_path) + "'>Install</button>" +
+                "</div>" +
+              "</div>"
+            );
+          }).join("");
+          box.querySelectorAll(".tr-hud-inst-btn").forEach(function (btn) {
+            btn.onclick = function () {
+              var mode = $("trHudLibMode") ? $("trHudLibMode").value : "sub-brain";
+              installPack(btn.getAttribute("data-path"), mode, btn);
+            };
+          });
+        });
+      }
 
-          var btn = $("btnTrPullBrain");
-          btn.disabled = true;
-          if (stEl) stEl.textContent = "Attaching trainer directly to real brain…";
-          FG.api.trainerImportBrain(base, payload).then(function (r) {
-            btn.disabled = false;
-            if (!r || !r.ok) {
-              if (stEl) stEl.textContent = "Attach failed: " + ((r && r.error) || "unknown error");
+      function refreshAll() {
+        if (st) st.textContent = "Checking Brain Trainer & local models…";
+        Promise.all([
+          FG.api.trainerStatus(base),
+          FG.api.discoverLocalModels ? FG.api.discoverLocalModels(base, []) : Promise.resolve(null),
+        ]).then(function (pair) {
+          if (!document.body.contains(wrap)) return;
+          var d = pair[0] || {};
+          var disc = pair[1] || {};
+          tr.lastStatus = d;
+          var online = !!d.online;
+          if ($("trHudOfflineCard")) $("trHudOfflineCard").classList.toggle("hidden", online);
+          if ($("trHudOfflineMsg") && d.error) {
+            $("trHudOfflineMsg").textContent = d.error + " — run ./trainer/run.sh or click Retry.";
+          }
+          if ($("trHudStartBtn")) $("trHudStartBtn").disabled = !online;
+          var merged = [].concat(d.llm_servers || [], disc.endpoints || []);
+          populateModels(merged);
+          if ($("trHudDockerStatus") && d.docker_build && d.docker_build.status !== "idle") {
+            $("trHudDockerStatus").textContent = "Image: " + d.docker_build.status;
+          }
+          if (online) {
+            if (st) st.textContent = "Brain Trainer online · " + (d.library_count || 0) + " pack(s) in library.";
+            loadLibrary();
+            if (Array.isArray(d.active_jobs) && d.active_jobs.length && !tr.sse) {
+              subscribeJob(d.active_jobs[0].id);
+            }
+          } else if (st) {
+            st.textContent = "Brain Trainer offline.";
+          }
+        });
+      }
+
+      if ($("trHudRefreshBtn")) $("trHudRefreshBtn").onclick = refreshAll;
+      if ($("trHudRetryBtn")) $("trHudRetryBtn").onclick = refreshAll;
+      if ($("trHudLibRefreshBtn")) $("trHudLibRefreshBtn").onclick = loadLibrary;
+      if ($("trHudBuildDockerBtn")) {
+        $("trHudBuildDockerBtn").onclick = function () {
+          FG.api.trainerBuildDocker(base).then(function (d) {
+            if ($("trHudDockerStatus")) {
+              $("trHudDockerStatus").textContent = (d && d.ok) ? "Building…" : ("Error: " + ((d && d.error) || "failed"));
+            }
+          });
+        };
+      }
+      if ($("trHudInstallDoneBtn")) {
+        $("trHudInstallDoneBtn").onclick = function () {
+          var mode = $("trHudDoneMode") ? $("trHudDoneMode").value : "sub-brain";
+          installPack(lastPackRel, mode, $("trHudInstallDoneBtn"));
+        };
+      }
+      if ($("trHudStopBtn")) {
+        $("trHudStopBtn").onclick = function () {
+          if (tr.jobId) FG.api.trainerStopJob(base, tr.jobId);
+        };
+      }
+      if ($("trHudStartBtn")) {
+        $("trHudStartBtn").onclick = function () {
+          var topic = ($("trHudTopic") && $("trHudTopic").value || "").trim();
+          var llmUrl = ($("trHudLlmUrl") && $("trHudLlmUrl").value || "").trim();
+          var llmModel = ($("trHudModel") && $("trHudModel").value || "").trim();
+          if (!topic) { if (st) st.textContent = "Enter a topic first."; if ($("trHudTopic")) $("trHudTopic").focus(); return; }
+          if (!llmUrl || !llmModel) { if (st) st.textContent = "Configure an LLM endpoint and model."; return; }
+          if ($("trHudProgCard")) $("trHudProgCard").classList.remove("hidden");
+          if ($("trHudResultBar")) $("trHudResultBar").classList.add("hidden");
+          if ($("trHudMemStream")) $("trHudMemStream").innerHTML = "";
+          if ($("trHudConsole")) $("trHudConsole").textContent = "";
+          if ($("trHudProgTitle")) $("trHudProgTitle").textContent = "Training: " + topic;
+          $("trHudStartBtn").disabled = true;
+          if ($("trHudStopBtn")) $("trHudStopBtn").classList.remove("hidden");
+          var wsProv = $("trHudWsProv") ? $("trHudWsProv").value : "duckduckgo";
+          var wsKey = ($("trHudWsKey") && $("trHudWsKey").value || "").trim();
+          FG.api.trainerStartJob(base, {
+            topic: topic,
+            brain_id: ($("trHudBrainId") && $("trHudBrainId").value || "").trim(),
+            preset: tr.preset,
+            llm_base_url: llmUrl,
+            llm_model: llmModel,
+            notes_text: ($("trHudNotes") && $("trHudNotes").value) || "",
+            sandbox_engine: $("trHudEngine") ? $("trHudEngine").value : "local_isolated",
+            docker_memory: ($("trHudDockerMem") && $("trHudDockerMem").value || "").trim() || "2g",
+            docker_cpus: ($("trHudDockerCpu") && $("trHudDockerCpu").value || "").trim() || "2",
+            enable_websearch: $("trHudWebChk") ? !!$("trHudWebChk").checked : true,
+            websearch_provider: wsProv,
+            websearch_api_key: wsKey,
+            searxng_url: wsProv === "searxng" ? wsKey : "",
+            max_search_queries: parseInt($("trHudMaxQ") && $("trHudMaxQ").value, 10) || 10,
+            max_pages_per_query: parseInt($("trHudMaxP") && $("trHudMaxP").value, 10) || 3,
+            method: $("trHudMethod") ? $("trHudMethod").value : "M9_scaled_error_driven_facts",
+            target_memories: parseInt($("trHudTargetMems") && $("trHudTargetMems").value, 10) || 120,
+            temperature: parseFloat($("trHudTemp") && $("trHudTemp").value) || 0.2,
+            anti_pointer_strict: $("trHudStrictPtr") ? !!$("trHudStrictPtr").checked : true,
+            enable_links: $("trHudLinks") ? !!$("trHudLinks").checked : true,
+            enable_sleep: $("trHudSleep") ? !!$("trHudSleep").checked : false,
+          }).then(function (d) {
+            if (!d || !d.ok) {
+              $("trHudStartBtn").disabled = false;
+              if ($("trHudStopBtn")) $("trHudStopBtn").classList.add("hidden");
+              if (st) st.textContent = "Start failed: " + ((d && d.error) || "unknown error");
               return;
             }
-            if (stEl) {
-              stEl.textContent =
-                "Attached in-place -> '" + r.slug + "' (" + (r.total_items || 0) + " items, " +
-                (r.total_links || 0) + " links) at " + (r.target_workspace || r.target_locira_home || "target brain") +
-                ". Click ▶ Start Trainer to begin.";
-            }
-            manualTopicPick = true;
-            tf.topic = r.slug;
-            saveTrainerForm();
-            syncFormToDom();
-            pollTrainerOnce();
-          }).catch(function (err) {
-            btn.disabled = false;
-            if (stEl) stEl.textContent = "Attach failed: " + (err && err.message ? err.message : String(err));
+            if (st) st.textContent = "Training started for '" + topic + "'…";
+            subscribeJob(d.job.id);
           });
         };
       }
 
-      state.refreshTrainerPull = refreshPullBrainOptions;
-      if (H.modelPicker && H.modelPicker.mountTrainerModelControls) {
-        trPicker = H.modelPicker.mountTrainerModelControls({
-          base: base,
-          getEndpoint: function () { return ($("trEndpoint") ? $("trEndpoint").value.trim() : tf.endpoint) || ""; },
-          getModel: function () { return ($("trModel") ? $("trModel").value.trim() : tf.model) || ""; },
-          applyServer: function (epBase, modelIds) {
-            tf.endpoint = epBase;
-            if ($("trEndpoint")) $("trEndpoint").value = epBase;
-            populateModelSelect(modelIds || []);
-            if (modelIds && modelIds.length) {
-              tf.model = modelIds[0];
-              if ($("trModel")) $("trModel").value = modelIds[0];
-              if ($("trModelSelect")) $("trModelSelect").value = modelIds[0];
-            }
-            saveTrainerForm();
-          },
-          onStatus: function (msg) { if (st) st.textContent = msg; },
-        });
-      }
-      refreshPullBrainOptions();
-      fetchTrainerModels(true);
-      pollTrainerOnce();
+      refreshAll();
     }
 
 
@@ -2060,7 +1346,6 @@
       });
     }
 
-  H.activeTrainerTopic = activeTrainerTopic;
   H.loadDreamProposals = loadDreamProposals;
   H.loadDreamRuns = loadDreamRuns;
   H.mkEl = mkEl;
@@ -2068,7 +1353,6 @@
   H.renderTrainerTab = renderTrainerTab;
   H.resolveDreamBase = resolveDreamBase;
   H.runDreamActiveAction = runDreamActiveAction;
-  H.saveTrainerForm = saveTrainerForm;
   H.setOpsTabActive = setOpsTabActive;
   H.triggerCollisionAudit = triggerCollisionAudit;
 })();

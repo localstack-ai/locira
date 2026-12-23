@@ -67,7 +67,10 @@ pub(crate) struct ServerState {
     pub(crate) sleep_log: Arc<parking_lot::RwLock<(String, i64)>>,
     pub(crate) sleep_running: Arc<AtomicBool>,
     pub(crate) last_activity_at: Arc<AtomicI64>,
+    pub(crate) minds_eye: Arc<locira_v3_server::V3State>,
     pub(crate) auth: auth::AuthState,
+    pub(crate) http_client: reqwest::Client,
+    pub(crate) trainer_sidecar: Arc<tokio::sync::Mutex<Option<std::process::Child>>>,
 }
 
 impl axum::extract::FromRef<ServerState> for auth::AuthState {
@@ -256,6 +259,18 @@ impl ServerState {
                 researcher: default.researcher.clone(),
             },
         );
+        let minds_eye = {
+            let db_path = primary_home.join("minds_eye.db");
+            let pack_dir = primary_home.join("minds_eye_packs");
+            let built = locira_v3_server::V3Store::open(&db_path)
+                .and_then(|s| locira_v3_server::V3State::new_with_packs(s, Some(&pack_dir)))
+                .or_else(|e| {
+                    tracing::warn!("Falling back to in-memory Mind's Eye store: {e}");
+                    locira_v3_server::V3State::in_memory()
+                })
+                .expect("failed to initialize Mind's Eye V3State");
+            Arc::new(built)
+        };
         Self {
             default,
             primary_home,
@@ -268,7 +283,13 @@ impl ServerState {
             sleep_log: Arc::new(parking_lot::RwLock::new((String::new(), 0))),
             sleep_running: Arc::new(AtomicBool::new(false)),
             last_activity_at: Arc::new(AtomicI64::new(0)),
+            minds_eye,
             auth,
+            http_client: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .unwrap_or_default(),
+            trainer_sidecar: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -320,40 +341,6 @@ impl ServerState {
         }
         if let Some(hit) = self.cache.read().get(&id).cloned() {
             return Ok((id, hit.store, hit.researcher));
-        }
-        if let Some(raw_slug) = id.strip_prefix("trainer:") {
-            let slug = slugify_brain_id(raw_slug).map_err(|e| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({ "error": e.to_string() })),
-                )
-                    .into_response()
-            })?;
-            let Some(trainer_dir) = resolve_trainer_dir(&self.primary_home) else {
-                return Err((
-                    StatusCode::NOT_FOUND,
-                    Json(json!({ "error": "trainer directory not found" })),
-                )
-                    .into_response());
-            };
-            let bdir = trainer_dir.join("brains").join(&slug);
-            let lhome = bdir.join("locira_home");
-            let ws = bdir.join("workspace");
-            if !ws.join(".locira").join("memory.db").is_file() {
-                return Err((
-                    StatusCode::NOT_FOUND,
-                    Json(json!({ "error": format!("Trainer workspace not initialized for '{slug}'") })),
-                )
-                    .into_response());
-            }
-            let (store, researcher) = self.open_trainer_store(&id, &lhome, &ws).map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "error": e })),
-                )
-                    .into_response()
-            })?;
-            return Ok((id, store, researcher));
         }
         let reg = load_or_init_registry(&self.primary_home).map_err(|e| {
             (
@@ -633,10 +620,6 @@ impl ServerState {
             }
         }
 
-        if brain_id.starts_with("trainer:") && projects.is_empty() {
-            push_startup(&mut projects, &mut seen_uids);
-        }
-
         Ok(ResolvedLayers {
             brain_id,
             include_permanent,
@@ -644,36 +627,6 @@ impl ServerState {
             base_researcher,
             projects,
         })
-    }
-
-    pub(crate) fn open_trainer_store(
-        &self,
-        cache_key: &str,
-        locira_home: &FsPath,
-        workspace: &FsPath,
-    ) -> Result<(Arc<DualBrainStore>, Arc<LeadResearcher>), String> {
-        if let Some(hit) = self.cache.read().get(cache_key).cloned() {
-            return Ok((hit.store, hit.researcher));
-        }
-        let store = Arc::new(
-            DualBrainStore::open(locira_home, Some(workspace)).map_err(|e| e.to_string())?,
-        );
-        let researcher = Arc::new(
-            LeadResearcher::new(
-                store.clone(),
-                self.default.researcher.inference(),
-                store.config.read().clone(),
-            )
-            .with_telemetry(self.default.telemetry_sink.clone()),
-        );
-        self.cache.write().insert(
-            cache_key.to_string(),
-            CachedBrain {
-                store: store.clone(),
-                researcher: researcher.clone(),
-            },
-        );
-        Ok((store, researcher))
     }
 
     pub(crate) fn resolve_base_for_entry(
